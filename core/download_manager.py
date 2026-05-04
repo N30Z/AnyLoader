@@ -1,0 +1,538 @@
+"""
+Manages the download queue.
+
+Flow per episode URL:
+  1. Resolve site module from the URL's domain.
+  2. Call site_module.get_links(url) → list of hoster links.
+  3. Filter by requested language, then try each link in order.
+  4. For each link, look up an extractor by hoster domain.
+     Unknown hosters are logged to data/unknown_providers.json.
+  5. Extract the direct media URL (m3u8 / mp4).
+  6. Download the file, tracking byte-level progress.
+
+Queue is stored in memory. The frontend polls /api/queue-status every 2 s.
+
+Expected API contract (implemented by the Flask routes layer, not here):
+
+  POST /api/download
+    body: { episode_urls, language, anime_title, cover, provider }
+    → { success: true, ids: ["uuid", ...] }
+
+  GET /api/queue-status
+    → { success: true, queue: { active: [...], completed: [...] } }
+
+  POST /api/queue/cancel/<id>
+    → { success: true }
+"""
+
+import re
+import subprocess
+import threading
+import time
+import uuid
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+from urllib.parse import urlparse
+
+import requests
+
+from core.module_loader import (
+    get_extractor_for_url,
+    get_site_module_for_url,
+    log_unknown_provider,
+)
+
+_lock = threading.Lock()
+_queue: dict[str, dict] = {}  # id → entry
+
+
+# ── public API ────────────────────────────────────────────────────────────────
+
+def enqueue(
+    episode_urls: list[str],
+    anime_title: str,
+    language: str | None,
+    preferences: dict,
+) -> list[str]:
+    """
+    Queue one download per URL.  Returns the list of assigned download IDs.
+
+    Args:
+        episode_urls:  Episode or movie page URLs on the source site.
+        anime_title:   Display title used for grouping in the frontend.
+        language:      Preferred language code ("de-dub", "en-sub", "de-sub").
+        preferences:   Dict with at least "download_dir" and optionally
+                       "preferred_hoster" (domain substring, e.g. "voe").
+    """
+    ids = []
+    for url in episode_urls:
+        entry = _make_entry(url, anime_title, language)
+        with _lock:
+            _queue[entry["id"]] = entry
+        t = threading.Thread(
+            target=_worker,
+            args=(entry["id"], url, language, preferences),
+            daemon=True,
+        )
+        t.start()
+        ids.append(entry["id"])
+    return ids
+
+
+def get_queue_status() -> dict:
+    """
+    Return the queue split into active and completed lists.
+    Matches the shape the frontend expects from /api/queue-status.
+    """
+    active, completed = [], []
+    with _lock:
+        for entry in _queue.values():
+            if entry["status"] in ("completed", "error", "cancelled"):
+                completed.append(dict(entry))
+            else:
+                active.append(dict(entry))
+    return {"active": active, "completed": completed}
+
+
+def cancel(download_id: str) -> bool:
+    with _lock:
+        entry = _queue.get(download_id)
+        if entry and entry["status"] not in ("completed", "error", "cancelled"):
+            entry["status"] = "cancelled"
+            return True
+    return False
+
+
+def get_entry(download_id: str) -> dict | None:
+    with _lock:
+        e = _queue.get(download_id)
+        return dict(e) if e else None
+
+
+# ── internal helpers ──────────────────────────────────────────────────────────
+
+def _make_entry(url: str, anime_title: str, language: str | None) -> dict:
+    return {
+        "id": str(uuid.uuid4()),
+        "anime_title": anime_title,
+        "title": anime_title,
+        "url": url,
+        "language": language,
+        "status": "pending",
+        "progress": 0.0,
+        "current_episode_progress": 0.0,
+        "downloaded_bytes": 0,
+        "total_bytes": 0,
+        "speed_bps": 0.0,
+        "eta_s": None,
+        "file_path": None,
+        "error": None,
+    }
+
+
+def _set(download_id: str, **kwargs) -> None:
+    with _lock:
+        if download_id in _queue:
+            _queue[download_id].update(kwargs)
+
+
+def _update_stats(download_id: str, downloaded_bytes: int, total_bytes: int) -> None:
+    """Update progress, speed (EMA), and ETA. Safe to call from multiple threads."""
+    now = time.monotonic()
+    with _lock:
+        entry = _queue.get(download_id)
+        if not entry:
+            return
+
+        last_t = entry.get("_last_t", now)
+        last_b = entry.get("_last_bytes", 0)
+        dt = now - last_t
+
+        if dt >= 0.5:
+            instant = (downloaded_bytes - last_b) / dt
+            prev = entry.get("speed_bps", 0.0)
+            # EMA: weight new sample at 30 % to smooth short-term spikes
+            speed = 0.3 * instant + 0.7 * prev if prev > 0 else instant
+            entry["speed_bps"] = max(0.0, speed)
+            entry["_last_t"] = now
+            entry["_last_bytes"] = downloaded_bytes
+
+        speed = entry.get("speed_bps", 0.0)
+        pct = round(downloaded_bytes / total_bytes * 100, 1) if total_bytes else 0
+        eta = round((total_bytes - downloaded_bytes) / speed) if speed > 0 and total_bytes > 0 else None
+
+        entry["progress"] = pct
+        entry["current_episode_progress"] = pct
+        entry["downloaded_bytes"] = downloaded_bytes
+        entry["total_bytes"] = total_bytes
+        entry["eta_s"] = eta
+
+
+def _is_cancelled(download_id: str) -> bool:
+    with _lock:
+        return _queue.get(download_id, {}).get("status") == "cancelled"
+
+
+# ── worker ────────────────────────────────────────────────────────────────────
+
+def _worker(download_id: str, url: str, language: str | None, preferences: dict) -> None:
+    try:
+        # 1 — resolve site module from URL domain
+        site = get_site_module_for_url(url)
+        if not site:
+            _set(download_id, status="error", error=f"No site module for domain: {urlparse(url).netloc}")
+            return
+
+        # 2 — fetch hoster links from the episode/movie page
+        _set(download_id, status="fetching_links")
+        links: list[dict] = site.get_links(url)
+        if not links:
+            _set(download_id, status="error", error="No hoster links found on page")
+            return
+
+        # 3 — apply language filter (fall back to all if none match)
+        if language:
+            preferred = [l for l in links if l.get("language") == language]
+            links = preferred or links
+
+        # 4 — sort preferred hoster first
+        preferred_hoster = preferences.get("preferred_hoster", "").lower()
+        if preferred_hoster:
+            links.sort(key=lambda l: (0 if preferred_hoster in l.get("hoster", "") else 1))
+
+        # 5 — try each link until an extractor succeeds
+        direct_url: str | None = None
+        for link in links:
+            if _is_cancelled(download_id):
+                return
+            hoster_url = link.get("url", "")
+            extractor = get_extractor_for_url(hoster_url)
+            if not extractor:
+                log_unknown_provider(hoster_url)
+                continue
+            _set(download_id, status="extracting")
+            direct_url = extractor.extract(hoster_url)
+            if direct_url:
+                break
+
+        if not direct_url:
+            _set(download_id, status="error", error="No extractor could resolve a media URL")
+            return
+
+        if _is_cancelled(download_id):
+            return
+
+        # 6 — download
+        _set(download_id, status="downloading")
+        _download_file(download_id, direct_url, preferences)
+
+    except Exception as exc:
+        _set(download_id, status="error", error=str(exc))
+
+
+# ── download helpers ──────────────────────────────────────────────────────────
+
+def _download_file(download_id: str, url: str, preferences: dict) -> None:
+    dest_dir = Path(preferences.get("download_dir", "downloads"))
+    dest_dir.mkdir(parents=True, exist_ok=True)
+
+    with _lock:
+        title = _queue[download_id].get("anime_title", download_id)
+    safe_title = re.sub(r'[<>:"/\\|?*]', "_", title)
+
+    if ".m3u8" in url:
+        _download_m3u8(download_id, url, dest_dir / f"{safe_title}.mp4", preferences)
+    else:
+        ext = Path(urlparse(url).path).suffix or ".mp4"
+        _download_direct(download_id, url, dest_dir / f"{safe_title}{ext}", preferences)
+
+
+def _download_direct(download_id: str, url: str, dest: Path, preferences: dict) -> None:
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+    chunks = max(1, int(preferences.get("chunks", 10)))
+
+    if chunks > 1:
+        try:
+            head = requests.head(url, headers=headers, timeout=15, allow_redirects=True)
+            head.raise_for_status()
+            total = int(head.headers.get("content-length", 0))
+            if total and head.headers.get("accept-ranges", "").lower() == "bytes":
+                _download_parallel(download_id, url, dest, headers, total, chunks)
+                return
+        except Exception:
+            pass  # server doesn't support ranges — fall through to simple
+
+    _download_simple(download_id, url, dest, headers)
+
+
+def _download_parallel(download_id: str, url: str, dest: Path,
+                        headers: dict, total: int, chunks: int) -> None:
+    # Pre-allocate file (sparse on NTFS/ext4 — no actual disk write for the gap)
+    with open(dest, "wb") as f:
+        f.seek(total - 1)
+        f.write(b"\x00")
+
+    chunk_size = total // chunks
+    ranges = [
+        (i, i * chunk_size, (i + 1) * chunk_size - 1 if i < chunks - 1 else total - 1)
+        for i in range(chunks)
+    ]
+    progress_lock = threading.Lock()
+    downloaded_total = [0]
+
+    def fetch(idx: int, start: int, end: int) -> None:
+        with requests.get(
+            url,
+            headers={**headers, "Range": f"bytes={start}-{end}"},
+            stream=True,
+            timeout=60,
+        ) as resp:
+            resp.raise_for_status()
+            with open(dest, "r+b") as f:
+                f.seek(start)
+                for data in resp.iter_content(chunk_size=65536):
+                    if _is_cancelled(download_id):
+                        return
+                    f.write(data)
+                    with progress_lock:
+                        downloaded_total[0] += len(data)
+                        _update_stats(download_id, downloaded_total[0], total)
+
+    error: list[str] = []
+    with ThreadPoolExecutor(max_workers=chunks) as executor:
+        futures = {executor.submit(fetch, idx, start, end): idx for idx, start, end in ranges}
+        for future in as_completed(futures):
+            if _is_cancelled(download_id):
+                dest.unlink(missing_ok=True)
+                return
+            exc = future.exception()
+            if exc and not error:
+                error.append(str(exc))
+
+    if error:
+        dest.unlink(missing_ok=True)
+        _set(download_id, status="error", error=f"Parallel download failed: {error[0]}")
+        return
+
+    _set(download_id, status="completed", progress=100.0, current_episode_progress=100.0,
+         file_path=str(dest))
+
+
+def _download_simple(download_id: str, url: str, dest: Path, headers: dict) -> None:
+    with requests.get(url, stream=True, timeout=30, headers=headers) as resp:
+        resp.raise_for_status()
+        total = int(resp.headers.get("content-length", 0))
+        downloaded = 0
+        with open(dest, "wb") as f:
+            for chunk in resp.iter_content(chunk_size=65536):
+                if _is_cancelled(download_id):
+                    dest.unlink(missing_ok=True)
+                    return
+                if chunk:
+                    f.write(chunk)
+                    downloaded += len(chunk)
+                    _update_stats(download_id, downloaded, total)
+
+    _set(download_id, status="completed", progress=100.0, current_episode_progress=100.0,
+         downloaded_bytes=total or downloaded, total_bytes=total,
+         speed_bps=0.0, eta_s=0, file_path=str(dest))
+
+
+_YTDLP_RE = re.compile(
+    r'\[download\]\s+([\d.]+)%\s+of\s+~?\s*([\d.]+\s*\S+)\s+at\s+([\d.]+\s*\S+/s)\s+ETA\s+(\d+:\d+(?::\d+)?)'
+)
+_SIZE_UNITS = {
+    "B": 1, "KiB": 1024, "MiB": 1024**2, "GiB": 1024**3, "TiB": 1024**4,
+    "KB": 1000, "MB": 1000**2, "GB": 1000**3, "TB": 1000**4,
+}
+
+
+def _parse_size(s: str) -> int:
+    m = re.match(r'([\d.]+)\s*(\w+)', s.strip())
+    if not m:
+        return 0
+    return int(float(m.group(1)) * _SIZE_UNITS.get(m.group(2), 1))
+
+
+def _parse_eta(s: str) -> int:
+    parts = s.split(":")
+    try:
+        if len(parts) == 2:
+            return int(parts[0]) * 60 + int(parts[1])
+        return int(parts[0]) * 3600 + int(parts[1]) * 60 + int(parts[2])
+    except (ValueError, IndexError):
+        return 0
+
+
+def _download_m3u8(download_id: str, url: str, dest: Path, preferences: dict) -> None:
+    """Download an HLS stream: yt-dlp → ffmpeg → pure-Python segments."""
+    if _try_ytdlp(download_id, url, dest, preferences):
+        return
+    try:
+        _download_m3u8_ffmpeg(download_id, url, dest)
+    except FileNotFoundError:
+        _download_m3u8_segments(download_id, url, dest.with_suffix(".ts"))
+
+
+def _try_ytdlp(download_id: str, url: str, dest: Path, preferences: dict) -> bool:
+    """
+    Attempt download with yt-dlp.
+    Returns True if yt-dlp was found and ran (success or error), False if not installed.
+    --concurrent-fragments matches the chunks preference for parallel segment fetching.
+    """
+    chunks = max(1, int(preferences.get("chunks", 10)))
+    # Use stem as template; yt-dlp appends the correct container extension
+    out_tmpl = str(dest.parent / (dest.stem + ".%(ext)s"))
+    cmd = [
+        "yt-dlp",
+        "--newline",
+        "--no-warnings",
+        "--concurrent-fragments", str(chunks),
+        "-o", out_tmpl,
+        url,
+    ]
+    try:
+        proc = subprocess.Popen(
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        )
+    except FileNotFoundError:
+        return False  # yt-dlp not installed
+
+    for line in proc.stdout:
+        if _is_cancelled(download_id):
+            proc.kill()
+            for f in dest.parent.glob(dest.stem + ".*"):
+                f.unlink(missing_ok=True)
+            return True
+
+        m = _YTDLP_RE.search(line)
+        if m:
+            pct         = float(m.group(1))
+            total_bytes = _parse_size(m.group(2))
+            speed_bps   = _parse_size(m.group(3).replace("/s", ""))
+            eta_s       = _parse_eta(m.group(4))
+            dl_bytes    = int(total_bytes * pct / 100) if total_bytes else 0
+            _set(download_id,
+                 progress=pct, current_episode_progress=pct,
+                 downloaded_bytes=dl_bytes, total_bytes=total_bytes,
+                 speed_bps=speed_bps, eta_s=eta_s)
+
+    proc.wait()
+    if proc.returncode == 0:
+        results = [f for f in dest.parent.glob(dest.stem + ".*") if not f.suffix == ".part"]
+        file_path = str(results[0]) if results else str(dest)
+        _set(download_id, status="completed", progress=100.0, current_episode_progress=100.0,
+             speed_bps=0.0, eta_s=0, file_path=file_path)
+    else:
+        _set(download_id, status="error", error=f"yt-dlp exited with code {proc.returncode}")
+    return True
+
+
+def _download_m3u8_ffmpeg(download_id: str, url: str, dest: Path) -> None:
+    cmd = [
+        "ffmpeg", "-y",
+        "-headers", "User-Agent: Mozilla/5.0\r\n",
+        "-i", url,
+        "-c", "copy",
+        str(dest),
+    ]
+    proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+
+    duration_s: float | None = None
+    for line in proc.stderr:
+        if _is_cancelled(download_id):
+            proc.kill()
+            dest.unlink(missing_ok=True)
+            return
+
+        if duration_s is None:
+            m = re.search(r"Duration:\s*(\d+):(\d+):(\d+\.?\d*)", line)
+            if m:
+                h, mn, s = int(m.group(1)), int(m.group(2)), float(m.group(3))
+                duration_s = h * 3600 + mn * 60 + s
+
+        m = re.search(r"time=(\d+):(\d+):(\d+\.?\d*)", line)
+        if m and duration_s:
+            h, mn, s = int(m.group(1)), int(m.group(2)), float(m.group(3))
+            elapsed = h * 3600 + mn * 60 + s
+            pct = round(min(elapsed / duration_s * 100, 99.9), 1)
+            _set(download_id, progress=pct, current_episode_progress=pct)
+
+    proc.wait()
+    if proc.returncode == 0:
+        _set(download_id, status="completed", progress=100.0, current_episode_progress=100.0,
+             file_path=str(dest))
+    else:
+        dest.unlink(missing_ok=True)
+        _set(download_id, status="error", error=f"ffmpeg exited with code {proc.returncode}")
+
+
+def _download_m3u8_segments(download_id: str, url: str, dest: Path) -> None:
+    """Pure-Python HLS downloader: fetches segments and concatenates into a .ts file."""
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+
+    def _fetch(u: str) -> requests.Response:
+        r = requests.get(u, headers=headers, timeout=20)
+        r.raise_for_status()
+        return r
+
+    def _base(u: str) -> str:
+        return u.rsplit("/", 1)[0] + "/"
+
+    # Fetch master playlist
+    resp = _fetch(url)
+    playlist = resp.text
+    base = _base(url)
+
+    # If master playlist references sub-playlists, pick the last one (highest bandwidth)
+    sub_urls = [
+        line.strip() for line in playlist.splitlines()
+        if line.strip() and not line.startswith("#")
+        and (".m3u8" in line or "m3u8" in line)
+    ]
+    if sub_urls:
+        best = sub_urls[-1] if sub_urls[-1].startswith("http") else base + sub_urls[-1]
+        resp = _fetch(best)
+        playlist = resp.text
+        base = _base(best)
+
+    # Collect segment URLs
+    segments = [
+        (line.strip() if line.strip().startswith("http") else base + line.strip())
+        for line in playlist.splitlines()
+        if line.strip() and not line.startswith("#")
+    ]
+
+    if not segments:
+        _set(download_id, status="error", error="No segments found in m3u8 playlist")
+        return
+
+    total_segs = len(segments)
+    downloaded_bytes = 0
+    speed_bps = 0.0
+    speed_t = time.monotonic()
+    speed_b = 0
+
+    with open(dest, "wb") as f:
+        for i, seg_url in enumerate(segments):
+            if _is_cancelled(download_id):
+                dest.unlink(missing_ok=True)
+                return
+            data = _fetch(seg_url).content
+            f.write(data)
+            downloaded_bytes += len(data)
+            pct = round((i + 1) / total_segs * 100, 1)
+
+            now = time.monotonic()
+            dt = now - speed_t
+            if dt >= 0.5:
+                speed_bps = (downloaded_bytes - speed_b) / dt
+                speed_t = now
+                speed_b = downloaded_bytes
+
+            _set(download_id, progress=pct, current_episode_progress=pct,
+                 downloaded_bytes=downloaded_bytes, total_bytes=0, speed_bps=speed_bps)
+
+    _set(download_id, status="completed", progress=100.0, current_episode_progress=100.0,
+         downloaded_bytes=downloaded_bytes, total_bytes=0,
+         speed_bps=0.0, eta_s=0, file_path=str(dest))

@@ -1,0 +1,188 @@
+"""
+TMDB-first cover image resolver.
+
+Fetches HD poster URLs from The Movie Database; falls back to the cover URL
+that the source site already provides.
+
+TMDB poster sizes: w92 w154 w185 w342 w500 w780 original
+HD default is w780 (~1170 × 1755 equivalent poster resolution).
+"""
+
+import html
+import os
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from difflib import SequenceMatcher
+from pathlib import Path
+from urllib.parse import quote
+
+import requests
+
+_API_KEY = os.environ.get("TMDB_API_KEY", "382956036af4dcc39ae06e5c1a6083d9")
+_TMDB_BASE = "https://api.themoviedb.org/3"
+_IMG_BASE = "https://image.tmdb.org/t/p"
+HD_SIZE = "w780"  # override with "original" for maximum resolution
+
+_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+    "Accept": "application/json",
+}
+
+
+# ── internal helpers ──────────────────────────────────────────────────────────
+
+def _similarity(a: str, b: str) -> float:
+    return SequenceMatcher(None, a.lower().strip(), b.lower().strip()).ratio()
+
+
+def _tmdb_search(title: str, year: int | str | None, endpoint: str) -> list[dict]:
+    params: dict = {"api_key": _API_KEY, "query": title, "page": 1}
+    if year:
+        year_key = "primary_release_year" if "movie" in endpoint else "first_air_date_year"
+        params[year_key] = str(year)
+    try:
+        resp = requests.get(
+            f"{_TMDB_BASE}/{endpoint}",
+            params=params,
+            headers=_HEADERS,
+            timeout=8,
+        )
+        resp.raise_for_status()
+        return resp.json().get("results", [])
+    except Exception:
+        return []
+
+
+def _best_result(results: list[dict], title: str, name_field: str) -> dict | None:
+    """Return the result with the highest title similarity that has a poster."""
+    candidates = [(r, _similarity(title, r.get(name_field) or ""))
+                  for r in results if r.get("poster_path")]
+    if not candidates:
+        return None
+    return max(candidates, key=lambda x: x[1])[0]
+
+
+def _poster_url(result: dict, size: str) -> str:
+    path = result.get("poster_path", "")
+    return f"{_IMG_BASE}/{size}{path}" if path else ""
+
+
+# ── public API ────────────────────────────────────────────────────────────────
+
+def get_cover_url(
+    title: str,
+    year: int | str | None = None,
+    media_type: str | None = None,
+    fallback_url: str | None = None,
+    size: str = HD_SIZE,
+) -> str | None:
+    """
+    Return an HD cover URL, preferring TMDB over *fallback_url*.
+
+    Args:
+        title:        Show or movie title to look up.
+        year:         Release/air year (improves match accuracy).
+        media_type:   "movie", "series", "tv", or "anime". None searches both.
+        fallback_url: URL to return when TMDB finds nothing usable.
+        size:         TMDB image size token (default: HD_SIZE = w780).
+
+    Returns:
+        HTTPS poster URL, or *fallback_url*, or None.
+    """
+    if not title:
+        return fallback_url
+
+    title = html.unescape(title)
+    is_movie = media_type == "movie"
+    is_series = media_type in ("series", "tv", "anime")
+
+    if is_movie:
+        results = _tmdb_search(title, year, "search/movie")
+        best = _best_result(results, title, "title")
+
+    elif is_series:
+        results = _tmdb_search(title, year, "search/tv")
+        best = _best_result(results, title, "name")
+
+    else:
+        # Unknown type: query movie and TV in parallel, take the higher-scoring hit
+        with ThreadPoolExecutor(max_workers=2) as ex:
+            f_movie = ex.submit(_tmdb_search, title, year, "search/movie")
+            f_tv = ex.submit(_tmdb_search, title, year, "search/tv")
+        best_movie = _best_result(f_movie.result(), title, "title")
+        best_tv = _best_result(f_tv.result(), title, "name")
+
+        if best_movie and best_tv:
+            sim_m = _similarity(title, best_movie.get("title") or "")
+            sim_t = _similarity(title, best_tv.get("name") or "")
+            best = best_movie if sim_m >= sim_t else best_tv
+        else:
+            best = best_movie or best_tv
+
+    if best:
+        url = _poster_url(best, size)
+        if url:
+            return url
+
+    return fallback_url
+
+
+def enrich_results(results: list[dict], size: str = HD_SIZE) -> list[dict]:
+    """
+    Return *results* with each entry's ``cover`` upgraded to an HD TMDB poster.
+    Falls back to the original cover URL when TMDB has no match.
+    Lookups run in parallel (up to 10 threads).
+    """
+    if not results:
+        return results
+
+    def _enrich(entry: dict) -> dict:
+        entry = dict(entry)
+        entry["cover"] = get_cover_url(
+            title=entry.get("title", ""),
+            year=entry.get("year"),
+            media_type=entry.get("type"),
+            fallback_url=entry.get("cover"),
+            size=size,
+        )
+        return entry
+
+    enriched: list[dict | None] = [None] * len(results)
+    with ThreadPoolExecutor(max_workers=min(10, len(results))) as executor:
+        futures = {executor.submit(_enrich, r): i for i, r in enumerate(results)}
+        for future in as_completed(futures):
+            enriched[futures[future]] = future.result()
+
+    return enriched  # type: ignore[return-value]
+
+
+def download_cover(
+    title: str,
+    dest_path: str | Path,
+    year: int | str | None = None,
+    media_type: str | None = None,
+    fallback_url: str | None = None,
+    size: str = HD_SIZE,
+) -> str | None:
+    """
+    Resolve and download the best available cover for *title* to *dest_path*.
+
+    Returns the destination path as a string on success, or None on failure.
+    """
+    url = get_cover_url(title, year=year, media_type=media_type,
+                        fallback_url=fallback_url, size=size)
+    if not url:
+        return None
+
+    dest = Path(dest_path)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+
+    try:
+        resp = requests.get(url, headers=_HEADERS, timeout=15, stream=True)
+        resp.raise_for_status()
+        with open(dest, "wb") as f:
+            for chunk in resp.iter_content(chunk_size=65536):
+                if chunk:
+                    f.write(chunk)
+        return str(dest)
+    except Exception:
+        return None

@@ -1,0 +1,6 @@
+requests
+beautifulsoup4
+lxml
+jsbeautifier
+urllib3
+yt-dlp
