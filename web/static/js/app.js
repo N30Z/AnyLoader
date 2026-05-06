@@ -24,6 +24,8 @@ document.addEventListener('DOMContentLoaded', function() {
     const newStoGrid = document.getElementById('new-sto-grid');
     const popularMovie4kGrid = document.getElementById('popular-movie4k-grid');
     const newMovie4kGrid = document.getElementById('new-movie4k-grid');
+    const popularFilmpalastGrid = document.getElementById('popular-filmpalast-grid');
+    const newFilmpalastGrid = document.getElementById('new-filmpalast-grid');
 
     // Provider column loading elements
     const aniworldLoading = document.getElementById('aniworld-loading');
@@ -32,6 +34,8 @@ document.addEventListener('DOMContentLoaded', function() {
     const stoContent = document.getElementById('sto-content');
     const movie4kLoading = document.getElementById('movie4k-loading');
     const movie4kContent = document.getElementById('movie4k-content');
+    const filmpalastLoading = document.getElementById('filmpalast-loading');
+    const filmpalastContent = document.getElementById('filmpalast-content');
 
     // Theme toggle elements
     const themeToggle = document.getElementById('theme-toggle');
@@ -237,9 +241,11 @@ document.addEventListener('DOMContentLoaded', function() {
     const refreshAniworldBtn = document.getElementById('refresh-aniworld');
     const refreshStoBtn = document.getElementById('refresh-sto');
     const refreshMovie4kBtn = document.getElementById('refresh-movie4k');
+    const refreshFilmpalastBtn = document.getElementById('refresh-filmpalast');
     if (refreshAniworldBtn) refreshAniworldBtn.addEventListener('click', () => loadProviderAniworld(true));
     if (refreshStoBtn) refreshStoBtn.addEventListener('click', () => loadProviderSto(true));
     if (refreshMovie4kBtn) refreshMovie4kBtn.addEventListener('click', () => loadProviderMovie4k(true));
+    if (refreshFilmpalastBtn) refreshFilmpalastBtn.addEventListener('click', () => loadProviderFilmpalast(true));
 
     // Navbar title click functionality
     if (navTitle) {
@@ -536,6 +542,8 @@ return response.json();
         let detectedSite = 'aniworld.to'; // default
         if (episodeUrl.includes('movie4k')) {
             detectedSite = 'movie4k.sx';
+        } else if (episodeUrl.includes('filmpalast')) {
+            detectedSite = 'filmpalast.to';
         } else if (episodeUrl.includes('/serie/') || episodeUrl.includes('s.to')) {
             detectedSite = 's.to';
         }
@@ -1886,13 +1894,24 @@ return response.json();
         const queueItem = document.createElement('div');
         queueItem.className = 'queue-item';
 
-        const overallProgress = item.progress_percentage || 0;
+        const overallProgress = item.progress || 0;
         const episodeProgress = item.current_episode_progress || 0;
-        const showProgressBar = item.status === 'downloading' || item.status === 'queued';
+        const isActive = ['pending', 'fetching_links', 'extracting', 'downloading'].includes(item.status);
         const isDownloading = item.status === 'downloading';
         const overallProgressClamped = Math.max(0, Math.min(100, overallProgress));
         const episodeProgressClamped = Math.max(0, Math.min(100, episodeProgress));
-        const canCancel = item.status === 'downloading' || item.status === 'queued';
+        const canCancel = isActive;
+
+        const statusLabels = {
+            pending: 'Waiting in queue',
+            fetching_links: 'Fetching links...',
+            extracting: 'Extracting stream...',
+            downloading: `Downloading ${overallProgressClamped.toFixed(1)}%`,
+            completed: 'Download completed',
+            cancelled: 'Cancelled',
+            error: item.error ? `Error: ${item.error}` : 'Download failed',
+        };
+        const detailText = statusLabels[item.status] || item.status;
 
         queueItem.innerHTML = `
             <div class="queue-item-header">
@@ -1902,28 +1921,23 @@ return response.json();
                     <div class="queue-item-status ${item.status}">${item.status}</div>
                 </div>
             </div>
-            ${showProgressBar ? `
+            ${isActive ? `
             <div class="queue-item-progress">
                 <div class="queue-progress-bar">
                     <div class="queue-progress-fill" style="width: ${overallProgressClamped}%; transition: width 0.3s ease;"></div>
                 </div>
-                <div class="queue-progress-text">${overallProgressClamped.toFixed(1)}% | ${item.completed_episodes}/${item.total_episodes} episodes</div>
+                <div class="queue-progress-text">${overallProgressClamped.toFixed(1)}%</div>
             </div>
             ${isDownloading ? `
             <div class="queue-item-progress episode-progress">
                 <div class="queue-progress-bar">
                     <div class="queue-progress-fill episode-progress-fill" style="width: ${episodeProgressClamped}%; transition: width 0.3s ease;"></div>
                 </div>
-                <div class="queue-progress-text episode-progress-text">Current Episode: ${episodeProgressClamped.toFixed(1)}%</div>
             </div>
             ` : ''}
-            ` : `
-            <div class="queue-item-progress">
-                <div class="queue-progress-text">${item.completed_episodes}/${item.total_episodes} episodes</div>
-            </div>
-            `}
+            ` : ''}
             <div class="queue-item-details">
-                ${escapeHtml(item.current_episode || (item.status === 'completed' ? 'Download completed' : 'Waiting in queue'))}
+                ${escapeHtml(detailText)}
             </div>
         `;
 
@@ -2083,6 +2097,7 @@ return response.json();
         loadProviderAniworld();
         loadProviderSto();
         loadProviderMovie4k();
+        loadProviderFilmpalast();
     }
 
     function _providerFetch(apiUrl, popularGrid, newGrid, loadingEl, contentEl, btnId, force) {
@@ -2120,6 +2135,11 @@ return response.json();
     function loadProviderMovie4k(force) {
         _providerFetch('/api/popular-new-movie4k', popularMovie4kGrid, newMovie4kGrid,
             movie4kLoading, movie4kContent, 'refresh-movie4k', force);
+    }
+
+    function loadProviderFilmpalast(force) {
+        _providerFetch('/api/popular-new-filmpalast', popularFilmpalastGrid, newFilmpalastGrid,
+            filmpalastLoading, filmpalastContent, 'refresh-filmpalast', force);
     }
 
     function displayProviderContent(popularItems, newItems, popularGrid, newGrid) {

@@ -54,28 +54,33 @@ def get_links(url: str) -> list[dict]:
         links = []
         seen = set()
 
-        # Stream links are grouped in <ul data-lang-key="N"> sections.
-        # Redirect hrefs lead to the actual hoster embed URL.
-        for ul in soup.select("ul[data-lang-key]"):
-            lang_key = str(ul.get("data-lang-key", "1"))
+        for li in soup.select("li[data-lang-key]"):
+            lang_key = str(li.get("data-lang-key", "1"))
             language = _LANG_MAP.get(lang_key, "de-dub")
-            for a in ul.select("a[href]"):
-                href = a.get("href", "")
-                if not href or href == "#":
-                    continue
-                if href.startswith("/"):
-                    href = BASE_URL + href
-                if href in seen:
-                    continue
-                seen.add(href)
-                try:
-                    r = requests.head(href, headers=_HEADERS, allow_redirects=True, timeout=8)
-                    final = r.url
-                except Exception:
-                    final = href
-                domain = urlparse(final).netloc.lstrip("www.")
-                if domain and "aniworld" not in domain:
-                    links.append({"hoster": domain, "url": final, "language": language})
+            href = li.get("data-link-target", "")
+            if not href:
+                a = li.select_one("a.watchEpisode[href]")
+                href = a.get("href", "") if a else ""
+            if not href or href == "#":
+                continue
+            if href.startswith("/"):
+                href = BASE_URL + href
+            if href in seen:
+                continue
+            seen.add(href)
+            try:
+                r = requests.head(
+                    href,
+                    headers={**_HEADERS, "Referer": url},
+                    allow_redirects=True,
+                    timeout=8,
+                )
+                final = r.url
+            except Exception:
+                final = href
+            domain = urlparse(final).netloc.lstrip("www.")
+            if domain and "aniworld" not in domain:
+                links.append({"hoster": domain, "url": final, "language": language})
 
         return links
     except Exception:

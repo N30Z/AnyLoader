@@ -63,6 +63,10 @@
                                 <input type="checkbox" name="site" value="movie4k.sx" id="site-movie4k" checked>
                                 <span class="checkbox-label">Movies</span>
                             </label>
+                            <label class="site-option">
+                                <input type="checkbox" name="site" value="filmpalast.to" id="site-filmpalast" checked>
+                                <span class="checkbox-label">Filmpalast</span>
+                            </label>
                         </div>
                     </div>
                 </div>
@@ -225,6 +229,30 @@
                                 <div class="anime-section" id="new-movie4k-section">
                                     <h4><i class="fas fa-star"></i> New</h4>
                                     <div class="anime-grid" id="new-movie4k-grid"></div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Filmpalast Column -->
+                        <div class="provider-column">
+                            <div class="provider-column-header">
+                                <h3>Filmpalast</h3>
+                                <button class="provider-refresh-btn" id="refresh-filmpalast" title="Reload Filmpalast">
+                                    <i class="fas fa-sync-alt"></i>
+                                </button>
+                            </div>
+                            <div class="provider-column-loading" id="filmpalast-loading">
+                                <div class="loading-spinner-small"></div>
+                                <span>Loading...</span>
+                            </div>
+                            <div class="provider-column-content" id="filmpalast-content" style="display: none;">
+                                <div class="anime-section" id="popular-filmpalast-section">
+                                    <h4><i class="fas fa-fire"></i> Popular</h4>
+                                    <div class="anime-grid" id="popular-filmpalast-grid"></div>
+                                </div>
+                                <div class="anime-section" id="new-filmpalast-section">
+                                    <h4><i class="fas fa-star"></i> New</h4>
+                                    <div class="anime-grid" id="new-filmpalast-grid"></div>
                                 </div>
                             </div>
                         </div>

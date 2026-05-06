@@ -79,27 +79,30 @@ def get_links(url: str) -> list[dict]:
         links = []
         seen = set()
 
-        # Stream links are grouped in <ul data-lang-key="N"> sections.
-        for ul in soup.select("ul[data-lang-key]"):
-            lang_key = str(ul.get("data-lang-key", "1"))
-            language = _LANG_MAP.get(lang_key, "de-dub")
-            for a in ul.select("a[href]"):
-                href = a.get("href", "")
-                if not href or href == "#":
-                    continue
-                if href.startswith("/"):
-                    href = BASE_URL + href
-                if href in seen:
-                    continue
-                seen.add(href)
-                try:
-                    r = requests.head(href, headers=_HEADERS, allow_redirects=True, timeout=8)
-                    final = r.url
-                except Exception:
-                    final = href
-                domain = urlparse(final).netloc.lstrip("www.")
-                if domain and "s.to" not in domain:
-                    links.append({"hoster": domain, "url": final, "language": language})
+        for btn in soup.select("button.link-box[data-play-url]"):
+            play_url = btn.get("data-play-url", "")
+            if not play_url or play_url == "#":
+                continue
+            lang_id = str(btn.get("data-language-id", "1"))
+            language = _LANG_MAP.get(lang_id, "de-dub")
+            if play_url.startswith("/"):
+                play_url = BASE_URL + play_url
+            if play_url in seen:
+                continue
+            seen.add(play_url)
+            try:
+                r = requests.head(
+                    play_url,
+                    headers={**_HEADERS, "Referer": url},
+                    allow_redirects=True,
+                    timeout=8,
+                )
+                final = r.url
+            except Exception:
+                final = play_url
+            domain = urlparse(final).netloc.lstrip("www.")
+            if domain and "s.to" not in domain:
+                links.append({"hoster": domain, "url": final, "language": language})
 
         return links
     except Exception:
