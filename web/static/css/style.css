@@ -1814,6 +1814,24 @@ body[data-theme="dark"] .results-section {
     background: rgba(245, 101, 101, 0.15);
 }
 
+.queue-restart-btn {
+    background: none;
+    border: none;
+    color: var(--text-tertiary);
+    cursor: pointer;
+    padding: 0.2rem 0.4rem;
+    border-radius: 4px;
+    font-size: 0.75rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.queue-restart-btn:hover {
+    color: #68d391;
+    background: rgba(104, 211, 145, 0.15);
+}
+
 .queue-item-title {
     font-weight: 600;
     color: var(--text-secondary);

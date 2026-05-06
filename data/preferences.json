@@ -1,0 +1,17 @@
+{
+  "theme": "dark",
+  "accent_color": "purple",
+  "custom_accent_hex": "",
+  "download_dir": "C:\\Users\\User\\Downloads\\AnyLoader",
+  "default_language": "German Dub",
+  "preferred_hoster": "",
+  "chunks": 10,
+  "animations_enabled": true,
+  "plex_enabled": false,
+  "plex_token": "",
+  "max_concurrent_downloads": null,
+  "provider_timeout": null,
+  "download_directory": "C:\\Users\\User\\Downloads",
+  "default_provider": "",
+  "custom_color": null
+}

@@ -49,29 +49,34 @@ _queue: dict[str, dict] = {}  # id → entry
 # ── public API ────────────────────────────────────────────────────────────────
 
 def enqueue(
-    episode_urls: list[str],
+    episodes: list[dict],
     anime_title: str,
     language: str | None,
     preferences: dict,
 ) -> list[str]:
     """
-    Queue one download per URL.  Returns the list of assigned download IDs.
+    Queue one download per episode dict.  Returns the list of assigned download IDs.
 
     Args:
-        episode_urls:  Episode or movie page URLs on the source site.
+        episodes:      List of dicts with at least "url", optionally "season" and "episode".
         anime_title:   Display title used for grouping in the frontend.
         language:      Preferred language code ("de-dub", "en-sub", "de-sub").
         preferences:   Dict with at least "download_dir" and optionally
                        "preferred_hoster" (domain substring, e.g. "voe").
     """
     ids = []
-    for url in episode_urls:
-        entry = _make_entry(url, anime_title, language)
+    stagger = len(episodes) >= 3
+    for i, ep in enumerate(episodes):
+        url = ep["url"]
+        season = ep.get("season")
+        episode = ep.get("episode")
+        entry = _make_entry(url, anime_title, language, season, episode)
         with _lock:
             _queue[entry["id"]] = entry
+        start_delay = i * 6 if stagger else 0
         t = threading.Thread(
             target=_worker,
-            args=(entry["id"], url, language, preferences),
+            args=(entry["id"], url, language, preferences, start_delay),
             daemon=True,
         )
         t.start()
@@ -94,6 +99,35 @@ def get_queue_status() -> dict:
     return {"active": active, "completed": completed}
 
 
+def restart(download_id: str, preferences: dict) -> bool:
+    """Re-queue a failed or cancelled download using the same URL and language."""
+    with _lock:
+        entry = _queue.get(download_id)
+        if not entry or entry["status"] not in ("error", "cancelled"):
+            return False
+        entry.update({
+            "status": "pending",
+            "progress": 0.0,
+            "current_episode_progress": 0.0,
+            "downloaded_bytes": 0,
+            "total_bytes": 0,
+            "speed_bps": 0.0,
+            "eta_s": None,
+            "file_path": None,
+            "error": None,
+        })
+        url = entry["url"]
+        language = entry["language"]
+
+    t = threading.Thread(
+        target=_worker,
+        args=(download_id, url, language, preferences),
+        daemon=True,
+    )
+    t.start()
+    return True
+
+
 def cancel(download_id: str) -> bool:
     with _lock:
         entry = _queue.get(download_id)
@@ -111,13 +145,17 @@ def get_entry(download_id: str) -> dict | None:
 
 # ── internal helpers ──────────────────────────────────────────────────────────
 
-def _make_entry(url: str, anime_title: str, language: str | None) -> dict:
+def _make_entry(url: str, anime_title: str, language: str | None,
+                season: int | None = None, episode: int | None = None) -> dict:
     return {
         "id": str(uuid.uuid4()),
         "anime_title": anime_title,
         "title": anime_title,
         "url": url,
         "language": language,
+        "season": season,
+        "episode": episode,
+        "episode_number": episode,
         "status": "pending",
         "progress": 0.0,
         "current_episode_progress": 0.0,
@@ -175,7 +213,13 @@ def _is_cancelled(download_id: str) -> bool:
 
 # ── worker ────────────────────────────────────────────────────────────────────
 
-def _worker(download_id: str, url: str, language: str | None, preferences: dict) -> None:
+def _worker(download_id: str, url: str, language: str | None, preferences: dict,
+            start_delay: int = 0) -> None:
+    if start_delay > 0:
+        time.sleep(start_delay)
+        if _is_cancelled(download_id):
+            return
+
     try:
         # 1 — resolve site module from URL domain
         site = get_site_module_for_url(url)
@@ -237,14 +281,22 @@ def _download_file(download_id: str, url: str, preferences: dict) -> None:
     dest_dir.mkdir(parents=True, exist_ok=True)
 
     with _lock:
-        title = _queue[download_id].get("anime_title", download_id)
+        entry = _queue[download_id]
+        title = entry.get("anime_title", download_id)
+        season = entry.get("season")
+        episode = entry.get("episode")
+
     safe_title = re.sub(r'[<>:"/\\|?*]', "_", title)
+    if season is not None and episode is not None:
+        filename_base = f"{safe_title} S{season:02d}E{episode:02d}"
+    else:
+        filename_base = safe_title
 
     if ".m3u8" in url:
-        _download_m3u8(download_id, url, dest_dir / f"{safe_title}.mp4", preferences)
+        _download_m3u8(download_id, url, dest_dir / f"{filename_base}.mp4", preferences)
     else:
         ext = Path(urlparse(url).path).suffix or ".mp4"
-        _download_direct(download_id, url, dest_dir / f"{safe_title}{ext}", preferences)
+        _download_direct(download_id, url, dest_dir / f"{filename_base}{ext}", preferences)
 
 
 def _download_direct(download_id: str, url: str, dest: Path, preferences: dict) -> None:
@@ -267,75 +319,83 @@ def _download_direct(download_id: str, url: str, dest: Path, preferences: dict) 
 
 def _download_parallel(download_id: str, url: str, dest: Path,
                         headers: dict, total: int, chunks: int) -> None:
-    # Pre-allocate file (sparse on NTFS/ext4 — no actual disk write for the gap)
-    with open(dest, "wb") as f:
-        f.seek(total - 1)
-        f.write(b"\x00")
+    completed = False
+    try:
+        # Pre-allocate file (sparse on NTFS/ext4 — no actual disk write for the gap)
+        with open(dest, "wb") as f:
+            f.seek(total - 1)
+            f.write(b"\x00")
 
-    chunk_size = total // chunks
-    ranges = [
-        (i, i * chunk_size, (i + 1) * chunk_size - 1 if i < chunks - 1 else total - 1)
-        for i in range(chunks)
-    ]
-    progress_lock = threading.Lock()
-    downloaded_total = [0]
+        chunk_size = total // chunks
+        ranges = [
+            (i, i * chunk_size, (i + 1) * chunk_size - 1 if i < chunks - 1 else total - 1)
+            for i in range(chunks)
+        ]
+        progress_lock = threading.Lock()
+        downloaded_total = [0]
 
-    def fetch(idx: int, start: int, end: int) -> None:
-        with requests.get(
-            url,
-            headers={**headers, "Range": f"bytes={start}-{end}"},
-            stream=True,
-            timeout=60,
-        ) as resp:
-            resp.raise_for_status()
-            with open(dest, "r+b") as f:
-                f.seek(start)
-                for data in resp.iter_content(chunk_size=65536):
-                    if _is_cancelled(download_id):
-                        return
-                    f.write(data)
-                    with progress_lock:
-                        downloaded_total[0] += len(data)
-                        _update_stats(download_id, downloaded_total[0], total)
+        def fetch(idx: int, start: int, end: int) -> None:
+            with requests.get(
+                url,
+                headers={**headers, "Range": f"bytes={start}-{end}"},
+                stream=True,
+                timeout=60,
+            ) as resp:
+                resp.raise_for_status()
+                with open(dest, "r+b") as f:
+                    f.seek(start)
+                    for data in resp.iter_content(chunk_size=65536):
+                        if _is_cancelled(download_id):
+                            return
+                        f.write(data)
+                        with progress_lock:
+                            downloaded_total[0] += len(data)
+                            _update_stats(download_id, downloaded_total[0], total)
 
-    error: list[str] = []
-    with ThreadPoolExecutor(max_workers=chunks) as executor:
-        futures = {executor.submit(fetch, idx, start, end): idx for idx, start, end in ranges}
-        for future in as_completed(futures):
-            if _is_cancelled(download_id):
-                dest.unlink(missing_ok=True)
-                return
-            exc = future.exception()
-            if exc and not error:
-                error.append(str(exc))
+        error: list[str] = []
+        with ThreadPoolExecutor(max_workers=chunks) as executor:
+            futures = {executor.submit(fetch, idx, start, end): idx for idx, start, end in ranges}
+            for future in as_completed(futures):
+                if _is_cancelled(download_id):
+                    return
+                exc = future.exception()
+                if exc and not error:
+                    error.append(str(exc))
 
-    if error:
-        dest.unlink(missing_ok=True)
-        _set(download_id, status="error", error=f"Parallel download failed: {error[0]}")
-        return
+        if error:
+            _set(download_id, status="error", error=f"Parallel download failed: {error[0]}")
+            return
 
-    _set(download_id, status="completed", progress=100.0, current_episode_progress=100.0,
-         file_path=str(dest))
+        completed = True
+        _set(download_id, status="completed", progress=100.0, current_episode_progress=100.0,
+             file_path=str(dest))
+    finally:
+        if not completed:
+            dest.unlink(missing_ok=True)
 
 
 def _download_simple(download_id: str, url: str, dest: Path, headers: dict) -> None:
-    with requests.get(url, stream=True, timeout=30, headers=headers) as resp:
-        resp.raise_for_status()
-        total = int(resp.headers.get("content-length", 0))
-        downloaded = 0
-        with open(dest, "wb") as f:
-            for chunk in resp.iter_content(chunk_size=65536):
-                if _is_cancelled(download_id):
-                    dest.unlink(missing_ok=True)
-                    return
-                if chunk:
-                    f.write(chunk)
-                    downloaded += len(chunk)
-                    _update_stats(download_id, downloaded, total)
-
-    _set(download_id, status="completed", progress=100.0, current_episode_progress=100.0,
-         downloaded_bytes=total or downloaded, total_bytes=total,
-         speed_bps=0.0, eta_s=0, file_path=str(dest))
+    completed = False
+    try:
+        with requests.get(url, stream=True, timeout=30, headers=headers) as resp:
+            resp.raise_for_status()
+            total = int(resp.headers.get("content-length", 0))
+            downloaded = 0
+            with open(dest, "wb") as f:
+                for chunk in resp.iter_content(chunk_size=65536):
+                    if _is_cancelled(download_id):
+                        return
+                    if chunk:
+                        f.write(chunk)
+                        downloaded += len(chunk)
+                        _update_stats(download_id, downloaded, total)
+        completed = True
+        _set(download_id, status="completed", progress=100.0, current_episode_progress=100.0,
+             downloaded_bytes=total or downloaded, total_bytes=total,
+             speed_bps=0.0, eta_s=0, file_path=str(dest))
+    finally:
+        if not completed:
+            dest.unlink(missing_ok=True)
 
 
 _YTDLP_RE = re.compile(
@@ -398,33 +458,38 @@ def _try_ytdlp(download_id: str, url: str, dest: Path, preferences: dict) -> boo
     except FileNotFoundError:
         return False  # yt-dlp not installed
 
-    for line in proc.stdout:
-        if _is_cancelled(download_id):
-            proc.kill()
+    ytdlp_completed = False
+    try:
+        for line in proc.stdout:
+            if _is_cancelled(download_id):
+                proc.kill()
+                return True  # finally cleans up all stem files
+
+            m = _YTDLP_RE.search(line)
+            if m:
+                pct         = float(m.group(1))
+                total_bytes = _parse_size(m.group(2))
+                speed_bps   = _parse_size(m.group(3).replace("/s", ""))
+                eta_s       = _parse_eta(m.group(4))
+                dl_bytes    = int(total_bytes * pct / 100) if total_bytes else 0
+                _set(download_id,
+                     progress=pct, current_episode_progress=pct,
+                     downloaded_bytes=dl_bytes, total_bytes=total_bytes,
+                     speed_bps=speed_bps, eta_s=eta_s)
+
+        proc.wait()
+        if proc.returncode == 0:
+            results = [f for f in dest.parent.glob(dest.stem + ".*") if f.suffix != ".part"]
+            file_path = str(results[0]) if results else str(dest)
+            _set(download_id, status="completed", progress=100.0, current_episode_progress=100.0,
+                 speed_bps=0.0, eta_s=0, file_path=file_path)
+            ytdlp_completed = True
+        else:
+            _set(download_id, status="error", error=f"yt-dlp exited with code {proc.returncode}")
+    finally:
+        if not ytdlp_completed:
             for f in dest.parent.glob(dest.stem + ".*"):
                 f.unlink(missing_ok=True)
-            return True
-
-        m = _YTDLP_RE.search(line)
-        if m:
-            pct         = float(m.group(1))
-            total_bytes = _parse_size(m.group(2))
-            speed_bps   = _parse_size(m.group(3).replace("/s", ""))
-            eta_s       = _parse_eta(m.group(4))
-            dl_bytes    = int(total_bytes * pct / 100) if total_bytes else 0
-            _set(download_id,
-                 progress=pct, current_episode_progress=pct,
-                 downloaded_bytes=dl_bytes, total_bytes=total_bytes,
-                 speed_bps=speed_bps, eta_s=eta_s)
-
-    proc.wait()
-    if proc.returncode == 0:
-        results = [f for f in dest.parent.glob(dest.stem + ".*") if not f.suffix == ".part"]
-        file_path = str(results[0]) if results else str(dest)
-        _set(download_id, status="completed", progress=100.0, current_episode_progress=100.0,
-             speed_bps=0.0, eta_s=0, file_path=file_path)
-    else:
-        _set(download_id, status="error", error=f"yt-dlp exited with code {proc.returncode}")
     return True
 
 
@@ -438,33 +503,37 @@ def _download_m3u8_ffmpeg(download_id: str, url: str, dest: Path) -> None:
     ]
     proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
 
-    duration_s: float | None = None
-    for line in proc.stderr:
-        if _is_cancelled(download_id):
-            proc.kill()
-            dest.unlink(missing_ok=True)
-            return
+    completed = False
+    try:
+        duration_s: float | None = None
+        for line in proc.stderr:
+            if _is_cancelled(download_id):
+                proc.kill()
+                return  # finally cleans up
 
-        if duration_s is None:
-            m = re.search(r"Duration:\s*(\d+):(\d+):(\d+\.?\d*)", line)
-            if m:
+            if duration_s is None:
+                m = re.search(r"Duration:\s*(\d+):(\d+):(\d+\.?\d*)", line)
+                if m:
+                    h, mn, s = int(m.group(1)), int(m.group(2)), float(m.group(3))
+                    duration_s = h * 3600 + mn * 60 + s
+
+            m = re.search(r"time=(\d+):(\d+):(\d+\.?\d*)", line)
+            if m and duration_s:
                 h, mn, s = int(m.group(1)), int(m.group(2)), float(m.group(3))
-                duration_s = h * 3600 + mn * 60 + s
+                elapsed = h * 3600 + mn * 60 + s
+                pct = round(min(elapsed / duration_s * 100, 99.9), 1)
+                _set(download_id, progress=pct, current_episode_progress=pct)
 
-        m = re.search(r"time=(\d+):(\d+):(\d+\.?\d*)", line)
-        if m and duration_s:
-            h, mn, s = int(m.group(1)), int(m.group(2)), float(m.group(3))
-            elapsed = h * 3600 + mn * 60 + s
-            pct = round(min(elapsed / duration_s * 100, 99.9), 1)
-            _set(download_id, progress=pct, current_episode_progress=pct)
-
-    proc.wait()
-    if proc.returncode == 0:
-        _set(download_id, status="completed", progress=100.0, current_episode_progress=100.0,
-             file_path=str(dest))
-    else:
-        dest.unlink(missing_ok=True)
-        _set(download_id, status="error", error=f"ffmpeg exited with code {proc.returncode}")
+        proc.wait()
+        if proc.returncode == 0:
+            completed = True
+            _set(download_id, status="completed", progress=100.0, current_episode_progress=100.0,
+                 file_path=str(dest))
+        else:
+            _set(download_id, status="error", error=f"ffmpeg exited with code {proc.returncode}")
+    finally:
+        if not completed:
+            dest.unlink(missing_ok=True)
 
 
 def _download_m3u8_segments(download_id: str, url: str, dest: Path) -> None:
@@ -513,26 +582,30 @@ def _download_m3u8_segments(download_id: str, url: str, dest: Path) -> None:
     speed_t = time.monotonic()
     speed_b = 0
 
-    with open(dest, "wb") as f:
-        for i, seg_url in enumerate(segments):
-            if _is_cancelled(download_id):
-                dest.unlink(missing_ok=True)
-                return
-            data = _fetch(seg_url).content
-            f.write(data)
-            downloaded_bytes += len(data)
-            pct = round((i + 1) / total_segs * 100, 1)
+    completed = False
+    try:
+        with open(dest, "wb") as f:
+            for i, seg_url in enumerate(segments):
+                if _is_cancelled(download_id):
+                    return  # finally cleans up
+                data = _fetch(seg_url).content
+                f.write(data)
+                downloaded_bytes += len(data)
+                pct = round((i + 1) / total_segs * 100, 1)
 
-            now = time.monotonic()
-            dt = now - speed_t
-            if dt >= 0.5:
-                speed_bps = (downloaded_bytes - speed_b) / dt
-                speed_t = now
-                speed_b = downloaded_bytes
+                now = time.monotonic()
+                dt = now - speed_t
+                if dt >= 0.5:
+                    speed_bps = (downloaded_bytes - speed_b) / dt
+                    speed_t = now
+                    speed_b = downloaded_bytes
 
-            _set(download_id, progress=pct, current_episode_progress=pct,
-                 downloaded_bytes=downloaded_bytes, total_bytes=0, speed_bps=speed_bps)
-
-    _set(download_id, status="completed", progress=100.0, current_episode_progress=100.0,
-         downloaded_bytes=downloaded_bytes, total_bytes=0,
-         speed_bps=0.0, eta_s=0, file_path=str(dest))
+                _set(download_id, progress=pct, current_episode_progress=pct,
+                     downloaded_bytes=downloaded_bytes, total_bytes=0, speed_bps=speed_bps)
+        completed = True
+        _set(download_id, status="completed", progress=100.0, current_episode_progress=100.0,
+             downloaded_bytes=downloaded_bytes, total_bytes=0,
+             speed_bps=0.0, eta_s=0, file_path=str(dest))
+    finally:
+        if not completed:
+            dest.unlink(missing_ok=True)

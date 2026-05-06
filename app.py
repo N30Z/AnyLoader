@@ -287,11 +287,15 @@ def _scrape_series_episodes(series_url: str, folder_path: str | None, prefs: dic
 
     # Description
     description = ""
-    for sel in ("p.seri_des", ".seriesDescription", "meta[name='description']"):
-        el = soup.select_one(sel)
-        if el:
-            description = el.get("content", "") if el.name == "meta" else el.get_text(strip=True)
-            break
+    seri_des = soup.select_one("p.seri_des[data-full-description]")
+    if seri_des:
+        description = str(seri_des.get("data-full-description") or "").strip()
+    if not description:
+        for sel in ("span.description-text", ".seriesDescription", "meta[name='description']"):
+            el = soup.select_one(sel)
+            if el:
+                description = el.get("content", "") if el.name == "meta" else el.get_text(strip=True)
+                break
 
     # Discover season numbers from links on the series page
     season_nums: set[int] = set()
@@ -305,6 +309,10 @@ def _scrape_series_episodes(series_url: str, folder_path: str | None, prefs: dic
     episodes: dict[str, list] = {}
     movies: list[dict] = []
     available_languages: set[str] = set()
+
+    netloc_lower = urlparse(series_url).netloc.lower()
+    is_aniworld = "aniworld" in netloc_lower
+    is_sto = "s.to" in netloc_lower
 
     for season_num in sorted(season_nums):
         season_url = series_url.rstrip("/") + f"/staffel-{season_num}"
@@ -335,12 +343,51 @@ def _scrape_series_episodes(series_url: str, folder_path: str | None, prefs: dic
                 continue
             ep_links[ep_num] = href if href.startswith("http") else base_url + href
 
-            # Title from the table row
-            td = a.find_parent("td")
-            if td:
-                strong = td.find("strong")
-                if strong:
-                    ep_titles[ep_num] = strong.get_text(strip=True)
+        if is_aniworld:
+            for td in s_soup.select("td.seasonEpisodeTitle"):
+                link = td.find("a", href=True)
+                if not link:
+                    continue
+                m = pattern.search(str(link.get("href", "")))
+                if not m:
+                    continue
+                ep_num = int(m.group(1))
+                strong = link.find("strong")
+                span = link.find("span")
+                g_text = strong.get_text(strip=True) if strong else ""
+                e_text = span.get_text(strip=True) if span else ""
+                if g_text and e_text:
+                    ep_titles[ep_num] = f"{g_text} / {e_text}"
+                elif g_text:
+                    ep_titles[ep_num] = g_text
+                elif e_text:
+                    ep_titles[ep_num] = e_text
+        elif is_sto:
+            de_tags = s_soup.select("strong.episode-title-ger")
+            en_tags = s_soup.select("span.episode-title-eng")
+            for i, (de_tag, en_tag) in enumerate(zip(de_tags, en_tags), start=1):
+                de_text = de_tag.get_text(strip=True)
+                en_text = en_tag.get_text(strip=True)
+                if de_text and en_text:
+                    ep_titles[i] = f"{de_text} / {en_text}"
+                elif de_text:
+                    ep_titles[i] = de_text
+                elif en_text:
+                    ep_titles[i] = en_text
+        else:
+            for a in s_soup.find_all("a", href=True):
+                href = str(a["href"])
+                m = pattern.search(href)
+                if not m:
+                    continue
+                ep_num = int(m.group(1))
+                if ep_num in ep_titles:
+                    continue
+                td = a.find_parent("td")
+                if td:
+                    strong = td.find("strong")
+                    if strong:
+                        ep_titles[ep_num] = strong.get_text(strip=True)
 
         eps = []
         for ep_num in sorted(ep_links):
@@ -417,7 +464,9 @@ def _scrape_filmpalast_episode(movie_url: str) -> dict:
         if h1:
             title = h1.get_text(strip=True)
 
-        desc_el = soup.select_one("meta[name='description']") or soup.select_one(".beschreibung")
+        desc_el = (soup.select_one("span[itemprop='description']")
+                   or soup.select_one("meta[name='description']")
+                   or soup.select_one(".beschreibung"))
         if desc_el:
             description = desc_el.get("content", "") if desc_el.name == "meta" else desc_el.get_text(strip=True)
     except Exception:
@@ -446,7 +495,9 @@ def _scrape_movie4k_episode(movie_url: str) -> dict:
         if h1:
             title = h1.get_text(strip=True)
 
-        desc_el = soup.select_one("meta[name='description']") or soup.select_one(".description")
+        desc_el = (soup.select_one("#storyline span")
+                   or soup.select_one("meta[name='description']")
+                   or soup.select_one(".description"))
         if desc_el:
             description = desc_el.get("content", "") if desc_el.name == "meta" else desc_el.get_text(strip=True)
 
@@ -500,17 +551,20 @@ def api_episodes():
 @app.route("/api/download", methods=["POST"])
 def api_download():
     body = request.get_json(force=True, silent=True) or {}
-    episode_urls = body.get("episode_urls", [])
+    episodes = body.get("episodes") or []
+    # Backward compat: old clients sent a flat episode_urls list
+    if not episodes:
+        episodes = [{"url": u} for u in body.get("episode_urls", [])]
     anime_title = body.get("anime_title", "Unknown")
     language_label = body.get("language") or ""
-    if not episode_urls:
+    if not episodes:
         return jsonify({"success": False, "error": "No episode URLs provided"})
 
     # Convert frontend display label → internal language code
     language = _LANG_LABEL_TO_CODE.get(language_label, language_label) or None
 
     prefs = _load_prefs()
-    ids = download_manager.enqueue(episode_urls, anime_title, language, prefs)
+    ids = download_manager.enqueue(episodes, anime_title, language, prefs)
     return jsonify({"success": True, "ids": ids})
 
 
@@ -525,6 +579,13 @@ def api_queue_status():
 @app.route("/api/queue/cancel/<download_id>", methods=["POST"])
 def api_queue_cancel(download_id):
     ok = download_manager.cancel(download_id)
+    return jsonify({"success": ok})
+
+
+@app.route("/api/queue/restart/<download_id>", methods=["POST"])
+def api_queue_restart(download_id):
+    prefs = _load_prefs()
+    ok = download_manager.restart(download_id, prefs)
     return jsonify({"success": ok})
 
 
@@ -684,10 +745,15 @@ def _cached(key: str, fetcher, force: bool) -> dict:
             return entry["data"]
     try:
         data = fetcher()
-    except Exception:
-        data = {"popular": [], "new": []}
-    with _cache_lock:
-        _popular_cache[key] = {"data": data, "ts": time.time()}
+    except Exception as exc:
+        logger.warning("popular fetch failed [%s]: %s", key, exc)
+        return {"popular": [], "new": []}
+    # Only cache non-empty results so a selector failure doesn't stick for an hour
+    if data.get("popular") or data.get("new"):
+        with _cache_lock:
+            _popular_cache[key] = {"data": data, "ts": time.time()}
+    else:
+        logger.warning("popular fetch returned empty [%s]", key)
     return data
 
 
@@ -800,51 +866,51 @@ def _fetch_sto_popular() -> dict:
     return {"popular": popular, "new": new}
 
 
+def _movie4k_slug(title: str) -> str:
+    slug = title.lower()
+    slug = re.sub(r"[äÄ]", "a", slug)
+    slug = re.sub(r"[öÖ]", "o", slug)
+    slug = re.sub(r"[üÜ]", "u", slug)
+    slug = re.sub(r"ß", "ss", slug)
+    slug = re.sub(r"[^a-z0-9\s-]", "", slug)
+    slug = re.sub(r"[\s-]+", "-", slug)
+    return slug.strip("-")
+
+
 def _fetch_movie4k_popular() -> dict:
-    resp = requests.get("https://movie4k.sx", headers=_HEADERS, timeout=15)
+    headers = {
+        "User-Agent": _HEADERS["User-Agent"],
+        "Accept": "application/json, text/plain, */*",
+        "Accept-Encoding": "gzip, deflate",
+        "Referer": "https://movie4k.sx/browse?c=movie&m=filter&order_by=Trending&lang=&type=movies",
+        "Sec-Fetch-Dest": "empty",
+        "Sec-Fetch-Mode": "cors",
+        "Sec-Fetch-Site": "same-origin",
+    }
+    api_url = ("https://movie4k.sx/data/browse/?lang=2&keyword=&year=&rating=&votes=&genre=&country=&cast=&directors=&type=movies&order_by=trending&page=1&limit=20"
+    )
+
+    resp = requests.get(api_url, headers=headers, timeout=15)
     resp.raise_for_status()
-    soup = BeautifulSoup(resp.text, "html.parser")
+    data = resp.json()
 
-    # Collect cards grouped by the nearest heading so we can split popular vs new
-    sections: dict[str, list] = {"popular": [], "new": []}
-    seen: set = set()
-
-    for a in soup.find_all("a", href=re.compile(r"/watch/[^/]+/[a-f0-9]+")):
-        href = str(a["href"])
-        if href in seen:
+    popular: list[dict] = []
+    for m in data.get("movies", []):
+        title = m.get("title", "")
+        if not title:
             continue
-        seen.add(href)
+        movie_id = m.get("_id", "")
+        poster_path = m.get("poster_path", "")
+        cover = f"https://image.tmdb.org/t/p/w92{poster_path}" if poster_path else None
+        slug = _movie4k_slug(title)
+        popular.append({
+            "title": title,
+            "cover": cover,
+            "url": f"https://movie4k.sx/watch/{slug}/{movie_id}",
+            "site": "movie4k.sx",
+        })
 
-        # Walk up to find a card container, then find a title within it
-        parent = a.find_parent(["div", "article", "li"])
-        name = ""
-        if parent:
-            h_tag = parent.find(["h1", "h2", "h3", "h4", "h5"])
-            if h_tag:
-                name = h_tag.get_text(strip=True)
-        name = name or a.get("title", "").strip() or a.get_text(strip=True).strip()
-        if not name:
-            continue
-
-        img = (parent or a).find("img") if parent else a.find("img")
-        cover = (img.get("data-src") or img.get("src")) if img else None
-        if cover and cover.startswith("/"):
-            cover = "https://movie4k.sx" + cover
-
-        url = "https://movie4k.sx" + href if href.startswith("/") else href
-        entry = {"title": name, "cover": cover, "url": url, "site": "movie4k.sx"}
-
-        # Assign to popular or new based on the nearest preceding section heading
-        preceding_h = None
-        for h_tag in soup.find_all(["h2", "h3"]):
-            if h_tag.find_next("a", href=href):
-                preceding_h = h_tag.get_text(strip=True).lower()
-                break
-        bucket = "new" if preceding_h and "neu" in preceding_h else "popular"
-        if len(sections[bucket]) < 10:
-            sections[bucket].append(entry)
-
-    return sections
+    return {"popular": popular, "new": []}
 
 
 @app.route("/api/popular-new")

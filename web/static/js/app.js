@@ -24,9 +24,6 @@ document.addEventListener('DOMContentLoaded', function() {
     const newStoGrid = document.getElementById('new-sto-grid');
     const popularMovie4kGrid = document.getElementById('popular-movie4k-grid');
     const newMovie4kGrid = document.getElementById('new-movie4k-grid');
-    const popularFilmpalastGrid = document.getElementById('popular-filmpalast-grid');
-    const newFilmpalastGrid = document.getElementById('new-filmpalast-grid');
-
     // Provider column loading elements
     const aniworldLoading = document.getElementById('aniworld-loading');
     const aniworldContent = document.getElementById('aniworld-content');
@@ -34,8 +31,6 @@ document.addEventListener('DOMContentLoaded', function() {
     const stoContent = document.getElementById('sto-content');
     const movie4kLoading = document.getElementById('movie4k-loading');
     const movie4kContent = document.getElementById('movie4k-content');
-    const filmpalastLoading = document.getElementById('filmpalast-loading');
-    const filmpalastContent = document.getElementById('filmpalast-content');
 
     // Theme toggle elements
     const themeToggle = document.getElementById('theme-toggle');
@@ -241,11 +236,9 @@ document.addEventListener('DOMContentLoaded', function() {
     const refreshAniworldBtn = document.getElementById('refresh-aniworld');
     const refreshStoBtn = document.getElementById('refresh-sto');
     const refreshMovie4kBtn = document.getElementById('refresh-movie4k');
-    const refreshFilmpalastBtn = document.getElementById('refresh-filmpalast');
     if (refreshAniworldBtn) refreshAniworldBtn.addEventListener('click', () => loadProviderAniworld(true));
     if (refreshStoBtn) refreshStoBtn.addEventListener('click', () => loadProviderSto(true));
     if (refreshMovie4kBtn) refreshMovie4kBtn.addEventListener('click', () => loadProviderMovie4k(true));
-    if (refreshFilmpalastBtn) refreshFilmpalastBtn.addEventListener('click', () => loadProviderFilmpalast(true));
 
     // Navbar title click functionality
     if (navTitle) {
@@ -1047,7 +1040,7 @@ return response.json();
                         <input type="checkbox" class="episode-checkbox" id="episode-${episodeId}" data-local="${isLocal}" ${selectedEpisodes.has(episodeId) ? 'checked' : ''}>
                     </td>
                     <td class="episode-number-cell">${episode.episode}</td>
-                    <td class="episode-title-cell">${escapeHtml(episode.title)}${localBadge}${progressHtml}</td>
+                    <td class="episode-title-cell">${formatEpisodeTitle(episode.title)}${localBadge}${progressHtml}</td>
                     <td>${playBtn}</td>
                 `;
 
@@ -1161,7 +1154,7 @@ return response.json();
                         <input type="checkbox" class="episode-checkbox" id="movie-${movieId}" data-local="${isLocal}" ${selectedEpisodes.has(movieId) ? 'checked' : ''}>
                     </td>
                     <td class="episode-number-cell">${index + 1}</td>
-                    <td class="episode-title-cell">${escapeHtml(movie.title)}${localBadge}${progressHtml}</td>
+                    <td class="episode-title-cell">${formatEpisodeTitle(movie.title)}${localBadge}${progressHtml}</td>
                     <td>${playBtn}</td>
                 `;
 
@@ -1527,29 +1520,33 @@ return response.json();
         confirmDownload.disabled = true;
         confirmDownload.textContent = 'Starting...';
 
-        // Collect selected episode and movie URLs
-        const selectedEpisodeUrls = [];
+        // Collect selected episode and movie metadata
+        const selectedEpisodesList = [];
         selectedEpisodes.forEach(episodeKey => {
             if (episodeKey.startsWith('movie-')) {
                 const movieNum = episodeKey.split('-')[1];
                 const movieData = availableMovies.find(movie => movie.movie == movieNum);
                 if (movieData) {
-                    selectedEpisodeUrls.push(movieData.url);
+                    selectedEpisodesList.push({ url: movieData.url });
                 }
             } else {
                 const [season, episode] = episodeKey.split('-').map(Number);
                 const episodeData = availableEpisodes[season]?.find(ep => ep.season === season && ep.episode === episode);
                 if (episodeData) {
-                    selectedEpisodeUrls.push(episodeData.url);
+                    selectedEpisodesList.push({ url: episodeData.url, season: episodeData.season, episode: episodeData.episode });
                 }
             }
+        });
+        selectedEpisodesList.sort((a, b) => {
+            if ((a.season || 0) !== (b.season || 0)) return (a.season || 0) - (b.season || 0);
+            return (a.episode || 0) - (b.episode || 0);
         });
 
         // Get language from flag buttons
         const selectedLanguage = getSelectedLanguage() || (currentDownloadData.site === 's.to' ? 'German Dub' : 'German Sub');
 
         const requestPayload = {
-            episode_urls: selectedEpisodeUrls,
+            episodes: selectedEpisodesList,
             language: selectedLanguage,
             provider: 'auto',
             anime_title: currentDownloadData.anime,
@@ -1650,6 +1647,14 @@ return response.json();
         const div = document.createElement('div');
         div.textContent = text;
         return div.innerHTML;
+    }
+
+    function formatEpisodeTitle(title) {
+        const idx = title.indexOf(' / ');
+        if (idx === -1) return escapeHtml(title);
+        const de = title.slice(0, idx);
+        const en = title.slice(idx + 3);
+        return `${escapeHtml(de)} / <span class="episode-title-eng">${escapeHtml(en)}</span>`;
     }
 
     function groupItemsByTitle(items) {
@@ -1901,6 +1906,7 @@ return response.json();
         const overallProgressClamped = Math.max(0, Math.min(100, overallProgress));
         const episodeProgressClamped = Math.max(0, Math.min(100, episodeProgress));
         const canCancel = isActive;
+        const canRestart = item.status === 'error' || item.status === 'cancelled';
 
         const statusLabels = {
             pending: 'Waiting in queue',
@@ -1917,6 +1923,7 @@ return response.json();
             <div class="queue-item-header">
                 <div class="queue-item-title">${escapeHtml(item.anime_title)}</div>
                 <div class="queue-item-header-right">
+                    ${canRestart ? `<button class="queue-restart-btn" data-id="${item.id}" title="Restart download"><i class="fas fa-redo"></i></button>` : ''}
                     ${canCancel ? `<button class="queue-cancel-btn" data-id="${item.id}" title="Cancel download"><i class="fas fa-times"></i></button>` : ''}
                     <div class="queue-item-status ${item.status}">${item.status}</div>
                 </div>
@@ -1956,6 +1963,24 @@ return response.json();
                         }
                     })
                     .catch(() => showNotification('Failed to cancel download', 'error'));
+            });
+        }
+
+        const restartBtn = queueItem.querySelector('.queue-restart-btn');
+        if (restartBtn) {
+            restartBtn.addEventListener('click', () => {
+                const queueId = restartBtn.dataset.id;
+                fetch(`/api/queue/restart/${queueId}`, { method: 'POST' })
+                    .then(r => r.json())
+                    .then(data => {
+                        if (data.success) {
+                            showNotification('Download restarted', 'success');
+                            updateQueueDisplay();
+                        } else {
+                            showNotification(data.error || 'Failed to restart', 'error');
+                        }
+                    })
+                    .catch(() => showNotification('Failed to restart download', 'error'));
             });
         }
 
@@ -2046,12 +2071,21 @@ return response.json();
         const episodeProgressClamped = Math.max(0, Math.min(100, episodeProgress));
         const isDownloading = item.status === 'downloading';
         const canCancel = item.status === 'downloading' || item.status === 'queued';
-        const episodeLabel = item.episode_number ? `Episode ${item.episode_number}` : `Download #${item.id}`;
+        const canRestart = item.status === 'error' || item.status === 'cancelled';
+        let episodeLabel;
+        if (item.season != null && item.episode != null) {
+            episodeLabel = `S${String(item.season).padStart(2,'0')}E${String(item.episode).padStart(2,'0')}`;
+        } else if (item.episode_number) {
+            episodeLabel = `Episode ${item.episode_number}`;
+        } else {
+            episodeLabel = `Download #${item.id.slice(0, 8)}`;
+        }
 
         childEl.innerHTML = `
             <div class="queue-group-child-header">
                 <span class="queue-group-child-label">${escapeHtml(episodeLabel)}</span>
                 <div class="queue-item-header-right">
+                    ${canRestart ? `<button class="queue-restart-btn" data-id="${item.id}" title="Restart download"><i class="fas fa-redo"></i></button>` : ''}
                     ${canCancel ? `<button class="queue-cancel-btn" data-id="${item.id}" title="Cancel download"><i class="fas fa-times"></i></button>` : ''}
                     <div class="queue-item-status ${item.status}">${item.status}</div>
                 </div>
@@ -2087,6 +2121,24 @@ return response.json();
             });
         }
 
+        const restartBtn = childEl.querySelector('.queue-restart-btn');
+        if (restartBtn) {
+            restartBtn.addEventListener('click', () => {
+                const queueId = restartBtn.dataset.id;
+                fetch(`/api/queue/restart/${queueId}`, { method: 'POST' })
+                    .then(r => r.json())
+                    .then(data => {
+                        if (data.success) {
+                            showNotification('Download restarted', 'success');
+                            updateQueueDisplay();
+                        } else {
+                            showNotification(data.error || 'Failed to restart', 'error');
+                        }
+                    })
+                    .catch(() => showNotification('Failed to restart download', 'error'));
+            });
+        }
+
         return childEl;
     }
 
@@ -2097,7 +2149,6 @@ return response.json();
         loadProviderAniworld();
         loadProviderSto();
         loadProviderMovie4k();
-        loadProviderFilmpalast();
     }
 
     function _providerFetch(apiUrl, popularGrid, newGrid, loadingEl, contentEl, btnId, force) {
@@ -2133,13 +2184,26 @@ return response.json();
     }
 
     function loadProviderMovie4k(force) {
-        _providerFetch('/api/popular-new-movie4k', popularMovie4kGrid, newMovie4kGrid,
-            movie4kLoading, movie4kContent, 'refresh-movie4k', force);
-    }
-
-    function loadProviderFilmpalast(force) {
-        _providerFetch('/api/popular-new-filmpalast', popularFilmpalastGrid, newFilmpalastGrid,
-            filmpalastLoading, filmpalastContent, 'refresh-filmpalast', force);
+        const qs = force ? '?force=true' : '';
+        if (movie4kLoading) movie4kLoading.style.display = 'flex';
+        if (movie4kContent) movie4kContent.style.display = 'none';
+        const btn = document.getElementById('refresh-movie4k');
+        if (btn) { btn.disabled = true; btn.querySelector('i').classList.add('fa-spin'); }
+        Promise.all([
+            fetch('/api/popular-new-movie4k' + qs).then(r => r.json()),
+            fetch('/api/popular-new-filmpalast' + qs).then(r => r.json()),
+        ])
+            .then(([movie4kData, filmpalastData]) => {
+                const popular = (movie4kData && movie4kData.success) ? (movie4kData.popular || []) : [];
+                const newItems = (filmpalastData && filmpalastData.success) ? (filmpalastData.new || []) : [];
+                displayProviderContent(popular, newItems, popularMovie4kGrid, newMovie4kGrid);
+            })
+            .catch(error => console.error('Error loading Movies column', error))
+            .finally(() => {
+                if (movie4kLoading) movie4kLoading.style.display = 'none';
+                if (movie4kContent) movie4kContent.style.display = 'block';
+                if (btn) { btn.disabled = false; btn.querySelector('i').classList.remove('fa-spin'); }
+            });
     }
 
     function displayProviderContent(popularItems, newItems, popularGrid, newGrid) {
@@ -2179,35 +2243,30 @@ return response.json();
         }
 
         // Truncate title at word boundaries to stay under 68 characters total
-        let displayTitle = anime.name;
-        if (displayTitle.length > 65) { // Leave room for "..." (3 chars)
-            // Find the last space before character 65
+        let displayTitle = anime.title;
+        if (displayTitle && displayTitle.length > 65) {
             let truncateAt = displayTitle.lastIndexOf(' ', 65);
-            if (truncateAt === -1 || truncateAt < 30) {
-                // If no space found or space is too early, just cut at 65
-                truncateAt = 65;
-            }
+            if (truncateAt === -1 || truncateAt < 30) truncateAt = 65;
             displayTitle = displayTitle.substring(0, truncateAt) + '...';
         }
 
         card.innerHTML = `
             <div class="home-anime-cover">
-                <img src="${coverUrl}" alt="${escapeHtml(anime.name)}" loading="lazy"
+                <img src="${coverUrl}" alt="${escapeHtml(anime.title || '')}" loading="lazy"
                      onerror="this.src='${defaultCover}'">
             </div>
-            <div class="home-anime-title" title="${escapeHtml(anime.name)}">
-                ${escapeHtml(displayTitle)}
+            <div class="home-anime-title" title="${escapeHtml(anime.title || '')}">
+                ${escapeHtml(displayTitle || '')}
             </div>
         `;
 
-        // Add click handler to open download modal directly if URL is available
         card.addEventListener('click', () => {
             if (anime.url) {
                 const isMovie = anime.url.includes('movie4k');
                 const episodeLabel = isMovie ? 'Movie' : 'Series';
-                showDownloadModal(anime.name, episodeLabel, anime.url, anime.cover);
+                showDownloadModal(anime.title, episodeLabel, anime.url, anime.cover);
             } else {
-                searchInput.value = anime.name;
+                searchInput.value = anime.title;
                 performSearch();
             }
         });
