@@ -7,15 +7,13 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="theme-color" content="#0d0d1a">
-    <title>AnyLoader</title>
+    <title>AnyLoader - Web Interface</title>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
     <style>
-        /* ===== Mobile Web App — Full Redesign ===== */
+        /* ===== Mobile Web App ===== */
 
-        html {
-            height: 100%;
-        }
+        html { height: 100%; }
 
         html, body {
             overscroll-behavior: none;
@@ -24,19 +22,16 @@
         }
 
         /* --- Background --- */
-        .background-container {
-            display: none !important;
-        }
+        .background-container { display: none !important; }
 
         body {
             background: var(--bg-primary);
             min-height: 100dvh;
-            padding-top: env(safe-area-inset-top);
+            padding-top: calc(56px + env(safe-area-inset-top));
+            padding-bottom: calc(64px + env(safe-area-inset-bottom));
         }
 
-        body[data-theme="dark"] {
-            background: #0d0d1a;
-        }
+        body[data-theme="dark"] { background: #0d0d1a; }
 
         /* --- Top Navbar --- */
         .navbar {
@@ -61,6 +56,12 @@
             justify-content: space-between;
         }
 
+        .nav-brand {
+            display: flex;
+            align-items: baseline;
+            gap: 0.4rem;
+        }
+
         .nav-brand h1 {
             font-size: 1.3rem;
             font-weight: 800;
@@ -72,7 +73,12 @@
             cursor: pointer;
         }
 
-        /* Show only theme toggle + settings in navbar, hide the rest */
+        .nav-version {
+            font-size: 0.65rem;
+            color: var(--text-tertiary);
+        }
+
+        /* Show only theme toggle + preferences in top navbar */
         .nav-actions {
             display: flex !important;
             gap: 0.25rem;
@@ -93,17 +99,6 @@
             border-radius: 10px;
             color: var(--text-secondary);
             font-size: 1rem;
-        }
-
-        /* --- Main Content Spacing --- */
-        body {
-            padding-top: calc(56px + env(safe-area-inset-top));
-            padding-bottom: calc(64px + env(safe-area-inset-bottom));
-        }
-
-        .container {
-            padding: 0;
-            max-width: 100%;
         }
 
         /* --- Bottom Navigation Bar --- */
@@ -132,28 +127,24 @@
             background: none;
             border: none;
             color: var(--text-tertiary);
-            font-size: 0.68rem;
+            font-size: 0.65rem;
             font-weight: 500;
             cursor: pointer;
-            padding: 0.4rem 0.75rem;
+            padding: 0.4rem 0.6rem;
             border-radius: 12px;
             transition: color 0.15s;
             text-decoration: none;
             position: relative;
             -webkit-tap-highlight-color: transparent;
-            min-width: 52px;
+            min-width: 48px;
         }
 
-        .mobile-nav-item i {
-            font-size: 1.35rem;
-        }
+        .mobile-nav-item i { font-size: 1.3rem; }
 
-        .mobile-nav-item.active {
-            color: var(--accent-primary);
-        }
+        .mobile-nav-item.active { color: var(--accent-primary); }
 
         .mobile-nav-item.active i {
-            filter: drop-shadow(0 0 6px var(--accent-primary));
+            filter: drop-shadow(0 0 5px var(--accent-primary));
         }
 
         .mobile-nav-item.active::after {
@@ -171,23 +162,54 @@
         .mobile-nav-badge {
             position: absolute;
             top: 1px;
-            right: 6px;
+            right: 4px;
             background: var(--accent-primary);
             color: #fff;
-            font-size: 0.6rem;
-            min-width: 17px;
-            height: 17px;
-            border-radius: 9px;
+            font-size: 0.58rem;
+            min-width: 16px;
+            height: 16px;
+            border-radius: 8px;
             display: none;
             align-items: center;
             justify-content: center;
             font-weight: 700;
         }
 
-        /* --- Home Content wrapper --- */
-        .home-content {
-            padding: 0 !important;
+        /* --- Container --- */
+        .container { padding: 0; max-width: 100%; }
+
+        /* --- Home Content --- */
+        .home-content { padding: 0 !important; }
+
+        /* --- Continue Watching (compact row on mobile) --- */
+        .cw-stats-row {
+            padding: 0;
         }
+
+        .continue-watching-section {
+            padding: 0.75rem 0 0;
+        }
+
+        .continue-watching-header h3 {
+            font-size: 1rem;
+            font-weight: 700;
+            padding: 0 1rem 0.4rem;
+            color: var(--text-primary);
+        }
+
+        .continue-watching-grid {
+            display: flex;
+            flex-direction: row;
+            overflow-x: auto;
+            gap: 0.625rem;
+            padding: 0.25rem 1rem 0.875rem;
+            scrollbar-width: none;
+            -webkit-overflow-scrolling: touch;
+        }
+
+        .continue-watching-grid::-webkit-scrollbar { display: none; }
+
+        .media-stats-box { display: none !important; }
 
         /* --- Provider Tab Bar --- */
         .mobile-provider-tabs {
@@ -200,9 +222,7 @@
             border-bottom: 1px solid var(--border-color);
         }
 
-        .mobile-provider-tabs::-webkit-scrollbar {
-            display: none;
-        }
+        .mobile-provider-tabs::-webkit-scrollbar { display: none; }
 
         .mobile-provider-tab {
             flex: 0 0 auto;
@@ -244,22 +264,14 @@
             display: none;
         }
 
-        .provider-column.mobile-active {
-            display: block !important;
-        }
+        .provider-column.mobile-active { display: block !important; }
 
-        .provider-column-header {
-            display: none !important;
-        }
+        .provider-column-header { display: none !important; }
 
-        .provider-column-content {
-            padding: 0 !important;
-        }
+        .provider-column-content { padding: 0 !important; }
 
         /* --- Anime Sections --- */
-        .anime-section {
-            margin-bottom: 0.5rem;
-        }
+        .anime-section { margin-bottom: 0.5rem; }
 
         .anime-section h4 {
             font-size: 1rem;
@@ -292,11 +304,8 @@
             grid-template-columns: unset !important;
         }
 
-        .anime-grid::-webkit-scrollbar {
-            display: none;
-        }
+        .anime-grid::-webkit-scrollbar { display: none; }
 
-        /* Home cards in horizontal row */
         .anime-grid .home-anime-card {
             flex: 0 0 120px !important;
             width: 120px !important;
@@ -309,18 +318,14 @@
             transition: transform 0.15s, box-shadow 0.15s !important;
         }
 
-        .anime-grid .home-anime-card:active {
-            transform: scale(0.96);
-        }
+        .anime-grid .home-anime-card:active { transform: scale(0.96); }
 
         .anime-grid .home-anime-cover {
             height: 172px !important;
             border-radius: 10px 10px 0 0 !important;
         }
 
-        .anime-grid .home-anime-cover img {
-            border-radius: 10px 10px 0 0 !important;
-        }
+        .anime-grid .home-anime-cover img { border-radius: 10px 10px 0 0 !important; }
 
         .anime-grid .home-anime-title {
             font-size: 0.72rem !important;
@@ -329,10 +334,69 @@
             font-weight: 500 !important;
         }
 
-        /* --- Results Section --- */
-        .results-section {
-            padding: 0;
+        /* --- Search Overlay --- */
+        .search-modal-section {
+            position: fixed !important;
+            top: calc(56px + env(safe-area-inset-top));
+            left: 0;
+            right: 0;
+            bottom: calc(64px + env(safe-area-inset-bottom));
+            z-index: 900;
+            background: var(--bg-primary);
+            overflow-y: auto;
+            padding: 1.25rem 1rem;
+            -webkit-overflow-scrolling: touch;
         }
+
+        .search-section { max-width: 100%; }
+
+        .search-section h2 {
+            font-size: 1.4rem;
+            font-weight: 700;
+            margin-bottom: 1rem;
+            color: var(--text-primary);
+        }
+
+        .search-container { flex-direction: column; gap: 0.5rem; }
+
+        .search-input {
+            font-size: 16px !important;
+            padding: 0.875rem 1rem;
+            border-radius: 14px;
+            border: 1.5px solid var(--border-color);
+            background: var(--input-bg);
+        }
+
+        .search-btn {
+            padding: 0.875rem;
+            border-radius: 14px;
+            font-size: 1rem;
+            font-weight: 600;
+        }
+
+        /* Filter button inside search overlay */
+        .mobile-filter-row {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            margin-top: 0.875rem;
+            flex-wrap: wrap;
+        }
+
+        .site-selection {
+            flex-wrap: wrap;
+            gap: 0.5rem;
+            margin-top: 0;
+            display: flex;
+        }
+
+        .site-option { flex: 1 1 auto; min-width: 100px; }
+
+        /* nav-search-filters (hidden, referenced by app.js filter logic) */
+        .nav-search-filters { display: none !important; }
+
+        /* --- Results Section --- */
+        .results-section { padding: 0; }
 
         .results-section > h3 {
             font-size: 1.05rem;
@@ -354,62 +418,6 @@
             min-width: 0 !important;
             max-width: 100% !important;
             border-radius: 10px !important;
-        }
-
-        /* --- Search Overlay --- */
-        .search-modal-section {
-            position: fixed !important;
-            top: calc(56px + env(safe-area-inset-top));
-            left: 0;
-            right: 0;
-            bottom: calc(64px + env(safe-area-inset-bottom));
-            z-index: 900;
-            background: var(--bg-primary);
-            overflow-y: auto;
-            padding: 1.25rem 1rem;
-            -webkit-overflow-scrolling: touch;
-        }
-
-        .search-section {
-            max-width: 100%;
-        }
-
-        .search-section h2 {
-            font-size: 1.4rem;
-            font-weight: 700;
-            margin-bottom: 1rem;
-            color: var(--text-primary);
-        }
-
-        .search-container {
-            flex-direction: column;
-            gap: 0.5rem;
-        }
-
-        .search-input {
-            font-size: 16px !important;
-            padding: 0.875rem 1rem;
-            border-radius: 14px;
-            border: 1.5px solid var(--border-color);
-            background: var(--input-bg);
-        }
-
-        .search-btn {
-            padding: 0.875rem;
-            border-radius: 14px;
-            font-size: 1rem;
-            font-weight: 600;
-        }
-
-        .site-selection {
-            flex-wrap: wrap;
-            gap: 0.5rem;
-            margin-top: 0.875rem;
-        }
-
-        .site-option {
-            flex: 1 1 auto;
-            min-width: 100px;
         }
 
         /* --- Full-screen Modals --- */
@@ -473,9 +481,7 @@
         }
 
         /* --- Download modal --- */
-        .download-info-row {
-            flex-direction: column;
-        }
+        .download-info-row { flex-direction: column; }
 
         .download-cover {
             max-width: 100% !important;
@@ -489,19 +495,13 @@
         }
 
         /* --- Episode tree --- */
-        .episode-tree table {
-            font-size: 0.9rem;
-        }
+        .episode-tree table { font-size: 0.9rem; }
 
         .episode-tree td,
-        .episode-tree th {
-            padding: 0.625rem 0.4rem;
-        }
+        .episode-tree th { padding: 0.625rem 0.4rem; }
 
         /* --- Cast controls --- */
-        .cast-buttons {
-            gap: 1rem;
-        }
+        .cast-buttons { gap: 1rem; }
 
         .cast-control-btn {
             width: 52px;
@@ -510,13 +510,8 @@
         }
 
         /* --- File Browser --- */
-        .local-files-header {
-            padding: 0.75rem 1rem;
-        }
-
-        .local-files-header h3 {
-            font-size: 1.1rem;
-        }
+        .local-files-header { padding: 0.75rem 1rem; }
+        .local-files-header h3 { font-size: 1.1rem; }
 
         .local-files-grid {
             display: grid;
@@ -526,57 +521,30 @@
         }
 
         /* --- Video --- */
-        video {
-            width: 100% !important;
-            max-height: 40vh;
-            border-radius: 0;
-        }
+        video { width: 100% !important; max-height: 40vh; border-radius: 0; }
 
         /* --- Touch improvements --- */
         button, a, .site-option, .home-anime-card, .anime-card {
             -webkit-tap-highlight-color: transparent;
         }
 
-        input[type="checkbox"] {
-            width: 20px;
-            height: 20px;
-            min-width: 20px;
-        }
+        input[type="checkbox"] { width: 20px; height: 20px; min-width: 20px; }
 
         /* --- Language buttons --- */
-        .language-buttons {
-            flex-wrap: wrap;
-            gap: 0.5rem;
-        }
-
-        .language-buttons button {
-            padding: 0.5rem 0.875rem;
-            min-height: 44px;
-        }
+        .language-buttons { flex-wrap: wrap; gap: 0.5rem; }
+        .language-buttons button { padding: 0.5rem 0.875rem; min-height: 44px; }
 
         /* --- Loading / Empty --- */
-        .loading-section {
-            padding: 3rem 1rem;
-            text-align: center;
-        }
+        .loading-section { padding: 3rem 1rem; text-align: center; }
+        .empty-state { padding: 3rem 1rem; text-align: center; }
+        .empty-state .empty-icon i { font-size: 3rem; }
 
-        .empty-state {
-            padding: 3rem 1rem;
-            text-align: center;
-        }
+        .provider-column-loading { padding: 2rem 1rem; }
 
-        .empty-state .empty-icon i {
-            font-size: 3rem;
-        }
-
-        /* --- Provider loading indicator (inside column) --- */
-        .provider-column-loading {
-            padding: 2rem 1rem;
-        }
-
-        /* --- Popular/New sections page content --- */
-        .popular-new-sections {
-            padding-top: 0;
+        /* --- Subscription options panel --- */
+        .subscription-options {
+            border-top: 1px solid var(--border-color);
+            padding: 0.875rem;
         }
     </style>
 </head>
@@ -586,14 +554,16 @@
         <div class="nav-container">
             <div class="nav-brand">
                 <h1 id="nav-title">AnyLoader</h1>
+                <span id="version-display" class="nav-version"></span>
             </div>
-            <!-- nav-actions: hidden buttons kept for app.js element IDs, only theme + settings shown -->
+            <!-- nav-actions: most buttons hidden on mobile, kept for app.js element IDs -->
             <div class="nav-actions">
-                <button id="search-modal" class="search-modal nav-btn" title="Search">
-                    <i class="fas fa-search"></i>
-                </button>
                 <button id="file-browser-btn" class="nav-btn file-browser-btn" title="Downloaded Files">
                     <i class="fas fa-folder"></i>
+                </button>
+                <button id="subscriptions-btn" class="nav-btn subscriptions-btn" title="Subscriptions">
+                    <i class="fas fa-star"></i>
+                    <span class="subscription-badge" id="subscription-badge" style="display: none;"></span>
                 </button>
                 <button id="download-queue-btn" class="nav-btn download-queue-btn" title="Download Queue">
                     <i class="fas fa-download"></i>
@@ -604,10 +574,10 @@
                     <i class="fas fa-play-circle"></i>
                 </button>
                 {% endif %}
-                <a href="https://github.com/N30Z/Streamer" target="_blank" class="nav-btn github-btn" title="GitHub">
+                <a href="https://github.com/N30Z/Streamer" target="_blank" class="nav-btn github-btn" title="View on GitHub">
                     <i class="fab fa-github"></i>
                 </a>
-                <button id="theme-toggle" class="nav-btn theme-toggle" title="Toggle theme">
+                <button id="theme-toggle" class="nav-btn theme-toggle" title="Toggle light/dark mode">
                     <i id="theme-icon" class="fas fa-moon"></i>
                 </button>
                 <a href="{{ url_for('preferences') }}" class="nav-btn" title="Preferences">
@@ -626,6 +596,11 @@
         <button class="mobile-nav-item" id="mobile-nav-search" title="Search">
             <i class="fas fa-search"></i>
             <span>Search</span>
+        </button>
+        <button class="mobile-nav-item" id="mobile-nav-subscriptions" title="Subscriptions">
+            <i class="fas fa-star"></i>
+            <span>Stars</span>
+            <span class="mobile-nav-badge" id="mobile-subscription-badge"></span>
         </button>
         <button class="mobile-nav-item" id="mobile-nav-files" title="Files">
             <i class="fas fa-folder"></i>
@@ -655,23 +630,33 @@
                 <div class="search-section">
                     <h2>Search</h2>
                     <div class="search-container">
-                        <input type="text" id="search-input" placeholder="Anime, Series or URL…" class="search-input">
+                        <input type="text" id="search-input" placeholder="Search or paste a URL..." class="search-input">
                         <button id="search-btn" class="search-btn">
                             <i class="fas fa-search"></i> Search
                         </button>
                     </div>
-                    <div class="site-selection">
+                    <!-- Filter toggle for mobile (replaces nav-bar filter) -->
+                    <div class="mobile-filter-row">
+                        <button id="filter-btn" class="nav-filter-btn" title="Filter sites">
+                            Filter <i class="fas fa-chevron-down nav-filter-chevron"></i>
+                        </button>
+                    </div>
+                    <div class="site-selection" id="nav-search-filters">
                         <label class="site-option">
                             <input type="checkbox" name="site" value="aniworld.to" id="site-aniworld" checked>
-                            <span class="checkbox-label">AniWorld.to</span>
+                            <span class="checkbox-label">Anime</span>
                         </label>
                         <label class="site-option">
                             <input type="checkbox" name="site" value="s.to" id="site-sto" checked>
-                            <span class="checkbox-label">S.to</span>
+                            <span class="checkbox-label">Serien</span>
                         </label>
                         <label class="site-option">
-                            <input type="checkbox" name="site" value="movie4k.sx" id="site-movie4k">
-                            <span class="checkbox-label">Movie4k.sx</span>
+                            <input type="checkbox" name="site" value="movie4k.sx" id="site-movie4k" checked>
+                            <span class="checkbox-label">Movies</span>
+                        </label>
+                        <label class="site-option">
+                            <input type="checkbox" name="site" value="filmpalast.to" id="site-filmpalast" checked>
+                            <span class="checkbox-label">Filmpalast</span>
                         </label>
                     </div>
                 </div>
@@ -703,42 +688,55 @@
 
             <!-- Search Results -->
             <div class="results-section" id="results-section" style="display: none;">
-                <h3>Results</h3>
+                <h3>Search Results</h3>
                 <div id="results-container" class="results-container"></div>
             </div>
 
             <!-- Search Loading -->
             <div class="loading-section" id="loading-section" style="display: none;">
                 <div class="loading-spinner"></div>
-                <p>Searching…</p>
+                <p>Searching...</p>
             </div>
 
             <!-- Home Content -->
             <div class="home-content" id="home-content">
-                <div class="loading-section" id="home-loading">
-                    <div class="loading-spinner"></div>
-                    <p>Loading content…</p>
+
+                <!-- Continue Watching + Media Stats (hidden until populated by app.js) -->
+                <div class="cw-stats-row">
+                    <div class="continue-watching-section" id="continue-watching-section" style="display: none;">
+                        <div class="continue-watching-header">
+                            <h3><i class="fas fa-play-circle"></i> Continue Watching</h3>
+                        </div>
+                        <div class="continue-watching-grid" id="continue-watching-grid"></div>
+                    </div>
+                    <div class="media-stats-box" id="media-stats-box" style="display: none;">
+                        <div class="media-stats-title"><i class="fas fa-database"></i> Media Library</div>
+                        <div class="media-stats-items" id="media-stats-items"></div>
+                    </div>
                 </div>
 
                 <div class="popular-new-sections" id="popular-new-sections" style="display: none;">
                     <!-- Provider Tab Bar -->
                     <div class="mobile-provider-tabs" id="mobile-provider-tabs">
-                        <button class="mobile-provider-tab active" data-col="0">AniWorld.to</button>
-                        <button class="mobile-provider-tab" data-col="1">S.to</button>
-                        <button class="mobile-provider-tab" data-col="2">Movie4k.sx</button>
+                        <button class="mobile-provider-tab active" data-col="0">Anime</button>
+                        <button class="mobile-provider-tab" data-col="1">Serien</button>
+                        <button class="mobile-provider-tab" data-col="2">Movies</button>
                     </div>
 
                     <div class="provider-columns">
-                        <!-- AniWorld Column -->
+                        <!-- Anime Column -->
                         <div class="provider-column mobile-active" id="provider-col-0">
                             <div class="provider-column-header">
-                                <h3>AniWorld.to</h3>
+                                <h3>Anime</h3>
+                                <button class="provider-refresh-btn" id="refresh-aniworld" title="Reload Anime">
+                                    <i class="fas fa-sync-alt"></i>
+                                </button>
                             </div>
-                            <div class="provider-column-loading" id="aniworld-loading" style="display: none;">
+                            <div class="provider-column-loading" id="aniworld-loading">
                                 <div class="loading-spinner-small"></div>
-                                <span>Loading…</span>
+                                <span>Loading...</span>
                             </div>
-                            <div class="provider-column-content" id="aniworld-content">
+                            <div class="provider-column-content" id="aniworld-content" style="display: none;">
                                 <div class="anime-section" id="popular-section">
                                     <h4><i class="fas fa-fire"></i> Popular</h4>
                                     <div class="anime-grid" id="popular-anime-grid"></div>
@@ -750,16 +748,19 @@
                             </div>
                         </div>
 
-                        <!-- S.to Column -->
+                        <!-- Serien Column -->
                         <div class="provider-column" id="provider-col-1">
                             <div class="provider-column-header">
-                                <h3>S.to</h3>
+                                <h3>Serien</h3>
+                                <button class="provider-refresh-btn" id="refresh-sto" title="Reload Serien">
+                                    <i class="fas fa-sync-alt"></i>
+                                </button>
                             </div>
-                            <div class="provider-column-loading" id="sto-loading" style="display: none;">
+                            <div class="provider-column-loading" id="sto-loading">
                                 <div class="loading-spinner-small"></div>
-                                <span>Loading…</span>
+                                <span>Loading...</span>
                             </div>
-                            <div class="provider-column-content" id="sto-content">
+                            <div class="provider-column-content" id="sto-content" style="display: none;">
                                 <div class="anime-section" id="popular-sto-section">
                                     <h4><i class="fas fa-fire"></i> Popular</h4>
                                     <div class="anime-grid" id="popular-sto-grid"></div>
@@ -771,16 +772,19 @@
                             </div>
                         </div>
 
-                        <!-- Movie4k Column -->
+                        <!-- Movies Column -->
                         <div class="provider-column" id="provider-col-2">
                             <div class="provider-column-header">
-                                <h3>Movie4k.sx</h3>
+                                <h3>Movies</h3>
+                                <button class="provider-refresh-btn" id="refresh-movie4k" title="Reload Movies">
+                                    <i class="fas fa-sync-alt"></i>
+                                </button>
                             </div>
-                            <div class="provider-column-loading" id="movie4k-loading" style="display: none;">
+                            <div class="provider-column-loading" id="movie4k-loading">
                                 <div class="loading-spinner-small"></div>
-                                <span>Loading…</span>
+                                <span>Loading...</span>
                             </div>
-                            <div class="provider-column-content" id="movie4k-content">
+                            <div class="provider-column-content" id="movie4k-content" style="display: none;">
                                 <div class="anime-section" id="popular-movie4k-section">
                                     <h4><i class="fas fa-fire"></i> Popular</h4>
                                     <div class="anime-grid" id="popular-movie4k-grid"></div>
@@ -795,10 +799,32 @@
                 </div>
             </div>
 
+            <!-- Subscriptions Panel -->
+            <div class="local-files" id="subscriptions-panel" style="display: none;">
+                <div class="local-files-header">
+                    <button class="local-files-back-btn" id="subscriptions-back-btn" title="Back to Home">
+                        <i class="fas fa-arrow-left"></i>
+                    </button>
+                    <h3><i class="fas fa-star"></i> Subscriptions</h3>
+                    <button class="local-files-refresh-btn" id="subscriptions-refresh-btn" title="Check for new episodes">
+                        <i class="fas fa-sync-alt"></i>
+                    </button>
+                </div>
+                <div class="local-files-loading" id="subscriptions-loading">
+                    <div class="loading-spinner"></div>
+                    <p>Loading subscriptions...</p>
+                </div>
+                <div class="local-files-grid" id="subscriptions-grid" style="display: none;"></div>
+                <div class="local-files-empty" id="subscriptions-empty" style="display: none;">
+                    <i class="fas fa-star"></i>
+                    <p>No subscriptions yet.<br>Open a series in the download modal and click Subscribe.</p>
+                </div>
+            </div>
+
             <!-- Local Files Section -->
             <div class="local-files" id="local-files" style="display: none;">
                 <div class="local-files-header">
-                    <button class="local-files-back-btn" id="local-files-back-btn" title="Back">
+                    <button class="local-files-back-btn" id="local-files-back-btn" title="Back to Home">
                         <i class="fas fa-arrow-left"></i>
                     </button>
                     <h3><i class="fas fa-folder-open"></i> Downloaded Files</h3>
@@ -808,7 +834,7 @@
                 </div>
                 <div class="local-files-loading" id="local-files-loading">
                     <div class="loading-spinner"></div>
-                    <p>Loading downloaded files…</p>
+                    <p>Loading downloaded files...</p>
                 </div>
                 <div class="local-files-grid" id="local-files-grid" style="display: none;"></div>
                 <div class="local-files-empty" id="local-files-empty" style="display: none;">
@@ -827,7 +853,7 @@
                     <div class="modal-body">
                         <div class="file-modal-loading" id="file-modal-loading">
                             <div class="loading-spinner-small"></div>
-                            <span>Loading episodes…</span>
+                            <span>Loading episodes...</span>
                         </div>
                         <div class="file-modal-list" id="file-modal-list" style="display: none;"></div>
                         <div class="file-modal-empty" id="file-modal-empty" style="display: none;">
@@ -869,7 +895,7 @@
                                 </div>
                                 <div class="cast-devices-loading" id="cast-modal-devices-loading" style="display: none;">
                                     <div class="loading-spinner-small"></div>
-                                    <span>Scanning for devices…</span>
+                                    <span>Scanning for devices...</span>
                                 </div>
                                 <div class="cast-devices-list" id="cast-modal-devices-list">
                                     <p class="cast-devices-empty">Click "Scan" to find Chromecast devices</p>
@@ -928,8 +954,8 @@
                 <div class="empty-icon">
                     <i class="fas fa-search"></i>
                 </div>
-                <h3>Find your next watch</h3>
-                <p>Search for Anime, Series or Movies above.</p>
+                <h3>Search for Anime or Series</h3>
+                <p>Enter an anime or series name in the search box above to get started.</p>
             </div>
         </main>
     </div>
@@ -962,10 +988,11 @@
                         <img id="download-cover-img" src="" alt="Cover">
                     </div>
                 </div>
+
                 <div class="episode-selection" id="episode-selection">
                     <div class="episode-tree-loading" id="episode-tree-loading">
                         <div class="loading-spinner-small"></div>
-                        <span>Loading episodes…</span>
+                        <span>Loading episodes...</span>
                     </div>
                     <div class="episode-tree" id="episode-tree" style="display: none;"></div>
                 </div>
@@ -975,8 +1002,35 @@
                     <span id="selected-episode-count">0 episodes selected</span>
                 </div>
                 <div class="modal-actions">
+                    <button id="subscribe-btn" class="subscribe-btn secondary-btn" title="Subscribe to this series" style="display: none;">
+                        <i class="fas fa-star"></i> Subscribe
+                    </button>
                     <button id="cancel-download" class="secondary-btn">Cancel</button>
                     <button id="confirm-download" class="primary-btn">Start Download</button>
+                </div>
+            </div>
+
+            <!-- Subscription Options Panel -->
+            <div class="subscription-options" id="subscription-options" style="display: none;">
+                <div class="subscription-options-inner">
+                    <h4><i class="fas fa-star"></i> Subscription Settings</h4>
+                    <label class="sub-option-row">
+                        <input type="checkbox" id="sub-opt-notify" checked>
+                        <span>Notify when new episodes are available</span>
+                    </label>
+                    <label class="sub-option-row">
+                        <input type="checkbox" id="sub-opt-auto-download">
+                        <span>Auto-download new episodes</span>
+                    </label>
+                    <div class="sub-option-actions">
+                        <button id="sub-confirm-btn" class="primary-btn sub-save-btn">
+                            <i class="fas fa-star"></i> Save Subscription
+                        </button>
+                        <button id="sub-unsubscribe-btn" class="secondary-btn danger-btn" style="display: none;">
+                            <i class="fas fa-star-half-alt"></i> Unsubscribe
+                        </button>
+                        <button id="sub-cancel-btn" class="secondary-btn">Cancel</button>
+                    </div>
                 </div>
             </div>
         </div>
@@ -993,7 +1047,7 @@
             <div class="modal-body">
                 <div class="plex-loading" id="plex-loading">
                     <div class="loading-spinner-small"></div>
-                    <span>Loading watchlist…</span>
+                    <span>Loading watchlist...</span>
                 </div>
                 <div class="plex-error" id="plex-error" style="display: none;">
                     <i class="fas fa-exclamation-triangle"></i>
@@ -1007,13 +1061,13 @@
                 <div class="plex-search-results" id="plex-search-results" style="display: none;">
                     <div class="plex-search-header">
                         <button id="plex-back-btn" class="secondary-btn">
-                            <i class="fas fa-arrow-left"></i> Back
+                            <i class="fas fa-arrow-left"></i> Back to Watchlist
                         </button>
                         <span id="plex-search-title"></span>
                     </div>
                     <div class="plex-search-loading" id="plex-search-loading" style="display: none;">
                         <div class="loading-spinner-small"></div>
-                        <span>Searching…</span>
+                        <span>Searching...</span>
                     </div>
                     <div class="plex-search-grid" id="plex-search-grid"></div>
                 </div>
@@ -1021,6 +1075,31 @@
         </div>
     </div>
     {% endif %}
+
+    <!-- Update Available Modal -->
+    <div id="update-modal" class="modal-overlay" style="display: none;">
+        <div class="modal-content" style="max-width: 100%; height: auto !important; max-height: 80dvh !important; margin: auto !important; border-radius: 16px !important; align-self: flex-end;">
+            <div class="modal-header">
+                <h3><i class="fas fa-arrow-up"></i> Update Available</h3>
+                <button id="close-update-modal" class="close-btn">&times;</button>
+            </div>
+            <div class="modal-body update-modal-body">
+                <i class="fas fa-rocket update-modal-icon"></i>
+                <p class="update-modal-text">A new version of AnyLoader is available.</p>
+                <p class="update-modal-versions">
+                    <span id="update-current-version" class="update-version-tag"></span>
+                    <i class="fas fa-arrow-right update-arrow"></i>
+                    <span id="update-latest-version" class="update-version-tag update-version-new"></span>
+                </p>
+            </div>
+            <div class="modal-footer" style="justify-content: center; gap: 0.75rem;">
+                <a href="https://github.com/N30Z/Streamer/releases/latest" target="_blank" rel="noopener" class="btn btn-primary">
+                    <i class="fas fa-download"></i> Download Update
+                </a>
+                <button id="close-update-modal-btn" class="btn">Later</button>
+            </div>
+        </div>
+    </div>
 
     <script src="{{ url_for('static', filename='js/app.js') }}"></script>
 
@@ -1033,17 +1112,11 @@
         const searchBtn = document.getElementById('search-btn');
         let open = false;
 
-        function openSearch() {
-            open = true;
-            overlay.classList.remove('hidden');
-        }
-        function closeSearch() {
-            open = false;
-            overlay.classList.add('hidden');
-        }
+        function openSearch() { open = true; overlay.classList.remove('hidden'); }
+        function closeSearch() { open = false; overlay.classList.add('hidden'); }
 
-        toggleBtn.addEventListener('click', () => open ? closeSearch() : openSearch());
-        searchBtn.addEventListener('click', closeSearch);
+        if (toggleBtn) toggleBtn.addEventListener('click', () => open ? closeSearch() : openSearch());
+        if (searchBtn) searchBtn.addEventListener('click', closeSearch);
         overlay.addEventListener('click', e => { if (!content.contains(e.target)) closeSearch(); });
         document.addEventListener('keydown', e => { if (e.key === 'Escape' && open) closeSearch(); });
     })();
@@ -1058,7 +1131,7 @@
         tabs.forEach(function(tab) {
             tab.addEventListener('click', function() {
                 const idx = parseInt(this.dataset.col, 10);
-                tabs.forEach(t => t.classList.remove('active'));
+                tabs.forEach(function(t) { t.classList.remove('active'); });
                 this.classList.add('active');
                 cols.forEach(function(col, i) {
                     col.classList.toggle('mobile-active', i === idx);
@@ -1072,21 +1145,23 @@
     <script>
     document.addEventListener('DOMContentLoaded', function() {
         const navItems = document.querySelectorAll('.mobile-nav-item');
-        const mobileNavHome   = document.getElementById('mobile-nav-home');
-        const mobileNavSearch = document.getElementById('mobile-nav-search');
-        const mobileNavFiles  = document.getElementById('mobile-nav-files');
-        const mobileNavQueue  = document.getElementById('mobile-nav-queue');
-        const mobileNavPlex   = document.getElementById('mobile-nav-plex');
-        const mobileNavMore   = document.getElementById('mobile-nav-more');
 
-        const searchModalBtn   = document.getElementById('search-modal');
+        const mobileNavHome          = document.getElementById('mobile-nav-home');
+        const mobileNavSearch        = document.getElementById('mobile-nav-search');
+        const mobileNavSubscriptions = document.getElementById('mobile-nav-subscriptions');
+        const mobileNavFiles         = document.getElementById('mobile-nav-files');
+        const mobileNavQueue         = document.getElementById('mobile-nav-queue');
+        const mobileNavPlex          = document.getElementById('mobile-nav-plex');
+        const mobileNavMore          = document.getElementById('mobile-nav-more');
+
+        const navTitle         = document.getElementById('nav-title');
         const fileBrowserBtn   = document.getElementById('file-browser-btn');
+        const subscriptionsBtn = document.getElementById('subscriptions-btn');
         const downloadQueueBtn = document.getElementById('download-queue-btn');
         const plexBtn          = document.getElementById('plex-btn');
-        const navTitle         = document.getElementById('nav-title');
 
         function setActive(item) {
-            navItems.forEach(i => i.classList.remove('active'));
+            navItems.forEach(function(i) { i.classList.remove('active'); });
             if (item) item.classList.add('active');
         }
 
@@ -1100,11 +1175,24 @@
         if (mobileNavSearch) {
             mobileNavSearch.addEventListener('click', function() {
                 setActive(this);
-                if (searchModalBtn) searchModalBtn.click();
+                // Toggle the search overlay via the hidden search-modal button
+                const searchOverlay = document.getElementById('search-modal-section');
+                if (searchOverlay && searchOverlay.classList.contains('hidden')) {
+                    searchOverlay.classList.remove('hidden');
+                } else if (searchOverlay) {
+                    searchOverlay.classList.add('hidden');
+                }
                 setTimeout(function() {
                     const inp = document.getElementById('search-input');
                     if (inp) inp.focus();
                 }, 120);
+            });
+        }
+
+        if (mobileNavSubscriptions) {
+            mobileNavSubscriptions.addEventListener('click', function() {
+                setActive(this);
+                if (subscriptionsBtn) subscriptionsBtn.click();
             });
         }
 
@@ -1141,15 +1229,24 @@
             });
         }
 
-        // Sync queue badge to mobile badge
-        const desktopBadge = document.getElementById('download-badge');
-        const mobileBadge  = document.getElementById('mobile-queue-badge');
-        if (desktopBadge && mobileBadge) {
-            const obs = new MutationObserver(function() {
-                mobileBadge.textContent = desktopBadge.textContent;
-                mobileBadge.style.display = desktopBadge.style.display !== 'none' ? 'flex' : 'none';
-            });
-            obs.observe(desktopBadge, { childList: true, attributes: true, attributeFilter: ['style'] });
+        // Sync download badge → mobile badge
+        const desktopDlBadge = document.getElementById('download-badge');
+        const mobileDlBadge  = document.getElementById('mobile-queue-badge');
+        if (desktopDlBadge && mobileDlBadge) {
+            new MutationObserver(function() {
+                mobileDlBadge.textContent = desktopDlBadge.textContent;
+                mobileDlBadge.style.display = desktopDlBadge.style.display !== 'none' ? 'flex' : 'none';
+            }).observe(desktopDlBadge, { childList: true, attributes: true, attributeFilter: ['style'] });
+        }
+
+        // Sync subscription badge → mobile badge
+        const desktopSubBadge = document.getElementById('subscription-badge');
+        const mobileSubBadge  = document.getElementById('mobile-subscription-badge');
+        if (desktopSubBadge && mobileSubBadge) {
+            new MutationObserver(function() {
+                mobileSubBadge.textContent = desktopSubBadge.textContent;
+                mobileSubBadge.style.display = desktopSubBadge.style.display !== 'none' ? 'flex' : 'none';
+            }).observe(desktopSubBadge, { childList: true, attributes: true, attributeFilter: ['style'] });
         }
     });
     </script>
