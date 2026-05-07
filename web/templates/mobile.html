@@ -307,10 +307,10 @@
         .anime-grid::-webkit-scrollbar { display: none; }
 
         .anime-grid .home-anime-card {
-            flex: 0 0 120px !important;
-            width: 120px !important;
-            min-width: 120px !important;
-            max-width: 120px !important;
+            flex: 0 0 130px !important;
+            width: 130px !important;
+            min-width: 130px !important;
+            max-width: 130px !important;
             scroll-snap-align: start;
             border-radius: 10px !important;
             border: none !important;
@@ -321,16 +321,16 @@
         .anime-grid .home-anime-card:active { transform: scale(0.96); }
 
         .anime-grid .home-anime-cover {
-            height: 172px !important;
+            height: 186px !important;
             border-radius: 10px 10px 0 0 !important;
         }
 
         .anime-grid .home-anime-cover img { border-radius: 10px 10px 0 0 !important; }
 
         .anime-grid .home-anime-title {
-            font-size: 0.72rem !important;
+            font-size: 0.74rem !important;
             height: 2.6rem !important;
-            padding: 0.3rem 0.4rem !important;
+            padding: 0.3rem 0.5rem !important;
             font-weight: 500 !important;
         }
 
@@ -408,9 +408,9 @@
 
         .results-container {
             display: grid !important;
-            grid-template-columns: repeat(3, 1fr) !important;
-            gap: 0.5rem !important;
-            padding: 0 0.75rem 1rem !important;
+            grid-template-columns: repeat(2, 1fr) !important;
+            gap: 0.625rem !important;
+            padding: 0 0.875rem 1rem !important;
         }
 
         .results-container .anime-card {
@@ -545,6 +545,103 @@
         .subscription-options {
             border-top: 1px solid var(--border-color);
             padding: 0.875rem;
+        }
+
+        /* ===== Portrait orientation (Hochformat) ===== */
+        @media (orientation: portrait) {
+            /* Wider cards in scroll rows — more of the poster is visible */
+            .anime-grid .home-anime-card {
+                flex: 0 0 38vw !important;
+                width: 38vw !important;
+                min-width: 38vw !important;
+                max-width: 38vw !important;
+            }
+
+            .anime-grid .home-anime-cover {
+                height: calc(38vw * 1.5) !important; /* 3:2 poster ratio */
+            }
+
+            /* 2-column result grid fills the portrait width well */
+            .results-container {
+                grid-template-columns: repeat(2, 1fr) !important;
+            }
+
+            /* 2-column file browser grid */
+            .local-files-grid {
+                grid-template-columns: repeat(2, 1fr) !important;
+            }
+
+            /* Continue watching cards: taller in portrait */
+            .continue-watching-grid .home-anime-card {
+                flex: 0 0 34vw !important;
+                width: 34vw !important;
+                min-width: 34vw !important;
+            }
+
+            /* More vertical breathing room for section headers */
+            .anime-section h4 {
+                padding: 1rem 1rem 0.5rem !important;
+            }
+
+            /* Taller search input for easier touch */
+            .search-input {
+                padding: 1rem !important;
+            }
+        }
+
+        /* ===== Landscape orientation (Querformat) ===== */
+        @media (orientation: landscape) {
+            /* Smaller fixed-width cards — more fit in one row */
+            .anime-grid .home-anime-card {
+                flex: 0 0 100px !important;
+                width: 100px !important;
+                min-width: 100px !important;
+                max-width: 100px !important;
+            }
+
+            .anime-grid .home-anime-cover {
+                height: 144px !important;
+            }
+
+            /* 3 columns for results in landscape (wider viewport) */
+            .results-container {
+                grid-template-columns: repeat(3, 1fr) !important;
+            }
+
+            /* Reduce top/bottom body padding in landscape (shorter screen) */
+            body {
+                padding-top: calc(48px + env(safe-area-inset-top)) !important;
+                padding-bottom: calc(52px + env(safe-area-inset-bottom)) !important;
+            }
+
+            /* Slimmer navbar in landscape */
+            .navbar { padding: 0.5rem 1rem !important; }
+
+            /* Slimmer bottom nav in landscape */
+            .mobile-bottom-nav { padding: 0.25rem 0 !important; padding-bottom: max(0.25rem, env(safe-area-inset-bottom)) !important; }
+            .mobile-nav-item { padding: 0.25rem 0.6rem !important; }
+            .mobile-nav-item i { font-size: 1.1rem !important; }
+            .mobile-nav-item span:not(.mobile-nav-badge) { display: none; }
+        }
+
+        /* ===== Very small screens (< 360px) ===== */
+        @media (orientation: portrait) and (max-width: 360px) {
+            .anime-grid .home-anime-card {
+                flex: 0 0 42vw !important;
+                width: 42vw !important;
+                min-width: 42vw !important;
+                max-width: 42vw !important;
+            }
+
+            .anime-grid .home-anime-cover {
+                height: calc(42vw * 1.5) !important;
+            }
+
+            .mobile-nav-item {
+                padding: 0.4rem 0.4rem !important;
+                font-size: 0.6rem !important;
+                min-width: 40px !important;
+            }
         }
     </style>
 </head>
