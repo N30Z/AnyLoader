@@ -2,62 +2,111 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="mobile-web-app-capable" content="yes">
+    <meta name="theme-color" content="#0d0d1a">
     <title>AnyLoader</title>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
     <style>
-        /* ===== Mobile-Optimized Overrides ===== */
+        /* ===== Mobile Web App — Full Redesign ===== */
 
-        /* Prevent overscroll bounce */
+        html {
+            height: 100%;
+        }
+
         html, body {
             overscroll-behavior: none;
             -webkit-tap-highlight-color: transparent;
+            scroll-behavior: smooth;
         }
 
-        /* Hide animated background on mobile for performance, use solid gradient instead */
+        /* --- Background --- */
         .background-container {
             display: none !important;
         }
 
         body {
-            background: linear-gradient(135deg, var(--bg-primary) 0%, var(--bg-secondary) 50%, var(--bg-tertiary) 100%);
+            background: var(--bg-primary);
+            min-height: 100dvh;
+            padding-top: env(safe-area-inset-top);
         }
 
         body[data-theme="dark"] {
-            background: linear-gradient(135deg, #0a0a0a 0%, #1a1a2e 50%, #16213e 100%);
+            background: #0d0d1a;
         }
 
-        /* ---- Top Header (slim) ---- */
+        /* --- Top Navbar --- */
         .navbar {
             position: fixed;
             top: 0;
+            top: env(safe-area-inset-top);
             left: 0;
             right: 0;
             z-index: 1000;
-            padding: 0.65rem 1rem;
-            backdrop-filter: blur(12px);
-            -webkit-backdrop-filter: blur(12px);
+            padding: 0.75rem 1rem;
+            background: rgba(var(--modal-bg-rgb, 255,255,255), 0.88);
+            backdrop-filter: blur(24px) saturate(180%);
+            -webkit-backdrop-filter: blur(24px) saturate(180%);
+            border-bottom: 1px solid var(--border-color);
         }
 
         .nav-container {
             max-width: 100%;
             padding: 0;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
         }
 
         .nav-brand h1 {
-            font-size: 1.2rem;
+            font-size: 1.3rem;
+            font-weight: 800;
+            background: linear-gradient(135deg, var(--accent-primary), var(--accent-secondary));
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
             white-space: nowrap;
+            cursor: pointer;
         }
 
-        /* Hide nav-actions in top bar (moved to bottom nav) */
+        /* Show only theme toggle + settings in navbar, hide the rest */
         .nav-actions {
+            display: flex !important;
+            gap: 0.25rem;
+            align-items: center;
+        }
+
+        .nav-actions > *:not(#theme-toggle):not([href*="preferences"]) {
             display: none !important;
         }
 
-        /* ---- Bottom Navigation Bar ---- */
+        .nav-actions #theme-toggle,
+        .nav-actions a[href*="preferences"] {
+            display: flex !important;
+            width: 38px;
+            height: 38px;
+            align-items: center;
+            justify-content: center;
+            border-radius: 10px;
+            color: var(--text-secondary);
+            font-size: 1rem;
+        }
+
+        /* --- Main Content Spacing --- */
+        body {
+            padding-top: calc(56px + env(safe-area-inset-top));
+            padding-bottom: calc(64px + env(safe-area-inset-bottom));
+        }
+
+        .container {
+            padding: 0;
+            max-width: 100%;
+        }
+
+        /* --- Bottom Navigation Bar --- */
         .mobile-bottom-nav {
             position: fixed;
             bottom: 0;
@@ -67,12 +116,12 @@
             display: flex;
             justify-content: space-around;
             align-items: center;
-            background: var(--bg-secondary, #1a1a2e);
-            border-top: 1px solid var(--border-color, #333);
-            padding: 0.6rem 0;
-            padding-bottom: max(0.6rem, env(safe-area-inset-bottom));
-            backdrop-filter: blur(12px);
-            -webkit-backdrop-filter: blur(12px);
+            background: rgba(var(--modal-bg-rgb, 255,255,255), 0.92);
+            border-top: 1px solid var(--border-color);
+            padding: 0.5rem 0;
+            padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+            backdrop-filter: blur(24px) saturate(180%);
+            -webkit-backdrop-filter: blur(24px) saturate(180%);
         }
 
         .mobile-nav-item {
@@ -82,63 +131,243 @@
             gap: 0.2rem;
             background: none;
             border: none;
-            color: var(--text-secondary, #888);
-            font-size: 0.75rem;
+            color: var(--text-tertiary);
+            font-size: 0.68rem;
+            font-weight: 500;
             cursor: pointer;
-            padding: 0.35rem 0.75rem;
-            border-radius: 8px;
-            transition: color 0.2s;
+            padding: 0.4rem 0.75rem;
+            border-radius: 12px;
+            transition: color 0.15s;
             text-decoration: none;
             position: relative;
+            -webkit-tap-highlight-color: transparent;
+            min-width: 52px;
         }
 
         .mobile-nav-item i {
-            font-size: 1.5rem;
+            font-size: 1.35rem;
         }
 
-        .mobile-nav-item.active,
-        .mobile-nav-item:active {
-            color: var(--accent-primary, #667eea);
+        .mobile-nav-item.active {
+            color: var(--accent-primary);
+        }
+
+        .mobile-nav-item.active i {
+            filter: drop-shadow(0 0 6px var(--accent-primary));
+        }
+
+        .mobile-nav-item.active::after {
+            content: '';
+            position: absolute;
+            bottom: -0.5rem;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 20px;
+            height: 3px;
+            background: var(--accent-primary);
+            border-radius: 3px 3px 0 0;
         }
 
         .mobile-nav-badge {
             position: absolute;
-            top: -2px;
-            right: 0px;
-            background: var(--accent-primary, #667eea);
+            top: 1px;
+            right: 6px;
+            background: var(--accent-primary);
             color: #fff;
             font-size: 0.6rem;
-            min-width: 16px;
-            height: 16px;
-            border-radius: 8px;
+            min-width: 17px;
+            height: 17px;
+            border-radius: 9px;
             display: none;
             align-items: center;
             justify-content: center;
             font-weight: 700;
         }
 
-        /* ---- Main content spacing ---- */
-        body {
-            padding-top: 56px;
-            padding-bottom: 72px;
+        /* --- Home Content wrapper --- */
+        .home-content {
+            padding: 0 !important;
         }
 
-        .container {
-            padding: 0.75rem;
-            max-width: 100%;
+        /* --- Provider Tab Bar --- */
+        .mobile-provider-tabs {
+            display: flex;
+            gap: 0.5rem;
+            padding: 0.875rem 1rem 0.625rem;
+            overflow-x: auto;
+            scrollbar-width: none;
+            -webkit-overflow-scrolling: touch;
+            border-bottom: 1px solid var(--border-color);
         }
 
-        /* ---- Search Section (mobile) ---- */
+        .mobile-provider-tabs::-webkit-scrollbar {
+            display: none;
+        }
+
+        .mobile-provider-tab {
+            flex: 0 0 auto;
+            padding: 0.45rem 1.1rem;
+            border-radius: 20px;
+            border: 1.5px solid var(--border-color);
+            background: transparent;
+            color: var(--text-secondary);
+            font-size: 0.875rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s;
+            white-space: nowrap;
+            -webkit-tap-highlight-color: transparent;
+            font-family: inherit;
+        }
+
+        .mobile-provider-tab.active {
+            background: var(--accent-primary);
+            border-color: var(--accent-primary);
+            color: #fff;
+            box-shadow: 0 2px 12px rgba(var(--accent-primary-rgb), 0.4);
+        }
+
+        /* --- Provider Columns (flat, tab-switched) --- */
+        .provider-columns {
+            flex-direction: column !important;
+            gap: 0 !important;
+            display: block !important;
+        }
+
+        .provider-column {
+            width: 100% !important;
+            min-width: 0 !important;
+            background: none !important;
+            border: none !important;
+            box-shadow: none !important;
+            border-radius: 0 !important;
+            display: none;
+        }
+
+        .provider-column.mobile-active {
+            display: block !important;
+        }
+
+        .provider-column-header {
+            display: none !important;
+        }
+
+        .provider-column-content {
+            padding: 0 !important;
+        }
+
+        /* --- Anime Sections --- */
+        .anime-section {
+            margin-bottom: 0.5rem;
+        }
+
+        .anime-section h4 {
+            font-size: 1rem;
+            font-weight: 700;
+            color: var(--text-primary);
+            padding: 0.875rem 1rem 0.4rem;
+            margin: 0;
+            display: flex !important;
+            align-items: center;
+            gap: 0.4rem;
+            justify-content: flex-start !important;
+        }
+
+        .anime-section h4 i {
+            font-size: 0.9rem;
+            color: var(--accent-primary);
+        }
+
+        /* --- Anime Grid → Horizontal Scroll Row (Netflix-style) --- */
+        .anime-grid {
+            display: flex !important;
+            flex-direction: row !important;
+            overflow-x: auto !important;
+            overflow-y: visible !important;
+            scroll-snap-type: x mandatory;
+            -webkit-overflow-scrolling: touch;
+            scrollbar-width: none;
+            gap: 0.625rem !important;
+            padding: 0.375rem 1rem 1.25rem !important;
+            grid-template-columns: unset !important;
+        }
+
+        .anime-grid::-webkit-scrollbar {
+            display: none;
+        }
+
+        /* Home cards in horizontal row */
+        .anime-grid .home-anime-card {
+            flex: 0 0 120px !important;
+            width: 120px !important;
+            min-width: 120px !important;
+            max-width: 120px !important;
+            scroll-snap-align: start;
+            border-radius: 10px !important;
+            border: none !important;
+            box-shadow: 0 4px 16px rgba(0,0,0,0.18) !important;
+            transition: transform 0.15s, box-shadow 0.15s !important;
+        }
+
+        .anime-grid .home-anime-card:active {
+            transform: scale(0.96);
+        }
+
+        .anime-grid .home-anime-cover {
+            height: 172px !important;
+            border-radius: 10px 10px 0 0 !important;
+        }
+
+        .anime-grid .home-anime-cover img {
+            border-radius: 10px 10px 0 0 !important;
+        }
+
+        .anime-grid .home-anime-title {
+            font-size: 0.72rem !important;
+            height: 2.6rem !important;
+            padding: 0.3rem 0.4rem !important;
+            font-weight: 500 !important;
+        }
+
+        /* --- Results Section --- */
+        .results-section {
+            padding: 0;
+        }
+
+        .results-section > h3 {
+            font-size: 1.05rem;
+            font-weight: 700;
+            padding: 0.875rem 1rem 0.5rem;
+            margin: 0;
+            color: var(--text-primary);
+        }
+
+        .results-container {
+            display: grid !important;
+            grid-template-columns: repeat(3, 1fr) !important;
+            gap: 0.5rem !important;
+            padding: 0 0.75rem 1rem !important;
+        }
+
+        .results-container .anime-card {
+            width: 100% !important;
+            min-width: 0 !important;
+            max-width: 100% !important;
+            border-radius: 10px !important;
+        }
+
+        /* --- Search Overlay --- */
         .search-modal-section {
             position: fixed !important;
-            top: 56px;
+            top: calc(56px + env(safe-area-inset-top));
             left: 0;
             right: 0;
-            bottom: 72px;
+            bottom: calc(64px + env(safe-area-inset-bottom));
             z-index: 900;
-            background: var(--bg-primary, #0f0f23);
+            background: var(--bg-primary);
             overflow-y: auto;
-            padding: 1.25rem;
+            padding: 1.25rem 1rem;
+            -webkit-overflow-scrolling: touch;
         }
 
         .search-section {
@@ -146,8 +375,10 @@
         }
 
         .search-section h2 {
-            font-size: 1.3rem;
-            margin-bottom: 0.75rem;
+            font-size: 1.4rem;
+            font-weight: 700;
+            margin-bottom: 1rem;
+            color: var(--text-primary);
         }
 
         .search-container {
@@ -156,21 +387,24 @@
         }
 
         .search-input {
-            font-size: 16px !important; /* Prevents iOS zoom on focus */
-            padding: 0.875rem;
-            border-radius: 12px;
+            font-size: 16px !important;
+            padding: 0.875rem 1rem;
+            border-radius: 14px;
+            border: 1.5px solid var(--border-color);
+            background: var(--input-bg);
         }
 
         .search-btn {
-            padding: 0.875rem 1.25rem;
-            border-radius: 12px;
-            font-size: 1.05rem;
+            padding: 0.875rem;
+            border-radius: 14px;
+            font-size: 1rem;
+            font-weight: 600;
         }
 
         .site-selection {
             flex-wrap: wrap;
             gap: 0.5rem;
-            margin-top: 0.75rem;
+            margin-top: 0.875rem;
         }
 
         .site-option {
@@ -178,79 +412,51 @@
             min-width: 100px;
         }
 
-        /* ---- Popular/New Content (single column) ---- */
-        .provider-columns {
-            flex-direction: column !important;
-            gap: 1rem;
-        }
-
-        .provider-column {
-            width: 100% !important;
-            min-width: 0 !important;
-        }
-
-        .provider-column-header h3 {
-            font-size: 1.15rem;
-        }
-
-        .anime-grid {
-            display: grid;
-            grid-template-columns: repeat(2, 1fr) !important;
-            gap: 0.5rem !important;
-        }
-
-        .anime-card {
-            border-radius: 10px;
-        }
-
-        .anime-card img {
-            border-radius: 10px 10px 0 0;
-        }
-
-        /* ---- Results Section ---- */
-        .results-container {
-            display: grid;
-            grid-template-columns: repeat(2, 1fr) !important;
-            gap: 0.5rem !important;
-        }
-
-        /* ---- Modals (full-screen on mobile) ---- */
+        /* --- Full-screen Modals --- */
         .modal-overlay {
             padding: 0 !important;
             align-items: stretch !important;
         }
 
-        .modal-content {
+        .modal-content,
+        .queue-modal-content,
+        .file-modal-content,
+        .cast-modal-content,
+        .plex-modal-content,
+        .preferences-modal {
             width: 100% !important;
             max-width: 100% !important;
-            height: 100vh !important;
-            max-height: 100vh !important;
+            height: 100dvh !important;
+            max-height: 100dvh !important;
             border-radius: 0 !important;
             margin: 0 !important;
         }
 
         .modal-header {
-            padding: 0.75rem 1rem;
+            padding: 0.875rem 1rem;
             position: sticky;
             top: 0;
             z-index: 10;
-            background: var(--bg-secondary, #1a1a2e);
+            background: var(--bg-secondary);
+            border-bottom: 1px solid var(--border-color);
+            padding-top: max(0.875rem, env(safe-area-inset-top));
         }
 
         .modal-body {
-            padding: 0.75rem;
+            padding: 0.875rem;
             overflow-y: auto;
             flex: 1;
             -webkit-overflow-scrolling: touch;
         }
 
         .modal-footer {
-            padding: 0.75rem 1rem;
-            padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+            padding: 0.875rem 1rem;
+            padding-bottom: max(0.875rem, env(safe-area-inset-bottom));
             position: sticky;
             bottom: 0;
             z-index: 10;
-            background: var(--bg-secondary, #1a1a2e);
+            background: var(--bg-secondary);
+            border-top: 1px solid var(--border-color);
         }
 
         .modal-actions {
@@ -260,9 +466,13 @@
 
         .modal-actions button {
             width: 100%;
+            padding: 0.875rem;
+            font-size: 1rem;
+            border-radius: 12px;
+            min-height: 48px;
         }
 
-        /* Download modal info row */
+        /* --- Download modal --- */
         .download-info-row {
             flex-direction: column;
         }
@@ -274,99 +484,56 @@
         }
 
         .download-cover img {
-            max-height: 180px;
-            border-radius: 8px;
+            max-height: 200px;
+            border-radius: 10px;
         }
 
-        /* Episode tree */
+        /* --- Episode tree --- */
         .episode-tree table {
-            font-size: 0.85rem;
+            font-size: 0.9rem;
         }
 
         .episode-tree td,
         .episode-tree th {
-            padding: 0.5rem 0.35rem;
+            padding: 0.625rem 0.4rem;
         }
 
-        /* ---- Queue Modal ---- */
-        .queue-modal-content {
-            width: 100% !important;
-            max-width: 100% !important;
-            height: 100vh !important;
-            max-height: 100vh !important;
-            border-radius: 0 !important;
-        }
-
-        /* ---- File Browser ---- */
-        .local-files-header {
-            padding: 0.5rem;
-        }
-
-        .local-files-header h3 {
-            font-size: 1rem;
-        }
-
-        .local-files-grid {
-            display: grid;
-            grid-template-columns: repeat(2, 1fr) !important;
-            gap: 0.5rem !important;
-            padding: 0.5rem;
-        }
-
-        /* File modal */
-        .file-modal-content {
-            width: 100% !important;
-            max-width: 100% !important;
-            height: 100vh !important;
-            max-height: 100vh !important;
-            border-radius: 0 !important;
-        }
-
-        /* ---- Cast Modal ---- */
-        .cast-modal-content {
-            width: 100% !important;
-            max-width: 100% !important;
-            height: 100vh !important;
-            max-height: 100vh !important;
-            border-radius: 0 !important;
-        }
-
+        /* --- Cast controls --- */
         .cast-buttons {
             gap: 1rem;
         }
 
         .cast-control-btn {
-            width: 48px;
-            height: 48px;
+            width: 52px;
+            height: 52px;
+            font-size: 1.2rem;
+        }
+
+        /* --- File Browser --- */
+        .local-files-header {
+            padding: 0.75rem 1rem;
+        }
+
+        .local-files-header h3 {
             font-size: 1.1rem;
         }
 
-        /* ---- Plex Modal ---- */
-        .plex-modal-content {
-            width: 100% !important;
-            max-width: 100% !important;
-            height: 100vh !important;
-            max-height: 100vh !important;
-            border-radius: 0 !important;
+        .local-files-grid {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr) !important;
+            gap: 0.75rem !important;
+            padding: 0.75rem;
         }
 
-        /* ---- Preferences Modal ---- */
-        .preferences-modal {
-            width: 100% !important;
-            max-width: 100% !important;
-            max-height: 100vh !important;
-            border-radius: 0 !important;
-        }
-
-        /* ---- Video Player (full-width) ---- */
+        /* --- Video --- */
         video {
             width: 100% !important;
             max-height: 40vh;
             border-radius: 0;
         }
 
-        /* ---- General Touch Improvements ---- */
-        button, a.nav-btn, .site-option, .anime-card {
+        /* --- Touch improvements --- */
+        button, a, .site-option, .home-anime-card, .anime-card {
             -webkit-tap-highlight-color: transparent;
         }
 
@@ -376,41 +543,51 @@
             min-width: 20px;
         }
 
-        /* Language buttons */
+        /* --- Language buttons --- */
         .language-buttons {
             flex-wrap: wrap;
             gap: 0.5rem;
         }
 
         .language-buttons button {
-            padding: 0.5rem 0.75rem;
-            min-height: 40px;
+            padding: 0.5rem 0.875rem;
+            min-height: 44px;
         }
 
-        /* ---- Loading States ---- */
+        /* --- Loading / Empty --- */
         .loading-section {
-            padding: 2rem 1rem;
+            padding: 3rem 1rem;
+            text-align: center;
         }
 
-        /* ---- Empty States ---- */
         .empty-state {
-            padding: 2rem 1rem;
+            padding: 3rem 1rem;
+            text-align: center;
         }
 
         .empty-state .empty-icon i {
-            font-size: 2.5rem;
+            font-size: 3rem;
         }
 
+        /* --- Provider loading indicator (inside column) --- */
+        .provider-column-loading {
+            padding: 2rem 1rem;
+        }
+
+        /* --- Popular/New sections page content --- */
+        .popular-new-sections {
+            padding-top: 0;
+        }
     </style>
 </head>
 <body>
-    <!-- Navbar (slim top bar) -->
+    <!-- Top Navbar -->
     <nav class="navbar">
         <div class="nav-container">
             <div class="nav-brand">
-                <h1 id="nav-title" style="cursor: pointer;">AnyLoader</h1>
+                <h1 id="nav-title">AnyLoader</h1>
             </div>
-            <!-- Desktop nav-actions kept for element IDs used by app.js, but hidden via CSS -->
+            <!-- nav-actions: hidden buttons kept for app.js element IDs, only theme + settings shown -->
             <div class="nav-actions">
                 <button id="search-modal" class="search-modal nav-btn" title="Search">
                     <i class="fas fa-search"></i>
@@ -427,10 +604,10 @@
                     <i class="fas fa-play-circle"></i>
                 </button>
                 {% endif %}
-                <a href="https://github.com/N30Z/Streamer" target="_blank" class="nav-btn github-btn" title="View on GitHub">
+                <a href="https://github.com/N30Z/Streamer" target="_blank" class="nav-btn github-btn" title="GitHub">
                     <i class="fab fa-github"></i>
                 </a>
-                <button id="theme-toggle" class="nav-btn theme-toggle" title="Toggle light/dark mode">
+                <button id="theme-toggle" class="nav-btn theme-toggle" title="Toggle theme">
                     <i id="theme-icon" class="fas fa-moon"></i>
                 </button>
                 <a href="{{ url_for('preferences') }}" class="nav-btn" title="Preferences">
@@ -443,7 +620,7 @@
     <!-- Bottom Navigation Bar -->
     <nav class="mobile-bottom-nav">
         <button class="mobile-nav-item active" id="mobile-nav-home" title="Home">
-            <i class="fas fa-home"></i>
+            <i class="fas fa-house"></i>
             <span>Home</span>
         </button>
         <button class="mobile-nav-item" id="mobile-nav-search" title="Search">
@@ -471,15 +648,17 @@
         </button>
     </nav>
 
-    <!-- Search Modal -->
     <div class="container">
         <main>
+            <!-- Search Overlay -->
             <div id="search-modal-section" class="search-modal-section hidden">
                 <div class="search-section">
-                    <h2>Search Anime, Series or Movies</h2>
+                    <h2>Search</h2>
                     <div class="search-container">
-                        <input type="text" id="search-input" placeholder="Search or paste a direct URL..." class="search-input">
-                        <button id="search-btn" class="search-btn">Search</button>
+                        <input type="text" id="search-input" placeholder="Anime, Series or URL…" class="search-input">
+                        <button id="search-btn" class="search-btn">
+                            <i class="fas fa-search"></i> Search
+                        </button>
                     </div>
                     <div class="site-selection">
                         <label class="site-option">
@@ -510,14 +689,10 @@
                             <i class="fas fa-inbox"></i>
                             <p>No downloads in queue</p>
                         </div>
-
-                        <!-- Active Downloads -->
                         <div class="active-downloads" id="active-downloads" style="display: none;">
                             <h4><i class="fas fa-download"></i> Active Downloads</h4>
                             <div class="queue-list" id="active-queue-list"></div>
                         </div>
-
-                        <!-- Completed Downloads -->
                         <div class="completed-downloads" id="completed-downloads" style="display: none;">
                             <h4><i class="fas fa-check-circle"></i> Completed</h4>
                             <div class="queue-list" id="completed-queue-list"></div>
@@ -526,34 +701,42 @@
                 </div>
             </div>
 
+            <!-- Search Results -->
             <div class="results-section" id="results-section" style="display: none;">
-                <h3>Search Results</h3>
-                <div id="results-container" class="results-container">
-                    <!-- Search results will be populated here -->
-                </div>
+                <h3>Results</h3>
+                <div id="results-container" class="results-container"></div>
             </div>
 
+            <!-- Search Loading -->
             <div class="loading-section" id="loading-section" style="display: none;">
                 <div class="loading-spinner"></div>
-                <p>Searching...</p>
+                <p>Searching…</p>
             </div>
 
+            <!-- Home Content -->
             <div class="home-content" id="home-content">
                 <div class="loading-section" id="home-loading">
                     <div class="loading-spinner"></div>
-                    <p>Loading popular and new content...</p>
+                    <p>Loading content…</p>
                 </div>
 
                 <div class="popular-new-sections" id="popular-new-sections" style="display: none;">
+                    <!-- Provider Tab Bar -->
+                    <div class="mobile-provider-tabs" id="mobile-provider-tabs">
+                        <button class="mobile-provider-tab active" data-col="0">AniWorld.to</button>
+                        <button class="mobile-provider-tab" data-col="1">S.to</button>
+                        <button class="mobile-provider-tab" data-col="2">Movie4k.sx</button>
+                    </div>
+
                     <div class="provider-columns">
                         <!-- AniWorld Column -->
-                        <div class="provider-column">
+                        <div class="provider-column mobile-active" id="provider-col-0">
                             <div class="provider-column-header">
                                 <h3>AniWorld.to</h3>
                             </div>
                             <div class="provider-column-loading" id="aniworld-loading" style="display: none;">
                                 <div class="loading-spinner-small"></div>
-                                <span>Loading...</span>
+                                <span>Loading…</span>
                             </div>
                             <div class="provider-column-content" id="aniworld-content">
                                 <div class="anime-section" id="popular-section">
@@ -568,13 +751,13 @@
                         </div>
 
                         <!-- S.to Column -->
-                        <div class="provider-column">
+                        <div class="provider-column" id="provider-col-1">
                             <div class="provider-column-header">
                                 <h3>S.to</h3>
                             </div>
                             <div class="provider-column-loading" id="sto-loading" style="display: none;">
                                 <div class="loading-spinner-small"></div>
-                                <span>Loading...</span>
+                                <span>Loading…</span>
                             </div>
                             <div class="provider-column-content" id="sto-content">
                                 <div class="anime-section" id="popular-sto-section">
@@ -589,13 +772,13 @@
                         </div>
 
                         <!-- Movie4k Column -->
-                        <div class="provider-column">
+                        <div class="provider-column" id="provider-col-2">
                             <div class="provider-column-header">
                                 <h3>Movie4k.sx</h3>
                             </div>
                             <div class="provider-column-loading" id="movie4k-loading" style="display: none;">
                                 <div class="loading-spinner-small"></div>
-                                <span>Loading...</span>
+                                <span>Loading…</span>
                             </div>
                             <div class="provider-column-content" id="movie4k-content">
                                 <div class="anime-section" id="popular-movie4k-section">
@@ -612,10 +795,10 @@
                 </div>
             </div>
 
-            <!-- Local Files Section (File Browser on Index) -->
+            <!-- Local Files Section -->
             <div class="local-files" id="local-files" style="display: none;">
                 <div class="local-files-header">
-                    <button class="local-files-back-btn" id="local-files-back-btn" title="Back to Home">
+                    <button class="local-files-back-btn" id="local-files-back-btn" title="Back">
                         <i class="fas fa-arrow-left"></i>
                     </button>
                     <h3><i class="fas fa-folder-open"></i> Downloaded Files</h3>
@@ -625,11 +808,9 @@
                 </div>
                 <div class="local-files-loading" id="local-files-loading">
                     <div class="loading-spinner"></div>
-                    <p>Loading downloaded files...</p>
+                    <p>Loading downloaded files…</p>
                 </div>
-                <div class="local-files-grid" id="local-files-grid" style="display: none;">
-                    <!-- Folder cards populated dynamically -->
-                </div>
+                <div class="local-files-grid" id="local-files-grid" style="display: none;"></div>
                 <div class="local-files-empty" id="local-files-empty" style="display: none;">
                     <i class="fas fa-inbox"></i>
                     <p>No downloaded files found</p>
@@ -646,11 +827,9 @@
                     <div class="modal-body">
                         <div class="file-modal-loading" id="file-modal-loading">
                             <div class="loading-spinner-small"></div>
-                            <span>Loading episodes...</span>
+                            <span>Loading episodes…</span>
                         </div>
-                        <div class="file-modal-list" id="file-modal-list" style="display: none;">
-                            <!-- Episodes populated dynamically -->
-                        </div>
+                        <div class="file-modal-list" id="file-modal-list" style="display: none;"></div>
                         <div class="file-modal-empty" id="file-modal-empty" style="display: none;">
                             <i class="fas fa-inbox"></i>
                             <p>No video files found</p>
@@ -680,7 +859,6 @@
                         <button id="close-cast-modal" class="close-btn">&times;</button>
                     </div>
                     <div class="modal-body">
-                        <!-- Device Selection -->
                         <div class="cast-step" id="cast-modal-step-device">
                             <div class="cast-devices-section">
                                 <div class="cast-devices-header">
@@ -691,7 +869,7 @@
                                 </div>
                                 <div class="cast-devices-loading" id="cast-modal-devices-loading" style="display: none;">
                                     <div class="loading-spinner-small"></div>
-                                    <span>Scanning for devices...</span>
+                                    <span>Scanning for devices…</span>
                                 </div>
                                 <div class="cast-devices-list" id="cast-modal-devices-list">
                                     <p class="cast-devices-empty">Click "Scan" to find Chromecast devices</p>
@@ -705,8 +883,6 @@
                                 <button id="cast-modal-change-device-btn" class="control-btn-small">Change</button>
                             </div>
                         </div>
-
-                        <!-- Playback Controls -->
                         <div class="cast-controls" id="cast-modal-controls" style="display: none;">
                             <div class="cast-now-playing">
                                 <div class="cast-now-playing-info">
@@ -752,8 +928,8 @@
                 <div class="empty-icon">
                     <i class="fas fa-search"></i>
                 </div>
-                <h3>Search for Anime or Series</h3>
-                <p>Enter an anime or series name in the search box above to get started.</p>
+                <h3>Find your next watch</h3>
+                <p>Search for Anime, Series or Movies above.</p>
             </div>
         </main>
     </div>
@@ -766,17 +942,12 @@
                 <button id="close-download-modal" class="close-btn">&times;</button>
             </div>
             <div class="modal-body">
-
                 <div class="download-info-row">
-                    <!-- Download Settings -->
                     <div class="download-settings">
                         <div class="setting-group">
                             <label><strong>Language:</strong></label>
-                            <div id="language-select" class="language-buttons">
-                                <!-- Language flag buttons populated dynamically -->
-                            </div>
+                            <div id="language-select" class="language-buttons"></div>
                         </div>
-                        <!-- Description Section -->
                         <div class="description-section" id="description-section" style="display: none;">
                             <button class="description-toggle" id="description-toggle" type="button">
                                 <span>Description</span>
@@ -791,16 +962,12 @@
                         <img id="download-cover-img" src="" alt="Cover">
                     </div>
                 </div>
-
-                <!-- Episode Selection Tree -->
                 <div class="episode-selection" id="episode-selection">
                     <div class="episode-tree-loading" id="episode-tree-loading">
                         <div class="loading-spinner-small"></div>
-                        <span>Loading episodes...</span>
+                        <span>Loading episodes…</span>
                     </div>
-                    <div class="episode-tree" id="episode-tree" style="display: none;">
-                        <!-- Episodes will be populated here dynamically -->
-                    </div>
+                    <div class="episode-tree" id="episode-tree" style="display: none;"></div>
                 </div>
             </div>
             <div class="modal-footer">
@@ -826,7 +993,7 @@
             <div class="modal-body">
                 <div class="plex-loading" id="plex-loading">
                     <div class="loading-spinner-small"></div>
-                    <span>Loading watchlist...</span>
+                    <span>Loading watchlist…</span>
                 </div>
                 <div class="plex-error" id="plex-error" style="display: none;">
                     <i class="fas fa-exclamation-triangle"></i>
@@ -836,25 +1003,19 @@
                     <i class="fas fa-inbox"></i>
                     <p>Your Plex watchlist is empty</p>
                 </div>
-                <div class="plex-watchlist" id="plex-watchlist" style="display: none;">
-                    <!-- Watchlist items will be populated here -->
-                </div>
-
-                <!-- Search results after clicking a watchlist item -->
+                <div class="plex-watchlist" id="plex-watchlist" style="display: none;"></div>
                 <div class="plex-search-results" id="plex-search-results" style="display: none;">
                     <div class="plex-search-header">
                         <button id="plex-back-btn" class="secondary-btn">
-                            <i class="fas fa-arrow-left"></i> Back to Watchlist
+                            <i class="fas fa-arrow-left"></i> Back
                         </button>
                         <span id="plex-search-title"></span>
                     </div>
                     <div class="plex-search-loading" id="plex-search-loading" style="display: none;">
                         <div class="loading-spinner-small"></div>
-                        <span>Searching...</span>
+                        <span>Searching…</span>
                     </div>
-                    <div class="plex-search-grid" id="plex-search-grid">
-                        <!-- Search result cards will be populated here -->
-                    </div>
+                    <div class="plex-search-grid" id="plex-search-grid"></div>
                 </div>
             </div>
         </div>
@@ -862,142 +1023,133 @@
     {% endif %}
 
     <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+
+    <!-- Search overlay toggle -->
     <script>
-        const modalOverlay = document.getElementById("search-modal-section");
-        const modalContent = modalOverlay.querySelector(".search-section");
-        const toggleBtn = document.getElementById("search-modal");
-        const searchButton = document.getElementById("search-btn");
+    (function() {
+        const overlay = document.getElementById('search-modal-section');
+        const content = overlay.querySelector('.search-section');
+        const toggleBtn = document.getElementById('search-modal');
+        const searchBtn = document.getElementById('search-btn');
+        let open = false;
 
-        let isModalOpen = false;
-
-        function openModal() {
-            isModalOpen = true;
-            modalOverlay.classList.remove("hidden");
+        function openSearch() {
+            open = true;
+            overlay.classList.remove('hidden');
+        }
+        function closeSearch() {
+            open = false;
+            overlay.classList.add('hidden');
         }
 
-        function closeModal() {
-            isModalOpen = false;
-            modalOverlay.classList.add("hidden");
-        }
-
-        toggleBtn.addEventListener("click", () => {
-            isModalOpen ? closeModal() : openModal();
-        });
-
-        searchButton.addEventListener("click", () => {
-            closeModal();
-        });
-
-        modalOverlay.addEventListener("click", (event) => {
-            if (!modalContent.contains(event.target)) {
-                closeModal();
-            }
-        });
-
-        document.addEventListener("keydown", (event) => {
-            if (event.key === "Escape" && isModalOpen) {
-                closeModal();
-            }
-        });
+        toggleBtn.addEventListener('click', () => open ? closeSearch() : openSearch());
+        searchBtn.addEventListener('click', closeSearch);
+        overlay.addEventListener('click', e => { if (!content.contains(e.target)) closeSearch(); });
+        document.addEventListener('keydown', e => { if (e.key === 'Escape' && open) closeSearch(); });
+    })();
     </script>
 
-    <!-- Mobile Bottom Nav Wiring -->
+    <!-- Provider Tab Switching -->
     <script>
     document.addEventListener('DOMContentLoaded', function() {
-        const mobileNavItems = document.querySelectorAll('.mobile-nav-item');
-        const mobileNavHome = document.getElementById('mobile-nav-home');
+        const tabs = document.querySelectorAll('.mobile-provider-tab');
+        const cols = document.querySelectorAll('.provider-column');
+
+        tabs.forEach(function(tab) {
+            tab.addEventListener('click', function() {
+                const idx = parseInt(this.dataset.col, 10);
+                tabs.forEach(t => t.classList.remove('active'));
+                this.classList.add('active');
+                cols.forEach(function(col, i) {
+                    col.classList.toggle('mobile-active', i === idx);
+                });
+            });
+        });
+    });
+    </script>
+
+    <!-- Bottom Nav Wiring -->
+    <script>
+    document.addEventListener('DOMContentLoaded', function() {
+        const navItems = document.querySelectorAll('.mobile-nav-item');
+        const mobileNavHome   = document.getElementById('mobile-nav-home');
         const mobileNavSearch = document.getElementById('mobile-nav-search');
-        const mobileNavFiles = document.getElementById('mobile-nav-files');
-        const mobileNavQueue = document.getElementById('mobile-nav-queue');
-        const mobileNavPlex = document.getElementById('mobile-nav-plex');
-        const mobileNavMore = document.getElementById('mobile-nav-more');
+        const mobileNavFiles  = document.getElementById('mobile-nav-files');
+        const mobileNavQueue  = document.getElementById('mobile-nav-queue');
+        const mobileNavPlex   = document.getElementById('mobile-nav-plex');
+        const mobileNavMore   = document.getElementById('mobile-nav-more');
 
-        // Reuse existing desktop button references
-        const searchModalBtn = document.getElementById('search-modal');
-        const fileBrowserBtn = document.getElementById('file-browser-btn');
+        const searchModalBtn   = document.getElementById('search-modal');
+        const fileBrowserBtn   = document.getElementById('file-browser-btn');
         const downloadQueueBtn = document.getElementById('download-queue-btn');
-        const plexBtn = document.getElementById('plex-btn');
-        const navTitle = document.getElementById('nav-title');
+        const plexBtn          = document.getElementById('plex-btn');
+        const navTitle         = document.getElementById('nav-title');
 
-        function setActiveNav(item) {
-            mobileNavItems.forEach(i => i.classList.remove('active'));
+        function setActive(item) {
+            navItems.forEach(i => i.classList.remove('active'));
             if (item) item.classList.add('active');
         }
 
-        // Home
         if (mobileNavHome) {
             mobileNavHome.addEventListener('click', function() {
-                setActiveNav(this);
-                // Trigger same action as clicking the nav title (go home)
+                setActive(this);
                 if (navTitle) navTitle.click();
             });
         }
 
-        // Search
         if (mobileNavSearch) {
             mobileNavSearch.addEventListener('click', function() {
-                setActiveNav(this);
-                // Trigger same action as clicking the search button in the navbar
+                setActive(this);
                 if (searchModalBtn) searchModalBtn.click();
-                // Focus the search input for quick typing
                 setTimeout(function() {
-                    const input = document.getElementById('search-input');
-                    if (input) input.focus();
-                }, 100);
+                    const inp = document.getElementById('search-input');
+                    if (inp) inp.focus();
+                }, 120);
             });
         }
 
-        // Files
         if (mobileNavFiles) {
             mobileNavFiles.addEventListener('click', function() {
-                setActiveNav(this);
+                setActive(this);
                 if (fileBrowserBtn) fileBrowserBtn.click();
             });
         }
 
-        // Queue
         if (mobileNavQueue) {
             mobileNavQueue.addEventListener('click', function() {
-                setActiveNav(this);
+                setActive(this);
                 if (downloadQueueBtn) downloadQueueBtn.click();
             });
         }
 
-        // Plex
         if (mobileNavPlex) {
             mobileNavPlex.addEventListener('click', function() {
-                setActiveNav(this);
+                setActive(this);
                 if (plexBtn) plexBtn.click();
             });
         }
 
-        // More menu - open preferences modal or toggle theme
         if (mobileNavMore) {
             mobileNavMore.addEventListener('click', function() {
-                // Open the preferences modal if available
                 const prefsModal = document.getElementById('preferences-modal-overlay');
                 if (prefsModal) {
                     prefsModal.style.display = 'flex';
                 } else {
-                    // Fallback: toggle theme
                     const themeToggle = document.getElementById('theme-toggle');
                     if (themeToggle) themeToggle.click();
                 }
             });
         }
 
-        // Sync download badge to mobile nav badge
+        // Sync queue badge to mobile badge
         const desktopBadge = document.getElementById('download-badge');
-        const mobileBadge = document.getElementById('mobile-queue-badge');
-
+        const mobileBadge  = document.getElementById('mobile-queue-badge');
         if (desktopBadge && mobileBadge) {
-            const observer = new MutationObserver(function() {
-                const count = desktopBadge.textContent;
-                const isVisible = desktopBadge.style.display !== 'none';
-                mobileBadge.textContent = count;
-                mobileBadge.style.display = isVisible ? 'flex' : 'none';
+            const obs = new MutationObserver(function() {
+                mobileBadge.textContent = desktopBadge.textContent;
+                mobileBadge.style.display = desktopBadge.style.display !== 'none' ? 'flex' : 'none';
             });
-            observer.observe(desktopBadge, { childList: true, attributes: true, attributeFilter: ['style'] });
+            obs.observe(desktopBadge, { childList: true, attributes: true, attributeFilter: ['style'] });
         }
     });
     </script>
