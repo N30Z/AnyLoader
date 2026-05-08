@@ -17,6 +17,7 @@ from bs4 import BeautifulSoup
 from flask import Flask, abort, g, jsonify, render_template, request, send_file
 
 from core import download_manager, search_manager
+from core.cover_downloader import download_cover, get_cover_url
 from core.module_loader import get_all_site_modules, get_site_module_for_url, reload_modules
 
 # ── logging setup ─────────────────────────────────────────────────────────────
@@ -602,14 +603,18 @@ def api_download_path():
 @app.route("/api/browse-folder", methods=["POST"])
 def api_browse_folder():
     body = request.get_json(force=True, silent=True) or {}
-    path_str = body.get("path", "") or str(Path.home())
-    target = Path(path_str)
+    path_str = body.get("path", "")
+    target = Path(path_str) if path_str else None
 
-    if not target.is_dir():
-        return jsonify({"success": False, "error": "Not a directory"})
+    if not target or not target.is_dir():
+        target = Path(__file__).parent
 
+    try:
+        entries = list(target.iterdir())
+    except PermissionError:
+        entries = []
     dirs = sorted(
-        [{"name": d.name, "path": str(d)} for d in target.iterdir()
+        [{"name": d.name, "path": str(d)} for d in entries
          if d.is_dir() and not d.name.startswith(".")],
         key=lambda x: x["name"].lower(),
     )
@@ -654,22 +659,77 @@ def api_files():
                 files.append({"name": f.name, "path": str(f), "size": f.stat().st_size})
         return jsonify({"success": True, "folders": [], "files": files})
 
-    # Top-level series folders
     if not download_dir.is_dir():
-        return jsonify({"success": True, "folders": [], "files": []})
+        return jsonify({"success": True, "series": [], "movies": [], "files": []})
 
-    folders = []
-    for d in sorted(download_dir.iterdir(), key=lambda x: x.name.lower()):
-        if not d.is_dir():
-            continue
-        folders.append({
+    def _tmdb_cache(title: str, dest: Path, media_type: str) -> None:
+        download_cover(title, dest, media_type=media_type)
+
+    def _folder_entry(d: Path, media_type: str = "series") -> dict:
+        local_cover = _find_cover(d)
+        remote_cover: str | None = None
+        if not local_cover:
+            remote_cover = get_cover_url(d.name, media_type=media_type)
+            if remote_cover:
+                threading.Thread(
+                    target=_tmdb_cache,
+                    args=(d.name, d / "cover.jpg", media_type),
+                    daemon=True,
+                ).start()
+        return {
             "name": d.name,
             "path": str(d),
-            "cover": None,
-            "local_cover": _find_cover(d),
+            "cover": remote_cover,
+            "local_cover": local_cover,
             "video_count": _video_count(d),
-        })
-    return jsonify({"success": True, "folders": folders, "files": []})
+        }
+
+    def _movie_entry(f: Path) -> dict:
+        from urllib.parse import quote
+        sidecar = f.with_suffix(".jpg")
+        if sidecar.exists():
+            local_cover = f"/api/files/stream/{quote(str(sidecar), safe='')}"
+            remote_cover = None
+        else:
+            local_cover = None
+            remote_cover = get_cover_url(f.stem, media_type="movie")
+            if remote_cover:
+                threading.Thread(
+                    target=_tmdb_cache,
+                    args=(f.stem, sidecar, "movie"),
+                    daemon=True,
+                ).start()
+        return {
+            "name": f.name,
+            "path": str(f),
+            "size": f.stat().st_size,
+            "cover": remote_cover,
+            "local_cover": local_cover,
+        }
+
+    series_dir = download_dir / "Series"
+    movies_dir = download_dir / "Movies"
+
+    series = [
+        _folder_entry(d, media_type="series")
+        for d in sorted(series_dir.iterdir(), key=lambda x: x.name.lower())
+        if d.is_dir()
+    ] if series_dir.is_dir() else []
+
+    movies = [
+        _movie_entry(f)
+        for f in sorted(movies_dir.iterdir(), key=lambda x: x.name.lower())
+        if f.is_file() and f.suffix.lower() in _VIDEO_EXTS
+    ] if movies_dir.is_dir() else []
+
+    # Loose files at download_dir root (legacy / unsorted)
+    loose_files = [
+        {"name": f.name, "path": str(f), "size": f.stat().st_size}
+        for f in sorted(download_dir.iterdir(), key=lambda x: x.name.lower())
+        if f.is_file() and f.suffix.lower() in _VIDEO_EXTS
+    ]
+
+    return jsonify({"success": True, "series": series, "movies": movies, "files": loose_files})
 
 
 @app.route("/api/files/delete", methods=["POST"])

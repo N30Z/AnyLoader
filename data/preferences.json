@@ -1,8 +1,8 @@
 {
   "theme": "dark",
-  "accent_color": "purple",
+  "accent_color": "red",
   "custom_accent_hex": "",
-  "download_dir": "C:\\Users\\User\\Downloads\\AnyLoader",
+  "download_dir": "C:\\Users\\buttl\\Projects\\AnyLoader\\old_sites",
   "default_language": "German Dub",
   "preferred_hoster": "",
   "chunks": 10,
@@ -11,7 +11,7 @@
   "plex_token": "",
   "max_concurrent_downloads": null,
   "provider_timeout": null,
-  "download_directory": "C:\\Users\\User\\Downloads",
+  "download_directory": "C:\\Users\\buttl\\Projects\\AnyLoader\\old_sites",
   "default_provider": "",
   "custom_color": null
 }

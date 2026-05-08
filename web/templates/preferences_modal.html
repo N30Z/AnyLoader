@@ -1,3 +1,26 @@
+<!-- Directory Browser Modal -->
+<div class="modal-overlay" id="dir-browser-overlay" style="display: none; z-index: 1100;">
+    <div class="modal-container file-browser-modal-content">
+        <div class="modal-header">
+            <h2><i class="fas fa-folder-open"></i> Select Directory</h2>
+            <button class="modal-close" id="dir-browser-close"><i class="fas fa-times"></i></button>
+        </div>
+        <div class="modal-body" style="padding: 0;">
+            <div style="padding: 0.75rem 1rem; background: var(--bg-secondary); border-bottom: 1px solid var(--border-color); display: flex; align-items: center; gap: 0.5rem;">
+                <i class="fas fa-map-marker-alt" style="color: var(--text-tertiary);"></i>
+                <span id="dir-browser-current-path" style="font-size: 0.85rem; color: var(--text-secondary); word-break: break-all;"></span>
+            </div>
+            <div id="dir-browser-list" style="overflow-y: auto; max-height: 50vh;"></div>
+        </div>
+        <div class="modal-footer">
+            <button class="btn btn-primary" id="dir-browser-select-btn">
+                <i class="fas fa-check"></i> Select This Folder
+            </button>
+            <button class="btn" id="dir-browser-cancel-btn">Cancel</button>
+        </div>
+    </div>
+</div>
+
 <!-- Preferences Modal -->
 <div class="modal-overlay" id="preferences-modal-overlay" style="display: none;">
     <div class="modal-container preferences-modal">
@@ -22,7 +45,7 @@
                     <div class="preference-group">
                         <label for="modal-download-directory">Download Directory</label>
                         <div class="input-with-button">
-                            <input type="text" id="modal-download-directory" value="{{ preferences.download_directory }}" placeholder="/path/to/downloads">
+                            <input type="text" id="modal-download-directory" value="{{ preferences.download_dir }}" placeholder="/path/to/downloads">
                             <button type="button" class="btn btn-primary" id="modal-browse-directory-btn">
                                 <i class="fas fa-folder-open"></i> Browse
                             </button>
@@ -591,40 +614,6 @@ setTimeout(function() {
         });
     }
 
-    // Browse directory button
-    const browseDirBtn = document.getElementById('modal-browse-directory-btn');
-    if (browseDirBtn) {
-        browseDirBtn.addEventListener('click', async function() {
-            const dirInput = document.getElementById('modal-download-directory');
-            const initialDir = dirInput.value || '';
-
-            browseDirBtn.disabled = true;
-            browseDirBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Opening...';
-
-            try {
-                const response = await fetch('/api/browse-folder', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ initial_dir: initialDir })
-                });
-
-                const data = await response.json();
-
-                if (data.path) {
-                    dirInput.value = data.path;
-                    if (window.showMessage) window.showMessage('Folder selected: ' + data.path, 'success');
-                } else if (data.error && data.error !== 'No folder selected') {
-                    if (window.showMessage) window.showMessage(data.error, 'error');
-                }
-            } catch (error) {
-                if (window.showMessage) window.showMessage('Failed to open folder picker: ' + error.message, 'error');
-            } finally {
-                browseDirBtn.disabled = false;
-                browseDirBtn.innerHTML = '<i class="fas fa-folder-open"></i> Browse';
-            }
-        });
-    }
-
     // Save preferences button
     const saveBtn = document.getElementById('modal-save-preferences-btn');
     const saveStatus = document.getElementById('modal-save-status');
@@ -637,7 +626,7 @@ setTimeout(function() {
             const preferences = {
                 max_concurrent_downloads: parseInt(document.getElementById('modal-max-concurrent-downloads').value),
                 provider_timeout: parseInt(document.getElementById('modal-provider-timeout').value),
-                download_directory: document.getElementById('modal-download-directory').value,
+                download_dir: document.getElementById('modal-download-directory').value,
                 default_language: document.getElementById('modal-default-language').value,
                 default_provider: document.getElementById('modal-default-provider').value,
                 accent_color: accentColorValue,

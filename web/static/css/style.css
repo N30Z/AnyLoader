@@ -3141,6 +3141,7 @@ body[data-theme="dark"] .episode-progress-text {
     gap: 0.6rem;
     justify-content: center;
     margin: 0 auto;
+    justify-content: flex-start;
 }
 
 .home-anime-card {

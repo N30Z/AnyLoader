@@ -2643,6 +2643,9 @@ function showNotification(message, type = 'info') {
     }, 3000);
 }
 
+// Expose showNotification as window.showMessage for use in included templates
+window.showMessage = showNotification;
+
 // Show info modal function
 function showInfoModal(data) {
     // Create modal overlay
@@ -2775,8 +2778,14 @@ document.head.appendChild(style);
     const fileBrowserBtn = document.getElementById('file-browser-btn');
     const localFilesSection = document.getElementById('local-files');
     const localFilesLoading = document.getElementById('local-files-loading');
-    const localFilesGrid = document.getElementById('local-files-grid');
+    const localFilesContent = document.getElementById('local-files-content');
     const localFilesEmpty = document.getElementById('local-files-empty');
+    const localFilesSeriesSection = document.getElementById('local-files-series-section');
+    const localFilesSeriesGrid = document.getElementById('local-files-series-grid');
+    const localFilesMoviesSection = document.getElementById('local-files-movies-section');
+    const localFilesMoviesGrid = document.getElementById('local-files-movies-grid');
+    const localFilesUnsortedSection = document.getElementById('local-files-unsorted-section');
+    const localFilesUnsortedGrid = document.getElementById('local-files-unsorted-grid');
     const localFilesBackBtn = document.getElementById('local-files-back-btn');
     const localFilesRefreshBtn = document.getElementById('local-files-refresh-btn');
 
@@ -2968,14 +2977,14 @@ document.head.appendChild(style);
 
     function loadLocalFiles() {
         localFilesLoading.style.display = 'block';
-        localFilesGrid.style.display = 'none';
+        localFilesContent.style.display = 'none';
         localFilesEmpty.style.display = 'none';
 
         fetch('/api/files')
             .then(r => r.json())
             .then(data => {
                 if (data.success) {
-                    renderLocalFilesGrid(data.folders, data.files);
+                    renderLocalFilesGrid(data.series || [], data.movies || [], data.files || []);
                 } else {
                     showNotification(data.error || 'Failed to load files', 'error');
                 }
@@ -2989,52 +2998,73 @@ document.head.appendChild(style);
             });
     }
 
-    function renderLocalFilesGrid(folders, files) {
-        const hasContent = (folders && folders.length > 0) || (files && files.length > 0);
+    function renderLocalFilesGrid(series, movies, files) {
+        const hasContent = series.length > 0 || movies.length > 0 || files.length > 0;
 
         if (!hasContent) {
             localFilesEmpty.style.display = 'block';
-            localFilesGrid.style.display = 'none';
+            localFilesContent.style.display = 'none';
             return;
         }
 
         const defaultCover = 'data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjAwIiBoZWlnaHQ9IjMwMCIgdmlld0JveD0iMCAwIDIwMCAzMDAiIGZpbGw9Im5vbmUiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+CjxyZWN0IHdpZHRoPSIyMDAiIGhlaWdodD0iMzAwIiBmaWxsPSIjMzMzIi8+CjxwYXRoIGQ9Ik0xMDAgMTUwTDEyMCAxNzBMMTAwIDE5MFY3MGwyMCAyMEwxMDAgMTEwVjE1MFoiIGZpbGw9IiM2NjYiLz4KPC9zdmc+';
 
-        localFilesGrid.innerHTML = '';
-        localFilesGrid.style.display = 'grid';
-
-        // Render folders as home-anime-card style cards
-        if (folders && folders.length > 0) {
-            folders.forEach(folder => {
-                const card = document.createElement('div');
-                card.className = 'home-anime-card';
-
-                const coverUrl = folder.local_cover || folder.cover || defaultCover;
-                card.innerHTML = `
-                    <div class="home-anime-cover">
-                        <img src="${coverUrl}" alt="${escapeHtmlFB(folder.name)}" loading="lazy"
-                             onerror="this.src='${defaultCover}'">
-                        <span class="video-count-badge">${folder.video_count} video${folder.video_count !== 1 ? 's' : ''}</span>
-                    </div>
-                    <div class="home-anime-title" title="${escapeHtmlFB(folder.name)}">
-                        ${escapeHtmlFB(folder.name)}
-                    </div>
-                `;
-                card.addEventListener('click', () => {
-                    if (folder.series_url) {
-                        const isMovie = folder.series_url.includes('movie4k');
-                        const episodeLabel = isMovie ? 'Movie' : 'Series';
-                        showDownloadModal(folder.name, episodeLabel, folder.series_url, folder.local_cover || folder.cover, folder.path);
-                    } else {
-                        openFileModal(folder.name, folder.path);
-                    }
-                });
-                localFilesGrid.appendChild(card);
-            });
+        function makeFolderCard(folder, onClick) {
+            const card = document.createElement('div');
+            card.className = 'home-anime-card';
+            const coverUrl = folder.local_cover || folder.cover || defaultCover;
+            card.innerHTML = `
+                <div class="home-anime-cover">
+                    <img src="${coverUrl}" alt="${escapeHtmlFB(folder.name)}" loading="lazy"
+                         onerror="this.src='${defaultCover}'">
+                    <span class="video-count-badge">${folder.video_count} video${folder.video_count !== 1 ? 's' : ''}</span>
+                </div>
+                <div class="home-anime-title" title="${escapeHtmlFB(folder.name)}">
+                    ${escapeHtmlFB(folder.name)}
+                </div>
+            `;
+            card.addEventListener('click', onClick);
+            return card;
         }
 
-        // Render loose files (root-level videos) as a single card if present
-        if (files && files.length > 0) {
+        // Series section
+        localFilesSeriesGrid.innerHTML = '';
+        if (series.length > 0) {
+            series.forEach(folder => {
+                localFilesSeriesGrid.appendChild(makeFolderCard(folder, () => openFileModal(folder.name, folder.path)));
+            });
+            localFilesSeriesSection.style.display = 'block';
+        } else {
+            localFilesSeriesSection.style.display = 'none';
+        }
+
+        // Movies section — each movie file as its own card
+        localFilesMoviesGrid.innerHTML = '';
+        if (movies.length > 0) {
+            movies.forEach(file => {
+                const card = document.createElement('div');
+                card.className = 'home-anime-card';
+                const coverUrl = file.local_cover || file.cover || defaultCover;
+                card.innerHTML = `
+                    <div class="home-anime-cover">
+                        <img src="${coverUrl}" alt="${escapeHtmlFB(file.name)}" loading="lazy"
+                             onerror="this.src='${defaultCover}'">
+                    </div>
+                    <div class="home-anime-title" title="${escapeHtmlFB(file.name)}">
+                        ${escapeHtmlFB(file.name.replace(/\.[^.]+$/, ''))}
+                    </div>
+                `;
+                card.addEventListener('click', () => streamFile(file));
+                localFilesMoviesGrid.appendChild(card);
+            });
+            localFilesMoviesSection.style.display = 'block';
+        } else {
+            localFilesMoviesSection.style.display = 'none';
+        }
+
+        // Unsorted (loose files at download root)
+        localFilesUnsortedGrid.innerHTML = '';
+        if (files.length > 0) {
             const card = document.createElement('div');
             card.className = 'home-anime-card';
             card.innerHTML = `
@@ -3042,15 +3072,16 @@ document.head.appendChild(style);
                     <img src="${defaultCover}" alt="Unsorted Files" loading="lazy">
                     <span class="video-count-badge">${files.length} video${files.length !== 1 ? 's' : ''}</span>
                 </div>
-                <div class="home-anime-title" title="Unsorted Files">
-                    Unsorted Files
-                </div>
+                <div class="home-anime-title" title="Unsorted Files">Unsorted Files</div>
             `;
-            card.addEventListener('click', () => {
-                openFileModal('Unsorted Files', '');
-            });
-            localFilesGrid.appendChild(card);
+            card.addEventListener('click', () => openFileModal('Unsorted Files', ''));
+            localFilesUnsortedGrid.appendChild(card);
+            localFilesUnsortedSection.style.display = 'block';
+        } else {
+            localFilesUnsortedSection.style.display = 'none';
         }
+
+        localFilesContent.style.display = 'block';
     }
 
     // ========================================
@@ -3699,9 +3730,9 @@ document.head.appendChild(style);
             const folderCoverMap = {};
             if (filesData.success) {
                 (filesData.files || []).forEach(f => { fileMap[f.path] = f; });
-                (filesData.folders || []).forEach(folder => {
+                (filesData.movies || []).forEach(f => { fileMap[f.path] = f; });
+                (filesData.series || []).forEach(folder => {
                     if (folder.files) folder.files.forEach(f => { fileMap[f.path] = f; });
-                    // Prefer local cover (served via API), fall back to remote cover
                     const cover = folder.local_cover || folder.cover || '';
                     if (cover) folderCoverMap[folder.path.replace(/\\/g, '/')] = cover;
                 });
@@ -3993,4 +4024,96 @@ document.head.appendChild(style);
             showPreferencesModal();
         });
     }
+
+    // Directory browser — delegated so it works regardless of when the modal HTML is parsed
+    let dirBrowserTargetInput = null;
+
+    async function dirBrowserLoad(path) {
+        const overlay = document.getElementById('dir-browser-overlay');
+        const list = document.getElementById('dir-browser-list');
+        const currentPathEl = document.getElementById('dir-browser-current-path');
+        if (!overlay || !list) return;
+
+        list.innerHTML = '<div style="padding:1rem;text-align:center;color:var(--text-tertiary);"><i class="fas fa-spinner fa-spin"></i> Loading...</div>';
+
+        try {
+            const response = await fetch('/api/browse-folder', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ path })
+            });
+            if (!response.ok) { showNotification('Server error: ' + response.status, 'error'); return; }
+            const data = await response.json();
+            if (!data.success) { showNotification(data.error || 'Failed to load directory', 'error'); return; }
+
+            if (currentPathEl) currentPathEl.textContent = data.current;
+            overlay.dataset.currentPath = data.current;
+
+            let html = '';
+            // Parent directory row
+            if (data.parent !== data.current) {
+                html += `<div class="folder-item back-folder-item" data-path="${data.parent}">
+                    <div class="folder-icon"><i class="fas fa-level-up-alt"></i></div>
+                    <div class="folder-info"><div class="folder-name">..</div></div>
+                </div>`;
+            }
+            if (data.dirs.length === 0) {
+                html += '<div style="padding:1rem;text-align:center;color:var(--text-tertiary);">No subdirectories</div>';
+            } else {
+                data.dirs.forEach(d => {
+                    html += `<div class="folder-item" data-path="${d.path}">
+                        <div class="folder-icon"><i class="fas fa-folder"></i></div>
+                        <div class="folder-info"><div class="folder-name">${d.name}</div></div>
+                        <div class="folder-arrow"><i class="fas fa-chevron-right"></i></div>
+                    </div>`;
+                });
+            }
+            list.innerHTML = html;
+        } catch (err) {
+            showNotification('Failed to load directory: ' + err.message, 'error');
+        }
+    }
+
+    function openDirBrowser(inputEl) {
+        const overlay = document.getElementById('dir-browser-overlay');
+        if (!overlay) return;
+        dirBrowserTargetInput = inputEl;
+        const startPath = inputEl ? inputEl.value : '';
+        overlay.style.display = 'flex';
+        dirBrowserLoad(startPath || '/');
+    }
+
+    // Open dir browser on Browse button click
+    document.addEventListener('click', function(e) {
+        if (e.target.closest('#modal-browse-directory-btn')) {
+            openDirBrowser(document.getElementById('modal-download-directory'));
+            return;
+        }
+        // Navigate into a subdirectory
+        const folderItem = e.target.closest('#dir-browser-list .folder-item');
+        if (folderItem) {
+            dirBrowserLoad(folderItem.dataset.path);
+            return;
+        }
+        // Select current folder
+        if (e.target.closest('#dir-browser-select-btn')) {
+            const overlay = document.getElementById('dir-browser-overlay');
+            if (dirBrowserTargetInput && overlay) {
+                dirBrowserTargetInput.value = overlay.dataset.currentPath || '';
+            }
+            if (overlay) overlay.style.display = 'none';
+            return;
+        }
+        // Cancel / close
+        if (e.target.closest('#dir-browser-cancel-btn') || e.target.closest('#dir-browser-close')) {
+            const overlay = document.getElementById('dir-browser-overlay');
+            if (overlay) overlay.style.display = 'none';
+            return;
+        }
+        // Click outside the modal container
+        const overlay = document.getElementById('dir-browser-overlay');
+        if (overlay && e.target === overlay) {
+            overlay.style.display = 'none';
+        }
+    });
 })();

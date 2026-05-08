@@ -276,8 +276,19 @@
                     <div class="loading-spinner"></div>
                     <p>Loading downloaded files...</p>
                 </div>
-                <div class="local-files-grid" id="local-files-grid" style="display: none;">
-                    <!-- Folder cards populated dynamically -->
+                <div id="local-files-content" style="display: none;">
+                    <div class="anime-section" id="local-files-series-section" style="display: none;">
+                        <h4><i class="fas fa-tv"></i> Series</h4>
+                        <div class="local-files-grid" id="local-files-series-grid"></div>
+                    </div>
+                    <div class="anime-section" id="local-files-movies-section" style="display: none;">
+                        <h4><i class="fas fa-film"></i> Movies</h4>
+                        <div class="local-files-grid" id="local-files-movies-grid"></div>
+                    </div>
+                    <div class="anime-section" id="local-files-unsorted-section" style="display: none;">
+                        <h4><i class="fas fa-inbox"></i> Unsorted</h4>
+                        <div class="local-files-grid" id="local-files-unsorted-grid"></div>
+                    </div>
                 </div>
                 <div class="local-files-empty" id="local-files-empty" style="display: none;">
                     <i class="fas fa-inbox"></i>

@@ -277,8 +277,7 @@ def _worker(download_id: str, url: str, language: str | None, preferences: dict,
 # ── download helpers ──────────────────────────────────────────────────────────
 
 def _download_file(download_id: str, url: str, preferences: dict) -> None:
-    dest_dir = Path(preferences.get("download_dir", "downloads"))
-    dest_dir.mkdir(parents=True, exist_ok=True)
+    base_dir = Path(preferences.get("download_dir", "downloads"))
 
     with _lock:
         entry = _queue[download_id]
@@ -287,10 +286,16 @@ def _download_file(download_id: str, url: str, preferences: dict) -> None:
         episode = entry.get("episode")
 
     safe_title = re.sub(r'[<>:"/\\|?*]', "_", title)
-    if season is not None and episode is not None:
-        filename_base = f"{safe_title} S{season:02d}E{episode:02d}"
+    is_series = season is not None and episode is not None
+
+    if is_series:
+        dest_dir = base_dir / "Series" / safe_title
+        filename_base = f"S{season:02d}E{episode:02d}"
     else:
+        dest_dir = base_dir / "Movies"
         filename_base = safe_title
+
+    dest_dir.mkdir(parents=True, exist_ok=True)
 
     if ".m3u8" in url:
         _download_m3u8(download_id, url, dest_dir / f"{filename_base}.mp4", preferences)
@@ -496,7 +501,8 @@ def _try_ytdlp(download_id: str, url: str, dest: Path, preferences: dict) -> boo
 def _download_m3u8_ffmpeg(download_id: str, url: str, dest: Path) -> None:
     cmd = [
         "ffmpeg", "-y",
-        "-headers", "User-Agent: Mozilla/5.0\r\n",
+        "-headers", "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64)\r\nReferer: https://aniworld.to/\r\n",
+        "-allowed_extensions", "ALL",
         "-i", url,
         "-c", "copy",
         str(dest),
@@ -504,12 +510,17 @@ def _download_m3u8_ffmpeg(download_id: str, url: str, dest: Path) -> None:
     proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
 
     completed = False
+    stderr_tail: list[str] = []
     try:
         duration_s: float | None = None
         for line in proc.stderr:
             if _is_cancelled(download_id):
                 proc.kill()
                 return  # finally cleans up
+
+            stderr_tail.append(line.rstrip())
+            if len(stderr_tail) > 20:
+                stderr_tail.pop(0)
 
             if duration_s is None:
                 m = re.search(r"Duration:\s*(\d+):(\d+):(\d+\.?\d*)", line)
@@ -530,7 +541,13 @@ def _download_m3u8_ffmpeg(download_id: str, url: str, dest: Path) -> None:
             _set(download_id, status="completed", progress=100.0, current_episode_progress=100.0,
                  file_path=str(dest))
         else:
-            _set(download_id, status="error", error=f"ffmpeg exited with code {proc.returncode}")
+            # Extract the last meaningful error line from ffmpeg stderr
+            error_line = next(
+                (l for l in reversed(stderr_tail) if l and not l.startswith("frame=") and "time=" not in l),
+                None,
+            )
+            detail = f": {error_line}" if error_line else ""
+            _set(download_id, status="error", error=f"ffmpeg error (code {proc.returncode}){detail}")
     finally:
         if not completed:
             dest.unlink(missing_ok=True)
