@@ -50,7 +50,7 @@ def get_extractor_for_url(url: str):
 
 
 def log_unknown_provider(url: str):
-    """Increment the encounter count for an unrecognised hoster domain."""
+    """Log an unrecognised hoster URL: increment count and collect example links."""
     domain = _strip_www(_netloc(url))
     if not domain:
         return
@@ -62,7 +62,14 @@ def log_unknown_provider(url: str):
                 data = json.loads(_UNKNOWN_FILE.read_text(encoding="utf-8"))
             except Exception:
                 pass
-        data[domain] = data.get(domain, 0) + 1
+        entry = data.get(domain)
+        # migrate old int-only entries
+        if not isinstance(entry, dict):
+            entry = {"count": entry or 0, "links": []}
+        entry["count"] += 1
+        if url not in entry["links"]:
+            entry["links"].append(url)
+        data[domain] = entry
         _UNKNOWN_FILE.write_text(json.dumps(data, indent=2, sort_keys=True), encoding="utf-8")
 
 

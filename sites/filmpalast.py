@@ -33,18 +33,18 @@ def search(query: str) -> list[dict]:
             if not a:
                 continue
 
-            href = a.get("href", "")
+            href = str(a.get("href", ""))
             if href.startswith("//"):
                 href = "https:" + href
             elif href.startswith("/"):
                 href = BASE_URL + href
 
-            title = a.get("title") or a.get_text(strip=True)
+            title = str(a.get("title") or a.get_text(strip=True))
 
             cover_tag = article.select_one("img.cover-opacity")
             cover = None
             if cover_tag:
-                src = cover_tag.get("src", "")
+                src = str(cover_tag.get("src", ""))
                 cover = src if src.startswith("http") else BASE_URL + src
 
             content_type = "series" if _SERIES_RE.search(href) else "movie"
@@ -80,7 +80,7 @@ def get_links(url: str) -> list[dict]:
             if not a:
                 continue
 
-            hoster_url = a.get("href") or a.get("data-player-url", "")
+            hoster_url = str(a.get("href") or a.get("data-player-url", ""))
             if not hoster_url or hoster_url == "#":
                 continue
 
@@ -95,3 +95,72 @@ def get_links(url: str) -> list[dict]:
         return links
     except Exception:
         return []
+
+
+def get_episodes(movie_url: str) -> dict:
+    """filmpalast.to pages are single movies — return a one-entry movies list."""
+    title = ""
+    description = ""
+    try:
+        resp = requests.get(movie_url, headers=_HEADERS, timeout=15)
+        resp.raise_for_status()
+        soup = BeautifulSoup(resp.text, "html.parser")
+
+        h1 = soup.find("h1")
+        if h1:
+            title = h1.get_text(strip=True)
+
+        desc_el = (soup.select_one("span[itemprop='description']")
+                   or soup.select_one("meta[name='description']")
+                   or soup.select_one(".beschreibung"))
+        if desc_el:
+            description = desc_el.get("content", "") if desc_el.name == "meta" else desc_el.get_text(strip=True)
+    except Exception:
+        pass
+
+    return {
+        "episodes": {},
+        "movies": [{"movie": 1, "url": movie_url, "title": title or "Movie", "local_path": None}],
+        "description": description,
+        "available_languages": ["German Dub"],
+    }
+
+
+def get_popular() -> dict:
+    """Fetch popular and newly added movies from the filmpalast.to homepage."""
+    resp = requests.get(BASE_URL, headers=_HEADERS, timeout=15)
+    resp.raise_for_status()
+    soup = BeautifulSoup(resp.text, "html.parser")
+
+    def _parse_slider(slider_id: str) -> list[dict]:
+        ul = soup.find("ul", id=slider_id)
+        if not ul:
+            return []
+        items: list[dict] = []
+        for li in ul.select("li.slider-li"):
+            title_tag = li.select_one("div.slidermoviedetails span.title")
+            name = title_tag.get_text(strip=True) if title_tag else ""
+            if not name:
+                continue
+            a_cover = li.select_one("a:not(.moviSliderPlay)")
+            img = a_cover.find("img") if a_cover else None
+            cover = None
+            if img:
+                src = str(img.get("src", ""))
+                if src.startswith("/"):
+                    cover = BASE_URL + src
+                elif src.startswith("http"):
+                    cover = src
+            href = str(a_cover.get("href", "")) if a_cover else ""
+            if href.startswith("//"):
+                href = "https:" + href
+            elif href.startswith("/"):
+                href = BASE_URL + href
+            if name and href:
+                items.append({"title": name, "cover": cover, "url": href, "site": NAME})
+        return items
+
+    return {
+        "popular": _parse_slider("sliderTop"),
+        "new": _parse_slider("sliderDla"),
+    }

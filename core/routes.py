@@ -1,0 +1,858 @@
+"""
+All HTTP route handlers for AnyLoader.
+
+Call register_routes(app) from app.py to attach them to the Flask app.
+Endpoint names are unqualified (no blueprint prefix) so Jinja url_for()
+calls in templates work without modification.
+"""
+
+import json
+import logging
+import re
+import threading
+import time
+from datetime import datetime
+from pathlib import Path
+from urllib.parse import quote, urlparse
+
+import requests
+from bs4 import BeautifulSoup
+from flask import abort, jsonify, render_template, request, send_file
+
+from core import download_manager, search_manager
+from core.cover_downloader import download_cover, get_cover_url
+from core.module_loader import get_all_site_modules, get_site_module_for_url, reload_modules
+import sites.aniworld as _site_aniworld
+import sites.s_to as _site_sto
+import sites.movie4k as _site_movie4k
+import sites.filmpalast as _site_filmpalast
+
+logger = logging.getLogger(__name__)
+
+# ── constants ─────────────────────────────────────────────────────────────────
+
+VERSION = "1.0.0"
+
+_APP_ROOT = Path(__file__).parent.parent
+DATA_DIR = _APP_ROOT / "data"
+PREFS_FILE = DATA_DIR / "preferences.json"
+PROGRESS_FILE = DATA_DIR / "watch_progress.json"
+SUBS_FILE = DATA_DIR / "subscriptions.json"
+
+_VIDEO_EXTS = {".mp4", ".mkv", ".avi", ".webm", ".ts", ".m4v", ".mov"}
+_HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+
+DEFAULT_PREFS: dict = {
+    "theme": "dark",
+    "accent_color": "purple",
+    "custom_accent_hex": "",
+    "download_dir": str(Path.home() / "Downloads" / "AnyLoader"),
+    "default_language": "",
+    "preferred_hoster": "",
+    "chunks": 10,
+    "animations_enabled": True,
+    "plex_enabled": False,
+    "plex_token": "",
+}
+
+# Maps frontend language labels → download_manager language codes
+_LANG_LABEL_TO_CODE: dict[str, str] = {
+    "German Dub": "de-dub",
+    "Deutsch": "de-dub",
+    "English Sub": "en-sub",
+    "English": "en-sub",
+    "German Sub": "de-sub",
+    "English Dub": "en-sub",
+}
+
+# ── thread-safety primitives ──────────────────────────────────────────────────
+
+_prefs_lock = threading.Lock()
+_progress_lock = threading.Lock()
+_subs_lock = threading.Lock()
+_subscription_notifications: list[dict] = []
+_notifications_lock = threading.Lock()
+
+# ── helpers: preferences ──────────────────────────────────────────────────────
+
+def _load_prefs() -> dict:
+    try:
+        if PREFS_FILE.exists():
+            return {**DEFAULT_PREFS, **json.loads(PREFS_FILE.read_text(encoding="utf-8"))}
+    except Exception:
+        pass
+    return dict(DEFAULT_PREFS)
+
+
+def _save_prefs(prefs: dict) -> None:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    PREFS_FILE.write_text(json.dumps(prefs, indent=2), encoding="utf-8")
+
+
+# ── helpers: progress ─────────────────────────────────────────────────────────
+
+def _load_progress() -> dict:
+    try:
+        if PROGRESS_FILE.exists():
+            return json.loads(PROGRESS_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        pass
+    return {}
+
+
+def _save_progress(progress: dict) -> None:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    PROGRESS_FILE.write_text(json.dumps(progress, indent=2), encoding="utf-8")
+
+
+# ── helpers: subscriptions ────────────────────────────────────────────────────
+
+def _load_subs() -> list:
+    try:
+        if SUBS_FILE.exists():
+            return json.loads(SUBS_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        pass
+    return []
+
+
+def _save_subs(subs: list) -> None:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    SUBS_FILE.write_text(json.dumps(subs, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def _count_total_episodes(series_url: str) -> int:
+    try:
+        mod = get_site_module_for_url(series_url)
+        if not mod or not hasattr(mod, "get_episodes"):
+            return -1
+        data = mod.get_episodes(series_url)
+        return sum(len(eps) for eps in data["episodes"].values()) + len(data["movies"])
+    except Exception as e:
+        logging.warning("Failed to count episodes for %s: %s", series_url, e)
+        return -1
+
+
+def _check_subscriptions_once() -> None:
+    with _subs_lock:
+        subs = _load_subs()
+    changed = False
+    for sub in subs:
+        if not sub.get("notify") and not sub.get("auto_download"):
+            continue
+        try:
+            new_count = _count_total_episodes(sub["series_url"])
+            if new_count < 0:
+                continue
+            old_count = sub.get("last_episode_count", 0)
+            if new_count > old_count:
+                sub["last_episode_count"] = new_count
+                if sub.get("notify"):
+                    with _notifications_lock:
+                        _subscription_notifications.append({
+                            "id": sub["id"],
+                            "title": sub["title"],
+                            "new_episodes": new_count - old_count,
+                            "series_url": sub["series_url"],
+                        })
+            sub["last_checked"] = datetime.now().isoformat()
+            changed = True
+        except Exception as e:
+            logging.error("Subscription check failed for '%s': %s", sub.get("title"), e)
+    if changed:
+        with _subs_lock:
+            _save_subs(subs)
+
+
+def start_subscription_checker() -> None:
+    def _loop():
+        time.sleep(30)
+        while True:
+            try:
+                _check_subscriptions_once()
+            except Exception as e:
+                logging.error("Subscription checker error: %s", e)
+            time.sleep(3600)
+    threading.Thread(target=_loop, daemon=True, name="subscription-checker").start()
+
+
+# ── helpers: files ────────────────────────────────────────────────────────────
+
+def _video_count(directory: Path) -> int:
+    return sum(1 for f in directory.rglob("*") if f.is_file() and f.suffix.lower() in _VIDEO_EXTS)
+
+
+def _find_cover(series_dir: Path) -> str | None:
+    for stem in ("cover", "poster", "folder", "thumb"):
+        for ext in (".jpg", ".jpeg", ".png", ".webp"):
+            p = series_dir / f"{stem}{ext}"
+            if p.exists():
+                return f"/api/files/stream/{quote(str(p), safe='')}"
+    return None
+
+
+def _find_local_file(base_path: str, season: int, episode: int) -> str | None:
+    """Look for an already-downloaded file matching this season/episode."""
+    base = Path(base_path)
+    if not base.is_dir():
+        return None
+    patterns = [
+        re.compile(rf"[Ss]{season:02d}[Ee]{episode:02d}", re.I),
+        re.compile(rf"staffel.{season}.*episode.{episode}", re.I),
+        re.compile(rf"s{season}e{episode}", re.I),
+        re.compile(rf"episode.?0*{episode}(?!\d)", re.I),
+    ]
+    for f in sorted(base.rglob("*")):
+        if f.is_file() and f.suffix.lower() in _VIDEO_EXTS:
+            for pat in patterns:
+                if pat.search(f.name):
+                    return str(f)
+    return None
+
+
+def _find_local_movie(download_dir: str, title: str) -> str | None:
+    """Look for an already-downloaded movie file matching the title."""
+    movies_dir = Path(download_dir) / "Movies"
+    if not movies_dir.is_dir():
+        return None
+    needle = re.sub(r"[\s.\-_]+", "", title).lower()
+    for f in sorted(movies_dir.rglob("*")):
+        if f.is_file() and f.suffix.lower() in _VIDEO_EXTS:
+            hay = re.sub(r"[\s.\-_]+", "", f.stem).lower()
+            if needle in hay or hay in needle:
+                return str(f)
+    return None
+
+
+def _scan_folder_episodes(folder_path: str) -> dict:
+    """Scan a local folder and return episode data for the download modal."""
+    base = Path(folder_path)
+    if not base.is_dir():
+        return {"episodes": {}, "movies": [], "description": ""}
+
+    SxEx_pat = re.compile(r"[Ss](\d+)[Ee](\d+)", re.I)
+    ep_pat = re.compile(r"(?:episode|ep|folge)[\s._-]?0*(\d+)", re.I)
+
+    files = sorted(
+        f for f in base.rglob("*")
+        if f.is_file() and f.suffix.lower() in _VIDEO_EXTS
+    )
+
+    episodes: dict = {}
+    for idx, f in enumerate(files, 1):
+        m = SxEx_pat.search(f.name)
+        if m:
+            season, episode = int(m.group(1)), int(m.group(2))
+        else:
+            m2 = ep_pat.search(f.name)
+            season = 1
+            episode = int(m2.group(1)) if m2 else idx
+
+        episodes.setdefault(season, []).append({
+            "season": season,
+            "episode": episode,
+            "title": f.stem,
+            "url": "",
+            "local": True,
+            "local_path": str(f),
+        })
+
+    for eps in episodes.values():
+        eps.sort(key=lambda e: e["episode"])
+
+    return {"episodes": episodes, "movies": [], "description": ""}
+
+
+# ── helpers: popular cache ────────────────────────────────────────────────────
+
+_popular_cache: dict = {}
+_cache_lock = threading.Lock()
+_CACHE_TTL = 3600  # seconds
+
+
+def _cached(key: str, fetcher, force: bool) -> dict:
+    with _cache_lock:
+        entry = _popular_cache.get(key)
+        if entry and not force and (time.time() - entry["ts"]) < _CACHE_TTL:
+            return entry["data"]
+    try:
+        data = fetcher()
+    except Exception as exc:
+        logger.warning("popular fetch failed [%s]: %s", key, exc)
+        return {"popular": [], "new": []}
+    if data.get("popular") or data.get("new"):
+        with _cache_lock:
+            _popular_cache[key] = {"data": data, "ts": time.time()}
+    else:
+        logger.warning("popular fetch returned empty [%s]", key)
+    return data
+
+
+# ── helpers: misc ─────────────────────────────────────────────────────────────
+
+def _human_size(n: int) -> str:
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if n < 1024:
+            return f"{n:.1f} {unit}"
+        n //= 1024
+    return f"{n:.1f} PB"
+
+
+# ── route registration ────────────────────────────────────────────────────────
+
+def register_routes(app) -> None:
+    """Attach all route handlers to the given Flask app instance."""
+
+    # ── template routes ───────────────────────────────────────────────────────
+
+    @app.route("/")
+    def index():
+        return render_template("index.html", preferences=_load_prefs())
+
+    @app.route("/mobile")
+    def mobile():
+        return render_template("mobile.html", preferences=_load_prefs())
+
+    @app.route("/preferences")
+    def preferences():
+        return render_template("preferences.html", preferences=_load_prefs())
+
+    # ── API: info ─────────────────────────────────────────────────────────────
+
+    @app.route("/api/info")
+    def api_info():
+        return jsonify({"version": VERSION, "is_newest": True, "latest_version": None})
+
+    # ── API: preferences ──────────────────────────────────────────────────────
+
+    @app.route("/api/preferences", methods=["GET", "POST"])
+    def api_preferences():
+        if request.method == "GET":
+            with _prefs_lock:
+                prefs = _load_prefs()
+            return jsonify({"success": True, "preferences": prefs})
+
+        body = request.get_json(force=True, silent=True) or {}
+        updates = body.get("preferences", body)
+        with _prefs_lock:
+            prefs = _load_prefs()
+            prefs.update(updates)
+            _save_prefs(prefs)
+        return jsonify({"success": True})
+
+    # ── API: providers ────────────────────────────────────────────────────────
+
+    @app.route("/api/providers")
+    def api_providers():
+        names = [m.NAME for m in get_all_site_modules()]
+        return jsonify({"success": True, "providers": names})
+
+    # ── API: search ───────────────────────────────────────────────────────────
+
+    @app.route("/api/search", methods=["POST"])
+    def api_search():
+        body = request.get_json(force=True, silent=True) or {}
+        query = body.get("query", "").strip()
+        sites = body.get("sites") or None
+        if not query:
+            return jsonify({"success": False, "error": "No query provided"})
+        results = search_manager.search(query, sites)
+        return jsonify({"success": True, "results": results})
+
+    # ── API: direct URL ───────────────────────────────────────────────────────
+
+    @app.route("/api/direct", methods=["POST"])
+    def api_direct():
+        body = request.get_json(force=True, silent=True) or {}
+        url = body.get("url", "").strip()
+        if not url:
+            return jsonify({"success": False, "error": "No URL provided"})
+        mod = get_site_module_for_url(url)
+        if not mod:
+            return jsonify({"success": False, "error": "Unrecognised URL — no matching site module"})
+        slug = url.rstrip("/").split("/")[-1]
+        title = slug.replace("-", " ").title()
+        media_type = "movie" if "movie4k" in urlparse(url).netloc else "series"
+        return jsonify({"success": True, "result": {
+            "title": title,
+            "url": url,
+            "type": media_type,
+            "site": mod.NAME,
+            "cover": None,
+            "year": None,
+        }})
+
+    # ── API: episodes ─────────────────────────────────────────────────────────
+
+    @app.route("/api/episodes", methods=["POST"])
+    def api_episodes():
+        body = request.get_json(force=True, silent=True) or {}
+        series_url = (body.get("series_url") or "").strip()
+        folder_path = body.get("folder_path")
+
+        # Local-only mode: no URL provided — try subscription lookup first, else scan folder
+        if not series_url and folder_path:
+            folder_name = Path(folder_path).name
+            with _subs_lock:
+                subs = _load_subs()
+            sub = next((s for s in subs if s.get("title", "").lower() == folder_name.lower()), None)
+            if sub:
+                series_url = sub["series_url"]
+                # Fall through to online fetch below, folder_path still set for local matching
+            else:
+                try:
+                    data = _scan_folder_episodes(folder_path)
+                    return jsonify({"success": True, **data})
+                except Exception as exc:
+                    return jsonify({"success": False, "error": str(exc)})
+
+        if not series_url:
+            return jsonify({"success": False, "error": "No URL provided"})
+
+        mod = get_site_module_for_url(series_url)
+        if not mod or not hasattr(mod, "get_episodes"):
+            return jsonify({"success": False, "error": "No episode scraper available for this URL"})
+
+        try:
+            data = mod.get_episodes(series_url)
+            prefs = _load_prefs()
+            download_dir = prefs.get("download_dir", "downloads")
+
+            # Determine the local series folder
+            if folder_path:
+                series_base = folder_path
+            else:
+                anime_title = series_url.rstrip("/").split("/")[-1].replace("-", " ").title()
+                series_base = str(Path(download_dir) / "Series" / anime_title)
+
+            # Mark episodes as local if a matching file exists on disk
+            for eps in data["episodes"].values():
+                for ep in eps:
+                    local = _find_local_file(series_base, ep["season"], ep["episode"])
+                    ep["local"] = bool(local)
+                    ep["local_path"] = local
+
+            # Mark movies as local if a matching file exists in the Movies folder
+            for movie in data.get("movies", []):
+                local = _find_local_movie(download_dir, movie.get("title", ""))
+                movie["local"] = bool(local)
+                movie["local_path"] = local
+
+            return jsonify({"success": True, **data})
+        except Exception as exc:
+            return jsonify({"success": False, "error": str(exc)})
+
+    # ── API: download ─────────────────────────────────────────────────────────
+
+    @app.route("/api/download", methods=["POST"])
+    def api_download():
+        body = request.get_json(force=True, silent=True) or {}
+        episodes = body.get("episodes") or []
+        # Backward compat: old clients sent a flat episode_urls list
+        if not episodes:
+            episodes = [{"url": u} for u in body.get("episode_urls", [])]
+        anime_title = body.get("anime_title", "Unknown")
+        language_label = body.get("language") or ""
+        if not episodes:
+            return jsonify({"success": False, "error": "No episode URLs provided"})
+
+        language = _LANG_LABEL_TO_CODE.get(language_label, language_label) or None
+
+        prefs = _load_prefs()
+        ids = download_manager.enqueue(episodes, anime_title, language, prefs)
+        return jsonify({"success": True, "ids": ids})
+
+    # ── API: queue ────────────────────────────────────────────────────────────
+
+    @app.route("/api/queue-status")
+    def api_queue_status():
+        status = download_manager.get_queue_status()
+        return jsonify({"success": True, "queue": status})
+
+    @app.route("/api/queue/cancel/<download_id>", methods=["POST"])
+    def api_queue_cancel(download_id):
+        ok = download_manager.cancel(download_id)
+        return jsonify({"success": ok})
+
+    @app.route("/api/queue/restart/<download_id>", methods=["POST"])
+    def api_queue_restart(download_id):
+        prefs = _load_prefs()
+        ok = download_manager.restart(download_id, prefs)
+        return jsonify({"success": ok})
+
+    # ── API: download-path ────────────────────────────────────────────────────
+
+    @app.route("/api/download-path")
+    def api_download_path():
+        prefs = _load_prefs()
+        return jsonify({"path": prefs.get("download_dir", "downloads")})
+
+    # ── API: browse-folder ────────────────────────────────────────────────────
+
+    @app.route("/api/browse-folder", methods=["POST"])
+    def api_browse_folder():
+        body = request.get_json(force=True, silent=True) or {}
+        path_str = body.get("path", "")
+        target = Path(path_str) if path_str else None
+
+        if not target or not target.is_dir():
+            target = _APP_ROOT
+
+        try:
+            entries = list(target.iterdir())
+        except PermissionError:
+            entries = []
+        dirs = sorted(
+            [{"name": d.name, "path": str(d)} for d in entries
+             if d.is_dir() and not d.name.startswith(".")],
+            key=lambda x: x["name"].lower(),
+        )
+        return jsonify({
+            "success": True,
+            "dirs": dirs,
+            "current": str(target),
+            "parent": str(target.parent),
+        })
+
+    # ── API: files ────────────────────────────────────────────────────────────
+
+    @app.route("/api/files")
+    def api_files():
+        prefs = _load_prefs()
+        download_dir = Path(prefs.get("download_dir", "downloads"))
+        path_param = request.args.get("path")
+
+        if path_param:
+            target = Path(path_param)
+            if not target.is_dir():
+                return jsonify({"success": False, "error": "Directory not found"})
+            files = []
+            for f in sorted(target.rglob("*"), key=lambda x: x.name):
+                if f.is_file() and f.suffix.lower() in _VIDEO_EXTS:
+                    files.append({"name": f.name, "path": str(f), "size": f.stat().st_size})
+            return jsonify({"success": True, "folders": [], "files": files})
+
+        if not download_dir.is_dir():
+            return jsonify({"success": True, "series": [], "movies": [], "files": []})
+
+        def _tmdb_cache(title: str, dest: Path, media_type: str) -> None:
+            download_cover(title, dest, media_type=media_type)
+
+        def _folder_entry(d: Path, media_type: str = "series") -> dict:
+            local_cover = _find_cover(d)
+            remote_cover: str | None = None
+            if not local_cover:
+                remote_cover = get_cover_url(d.name, media_type=media_type)
+                if remote_cover:
+                    threading.Thread(
+                        target=_tmdb_cache,
+                        args=(d.name, d / "cover.jpg", media_type),
+                        daemon=True,
+                    ).start()
+            return {
+                "name": d.name,
+                "path": str(d),
+                "cover": remote_cover,
+                "local_cover": local_cover,
+                "video_count": _video_count(d),
+            }
+
+        def _movie_entry(f: Path) -> dict:
+            sidecar = f.with_suffix(".jpg")
+            if sidecar.exists():
+                local_cover = f"/api/files/stream/{quote(str(sidecar), safe='')}"
+                remote_cover = None
+            else:
+                local_cover = None
+                remote_cover = get_cover_url(f.stem, media_type="movie")
+                if remote_cover:
+                    threading.Thread(
+                        target=_tmdb_cache,
+                        args=(f.stem, sidecar, "movie"),
+                        daemon=True,
+                    ).start()
+            return {
+                "name": f.name,
+                "path": str(f),
+                "size": f.stat().st_size,
+                "cover": remote_cover,
+                "local_cover": local_cover,
+            }
+
+        series_dir = download_dir / "Series"
+        movies_dir = download_dir / "Movies"
+
+        series = [
+            _folder_entry(d, media_type="series")
+            for d in sorted(series_dir.iterdir(), key=lambda x: x.name.lower())
+            if d.is_dir()
+        ] if series_dir.is_dir() else []
+
+        movies = [
+            _movie_entry(f)
+            for f in sorted(movies_dir.iterdir(), key=lambda x: x.name.lower())
+            if f.is_file() and f.suffix.lower() in _VIDEO_EXTS
+        ] if movies_dir.is_dir() else []
+
+        loose_files = [
+            {"name": f.name, "path": str(f), "size": f.stat().st_size}
+            for f in sorted(download_dir.iterdir(), key=lambda x: x.name.lower())
+            if f.is_file() and f.suffix.lower() in _VIDEO_EXTS
+        ]
+
+        return jsonify({"success": True, "series": series, "movies": movies, "files": loose_files})
+
+    @app.route("/api/files/delete", methods=["POST"])
+    def api_files_delete():
+        body = request.get_json(force=True, silent=True) or {}
+        path_str = body.get("path", "")
+        if not path_str:
+            return jsonify({"success": False, "error": "No path provided"})
+
+        target = Path(path_str)
+        prefs = _load_prefs()
+        download_dir = Path(prefs.get("download_dir", "downloads")).resolve()
+
+        try:
+            target.resolve().relative_to(download_dir)
+        except ValueError:
+            return jsonify({"success": False, "error": "Path is outside the download directory"})
+
+        if not target.exists():
+            return jsonify({"success": False, "error": "File not found"})
+        if not target.is_file():
+            return jsonify({"success": False, "error": "Path is not a file"})
+
+        target.unlink()
+        return jsonify({"success": True})
+
+    @app.route("/api/files/stream/<path:file_path>")
+    def api_files_stream(file_path):
+        target = Path(file_path)
+        if not target.exists() or not target.is_file():
+            abort(404)
+        return send_file(str(target.resolve()), conditional=True)
+
+    # ── API: watch progress ───────────────────────────────────────────────────
+
+    @app.route("/api/watch-progress", methods=["GET", "POST"])
+    def api_watch_progress():
+        if request.method == "GET":
+            with _progress_lock:
+                progress = _load_progress()
+            return jsonify({"success": True, "progress": progress})
+
+        body = request.get_json(force=True, silent=True) or {}
+        file_path = body.get("file", "")
+        current_time = float(body.get("current_time", 0))
+        duration = float(body.get("duration", 0))
+        percentage = round(current_time / duration * 100, 2) if duration > 0 else 0
+
+        with _progress_lock:
+            progress = _load_progress()
+            progress[file_path] = {
+                "current_time": current_time,
+                "duration": duration,
+                "percentage": percentage,
+            }
+            _save_progress(progress)
+        return jsonify({"success": True})
+
+    # ── API: popular & new (homepage grids) ───────────────────────────────────
+
+    @app.route("/api/popular-new")
+    def api_popular_new():
+        force = request.args.get("force") == "true"
+        data = _cached("aniworld", _site_aniworld.get_popular, force)
+        return jsonify({"success": True, **data})
+
+    @app.route("/api/popular-new-sto")
+    def api_popular_new_sto():
+        force = request.args.get("force") == "true"
+        data = _cached("sto", _site_sto.get_popular, force)
+        return jsonify({"success": True, **data})
+
+    @app.route("/api/popular-new-movie4k")
+    def api_popular_new_movie4k():
+        force = request.args.get("force") == "true"
+        data = _cached("movie4k", _site_movie4k.get_popular, force)
+        return jsonify({"success": True, **data})
+
+    @app.route("/api/popular-new-filmpalast")
+    def api_popular_new_filmpalast():
+        force = request.args.get("force") == "true"
+        data = _cached("filmpalast", _site_filmpalast.get_popular, force)
+        return jsonify({"success": True, **data})
+
+    # ── API: media stats ──────────────────────────────────────────────────────
+
+    @app.route("/api/media-stats")
+    def api_media_stats():
+        prefs = _load_prefs()
+        download_dir = Path(prefs.get("download_dir", "downloads"))
+        if not download_dir.is_dir():
+            return jsonify({"success": True, "series": 0, "seasons": 0, "episodes": 0, "size": "0 B"})
+
+        series_count = season_count = episode_count = total_size = 0
+
+        for series_dir in download_dir.iterdir():
+            if not series_dir.is_dir():
+                continue
+            series_count += 1
+            for sub in series_dir.iterdir():
+                if sub.is_dir():
+                    vids = [f for f in sub.iterdir() if f.is_file() and f.suffix.lower() in _VIDEO_EXTS]
+                    if vids:
+                        season_count += 1
+                        episode_count += len(vids)
+                        total_size += sum(f.stat().st_size for f in vids)
+                elif sub.is_file() and sub.suffix.lower() in _VIDEO_EXTS:
+                    episode_count += 1
+                    total_size += sub.stat().st_size
+
+        return jsonify({
+            "success": True,
+            "series": series_count,
+            "seasons": season_count,
+            "episodes": episode_count,
+            "size": _human_size(total_size),
+        })
+
+    # ── API: admin ────────────────────────────────────────────────────────────
+
+    @app.route("/api/admin/reload", methods=["POST"])
+    def api_admin_reload():
+        reload_modules()
+        return jsonify({"success": True})
+
+    @app.route("/api/debug/links", methods=["POST"])
+    def api_debug_links():
+        """Return raw get_links() output + page HTML snippet for a given episode URL."""
+        body = request.get_json(force=True, silent=True) or {}
+        url = body.get("url", "").strip()
+        if not url:
+            return jsonify({"success": False, "error": "No URL provided"})
+
+        mod = get_site_module_for_url(url)
+        if not mod:
+            return jsonify({"success": False, "error": f"No site module for {url}"})
+
+        try:
+            resp = requests.get(url, headers=_HEADERS, timeout=15)
+            page_html = resp.text
+            status_code = resp.status_code
+        except Exception as exc:
+            page_html = f"[fetch error: {exc}]"
+            status_code = 0
+
+        soup = BeautifulSoup(page_html, "html.parser")
+        lang_uls = soup.select("ul[data-lang-key]")
+        lang_ul_html = [str(ul)[:500] for ul in lang_uls[:5]]
+
+        links = mod.get_links(url)
+
+        return jsonify({
+            "success": True,
+            "url": url,
+            "site_module": mod.NAME,
+            "http_status": status_code,
+            "lang_ul_count": len(lang_uls),
+            "lang_ul_html": lang_ul_html,
+            "links_found": len(links),
+            "links": links,
+            "page_length": len(page_html),
+            "page_snippet": page_html[:2000],
+        })
+
+    # ── API: subscriptions ────────────────────────────────────────────────────
+
+    @app.route("/api/subscriptions", methods=["GET", "POST"])
+    def api_subscriptions():
+        if request.method == "POST":
+            data = request.get_json(force=True, silent=True) or {}
+            series_url = (data.get("series_url") or "").strip()
+            title = (data.get("title") or "").strip()
+            if not series_url or not title:
+                return jsonify({"success": False, "error": "series_url and title are required"}), 400
+            with _subs_lock:
+                subs = _load_subs()
+                if any(s["series_url"] == series_url for s in subs):
+                    return jsonify({"success": False, "error": "Already subscribed"}), 409
+                new_id = max((s.get("id", 0) for s in subs), default=0) + 1
+                episode_count = _count_total_episodes(series_url)
+                new_sub = {
+                    "id": new_id,
+                    "series_url": series_url,
+                    "title": title,
+                    "cover": data.get("cover") or "",
+                    "site": data.get("site") or "",
+                    "language": data.get("language") or "German Sub",
+                    "notify": bool(data.get("notify", True)),
+                    "auto_download": bool(data.get("auto_download", False)),
+                    "last_episode_count": max(episode_count, 0),
+                    "last_checked": datetime.now().isoformat(),
+                    "created_at": datetime.now().isoformat(),
+                }
+                subs.append(new_sub)
+                _save_subs(subs)
+            return jsonify({"success": True, "subscription": new_sub})
+        # GET
+        with _subs_lock:
+            subs = _load_subs()
+        with _notifications_lock:
+            notifs = list(_subscription_notifications)
+        return jsonify({"success": True, "subscriptions": subs, "notifications": notifs})
+
+    @app.route("/api/subscriptions/check-url", methods=["GET", "POST"])
+    def api_subscriptions_check_url():
+        data = request.get_json(force=True, silent=True) or {}
+        url = (data.get("series_url") or request.args.get("series_url") or "").strip()
+        if not url:
+            return jsonify({"success": True, "subscription": None})
+        with _subs_lock:
+            subs = _load_subs()
+        found = next((s for s in subs if s["series_url"] == url), None)
+        return jsonify({"success": True, "subscription": found})
+
+    @app.route("/api/subscriptions/check", methods=["POST"])
+    def api_subscriptions_check():
+        threading.Thread(target=_check_subscriptions_once, daemon=True).start()
+        return jsonify({"success": True, "message": "Subscription check started"})
+
+    @app.route("/api/subscriptions/notifications")
+    def api_subscriptions_notifications():
+        with _notifications_lock:
+            notifs = list(_subscription_notifications)
+            _subscription_notifications.clear()
+        return jsonify({"success": True, "notifications": notifs})
+
+    @app.route("/api/subscriptions/<int:sub_id>", methods=["GET", "PUT", "DELETE"])
+    def api_subscription_item(sub_id):
+        if request.method == "DELETE":
+            with _subs_lock:
+                subs = _load_subs()
+                subs = [s for s in subs if s.get("id") != sub_id]
+                _save_subs(subs)
+            return jsonify({"success": True})
+        if request.method == "PUT":
+            data = request.get_json(force=True, silent=True) or {}
+            with _subs_lock:
+                subs = _load_subs()
+                for s in subs:
+                    if s.get("id") == sub_id:
+                        if "notify" in data:
+                            s["notify"] = bool(data["notify"])
+                        if "auto_download" in data:
+                            s["auto_download"] = bool(data["auto_download"])
+                        if "language" in data:
+                            s["language"] = data["language"]
+                        _save_subs(subs)
+                        return jsonify({"success": True, "subscription": s})
+            return jsonify({"success": False, "error": "Not found"}), 404
+        # GET
+        with _subs_lock:
+            subs = _load_subs()
+        sub = next((s for s in subs if s.get("id") == sub_id), None)
+        if not sub:
+            return jsonify({"success": False, "error": "Not found"}), 404
+        return jsonify({"success": True, "subscription": sub})

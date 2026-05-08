@@ -296,42 +296,6 @@
                 </div>
             </div>
 
-            <!-- File Modal (like download-modal without download-info-row) -->
-            <div id="file-modal" class="modal-overlay" style="display: none;">
-                <div class="modal-content file-modal-content">
-                    <div class="modal-header download-info">
-                        <strong id="file-modal-title"></strong>
-                        <button id="close-file-modal" class="close-btn">&times;</button>
-                    </div>
-                    <div class="modal-body">
-                        <div class="file-modal-loading" id="file-modal-loading">
-                            <div class="loading-spinner-small"></div>
-                            <span>Loading episodes...</span>
-                        </div>
-                        <div class="file-modal-list" id="file-modal-list" style="display: none;">
-                            <!-- Episodes populated dynamically -->
-                        </div>
-                        <div class="file-modal-empty" id="file-modal-empty" style="display: none;">
-                            <i class="fas fa-inbox"></i>
-                            <p>No video files found</p>
-                        </div>
-                    </div>
-                    <div class="modal-footer">
-                        <div class="selected-count">
-                            <label class="file-modal-select-all-label">
-                                <input type="checkbox" id="file-modal-select-all">
-                                <span id="file-modal-selected-count">0 selected</span>
-                            </label>
-                        </div>
-                        <div class="modal-actions">
-                            <button id="file-modal-delete-selected" class="secondary-btn danger-btn" style="display: none;">
-                                <i class="fas fa-trash"></i> Delete Selected
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
             <!-- Cast Modal (device selection + controls) -->
             <div id="cast-modal" class="modal-overlay" style="display: none;">
                 <div class="modal-content cast-modal-content">
@@ -472,6 +436,13 @@
                     <span id="selected-episode-count">0 episodes selected</span>
                 </div>
                 <div class="modal-actions">
+                    <!-- Movie play/cast buttons (shown for single downloaded movies) -->
+                    <button id="movie-cast-btn" class="secondary-btn" style="display: none;" title="Cast to Chromecast">
+                        <i class="fas fa-tv"></i> Cast
+                    </button>
+                    <button id="movie-play-btn" class="secondary-btn" style="display: none;" title="Play">
+                        <i class="fas fa-play"></i> Play
+                    </button>
                     <!-- Subscribe button -->
                     <button id="subscribe-btn" class="subscribe-btn secondary-btn" title="Subscribe to this series" style="display: none;">
                         <i class="fas fa-star"></i> Subscribe

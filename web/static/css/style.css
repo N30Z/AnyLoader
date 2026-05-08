@@ -2469,6 +2469,22 @@ body[data-theme="dark"] .episode-progress-text {
     background: rgba(72, 187, 120, 0.15);
 }
 
+.episode-row.local-episode.episode-started {
+    background: rgba(237, 137, 54, 0.10);
+}
+
+.episode-row.local-episode.episode-started:hover {
+    background: rgba(237, 137, 54, 0.18);
+}
+
+.episode-row.local-episode.episode-watched {
+    background: rgba(66, 153, 225, 0.10);
+}
+
+.episode-row.local-episode.episode-watched:hover {
+    background: rgba(66, 153, 225, 0.18);
+}
+
 .episode-local-badge {
     display: inline-flex;
     align-items: center;
@@ -2476,6 +2492,13 @@ body[data-theme="dark"] .episode-progress-text {
     color: #48bb78;
     font-size: 0.75rem;
     font-weight: 600;
+}
+
+.episode-actions-cell {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    white-space: nowrap;
 }
 
 .episode-play-btn {
@@ -2491,6 +2514,23 @@ body[data-theme="dark"] .episode-progress-text {
 
 .episode-play-btn:hover {
     background: rgba(var(--accent-primary-rgb), 0.15);
+    transform: scale(1.1);
+}
+
+.episode-cast-btn {
+    background: none;
+    border: none;
+    color: var(--text-tertiary);
+    cursor: pointer;
+    font-size: 0.85rem;
+    padding: 0.25rem 0.4rem;
+    border-radius: 4px;
+    transition: all 0.2s ease;
+}
+
+.episode-cast-btn:hover {
+    background: rgba(66, 153, 225, 0.15);
+    color: #4299e1;
     transform: scale(1.1);
 }
 
