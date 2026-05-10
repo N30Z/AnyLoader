@@ -240,20 +240,10 @@ document.addEventListener('DOMContentLoaded', function() {
     if (refreshStoBtn) refreshStoBtn.addEventListener('click', () => loadProviderSto(true));
     if (refreshMovie4kBtn) refreshMovie4kBtn.addEventListener('click', () => loadProviderMovie4k(true));
 
-    // Navbar title click functionality
+    // Navbar title click → full page reload
     if (navTitle) {
         navTitle.addEventListener('click', function() {
-            // Clear search input
-            if (searchInput) {
-                searchInput.value = '';
-            }
-            if (localshown) {
-                localshown = false;
-            }
-            // Show home content (original state)
-            showHomeContent();
-            // Reload popular and new anime
-            loadPopularAndNewAnime();
+            location.reload();
         });
     }
 
@@ -2216,6 +2206,23 @@ return response.json();
         return childEl;
     }
 
+    // --- Provider content cache (24-hour localStorage) ---
+    const CACHE_TTL = 24 * 60 * 60 * 1000; // 24 h in ms
+
+    function _cacheGet(key) {
+        try {
+            const raw = localStorage.getItem('anyloader_cache_' + key);
+            if (!raw) return null;
+            const entry = JSON.parse(raw);
+            if (Date.now() - entry.ts > CACHE_TTL) { localStorage.removeItem('anyloader_cache_' + key); return null; }
+            return entry.data;
+        } catch (e) { return null; }
+    }
+
+    function _cacheSet(key, data) {
+        try { localStorage.setItem('anyloader_cache_' + key, JSON.stringify({ ts: Date.now(), data })); } catch (e) {}
+    }
+
     function loadPopularAndNewAnime() {
         // Show sections immediately; each column manages its own spinner.
         popularNewSections.style.display = 'block';
@@ -2226,17 +2233,29 @@ return response.json();
     }
 
     function _providerFetch(apiUrl, popularGrid, newGrid, loadingEl, contentEl, btnId, force) {
+        const cacheKey = btnId.replace('refresh-', '');
+
+        // Serve from cache when not forced and cache is fresh
+        if (!force) {
+            const cached = _cacheGet(cacheKey);
+            if (cached) {
+                displayProviderContent(cached.popular || [], cached.new || [], popularGrid, newGrid);
+                if (loadingEl) loadingEl.style.display = 'none';
+                if (contentEl) contentEl.style.display = 'block';
+                return;
+            }
+        }
+
         if (force) apiUrl += '?force=true';
         if (loadingEl) loadingEl.style.display = 'flex';
         if (contentEl) contentEl.style.display = 'none';
         const btn = document.getElementById(btnId);
         if (btn) { btn.disabled = true; btn.querySelector('i').classList.add('fa-spin'); }
         fetch(apiUrl)
-            .then(response => {
-return response.json();
-            })
+            .then(response => response.json())
             .then(data => {
                 if (!data || !data.success) return;
+                _cacheSet(cacheKey, { popular: data.popular || [], new: data.new || [] });
                 displayProviderContent(data.popular || [], data.new || [], popularGrid, newGrid);
             })
             .catch(error => console.error('Error loading', apiUrl, error))
@@ -2258,6 +2277,19 @@ return response.json();
     }
 
     function loadProviderMovie4k(force) {
+        const cacheKey = 'movie4k';
+
+        // Serve from cache when not forced and cache is fresh
+        if (!force) {
+            const cached = _cacheGet(cacheKey);
+            if (cached) {
+                displayProviderContent(cached.popular || [], cached.new || [], popularMovie4kGrid, newMovie4kGrid);
+                if (movie4kLoading) movie4kLoading.style.display = 'none';
+                if (movie4kContent) movie4kContent.style.display = 'block';
+                return;
+            }
+        }
+
         const qs = force ? '?force=true' : '';
         if (movie4kLoading) movie4kLoading.style.display = 'flex';
         if (movie4kContent) movie4kContent.style.display = 'none';
@@ -2270,6 +2302,7 @@ return response.json();
             .then(([movie4kData, filmpalastData]) => {
                 const popular = (movie4kData && movie4kData.success) ? (movie4kData.popular || []) : [];
                 const newItems = (filmpalastData && filmpalastData.success) ? (filmpalastData.new || []) : [];
+                _cacheSet(cacheKey, { popular, new: newItems });
                 displayProviderContent(popular, newItems, popularMovie4kGrid, newMovie4kGrid);
             })
             .catch(error => console.error('Error loading Movies column', error))
