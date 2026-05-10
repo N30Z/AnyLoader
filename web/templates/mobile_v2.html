@@ -2074,6 +2074,8 @@
             <i class="fas fa-ellipsis"></i>
             <span>More</span>
         </button>
+        <!-- Desktop opt-out: shown inside the More / preferences panel via JS -->
+        <a id="v2-desktop-link" href="/?desktop=1" style="display:none;"></a>
     </nav>
 
     <!-- ======================================================
@@ -2206,10 +2208,18 @@
 
         if (navMore) navMore.addEventListener('click', function() {
             haptic();
-            /* Open preferences modal if available, else theme toggle */
             var prefsModal = document.getElementById('preferences-modal-overlay');
             if (prefsModal) {
                 prefsModal.style.display = 'flex';
+                /* Inject "Desktop view" link into prefs modal footer if not already there */
+                if (!prefsModal.querySelector('.v2-desktop-opt-out')) {
+                    var btn = document.createElement('a');
+                    btn.href = '/?desktop=1';
+                    btn.className = 'v2-desktop-opt-out';
+                    btn.style.cssText = 'display:block;text-align:center;padding:0.75rem;font-size:0.8rem;color:var(--text-tertiary);text-decoration:none;';
+                    btn.textContent = '🖥 Switch to Desktop view';
+                    prefsModal.appendChild(btn);
+                }
             } else {
                 var themeToggle = document.getElementById('theme-toggle');
                 if (themeToggle) themeToggle.click();
