@@ -841,7 +841,7 @@
             background: rgba(0,0,0,0.5) !important;
             backdrop-filter: blur(4px);
             -webkit-backdrop-filter: blur(4px);
-            display: flex !important;
+            display: flex;
             align-items: flex-end !important;
             justify-content: stretch !important;
             padding: 0 !important;
@@ -1004,6 +1004,41 @@
             border-radius: 12px;
             box-shadow: 0 8px 24px rgba(0,0,0,0.25);
         }
+
+        /* =====================================================
+           EPISODE TABLE — SCROLLABLE TBODY
+           ===================================================== */
+        .episode-table-wrap {
+            border-radius: 12px !important;
+            overflow: hidden;
+        }
+
+        .episode-table thead,
+        .episode-table tbody {
+            display: block;
+            width: 100%;
+        }
+
+        .episode-table tbody {
+            max-height: 260px;
+            overflow-y: auto;
+            -webkit-overflow-scrolling: touch;
+            scrollbar-width: none;
+        }
+
+        .episode-table tbody::-webkit-scrollbar { display: none; }
+
+        .episode-table thead tr,
+        .episode-table tbody tr {
+            display: table;
+            width: 100%;
+            table-layout: fixed;
+        }
+
+        .episode-table .episode-checkbox-cell { width: 40px; }
+        .episode-table .episode-number-cell { width: 44px; }
+        .episode-table th:last-child,
+        .episode-table td:last-child { width: 44px; }
 
         /* =====================================================
            LANGUAGE BUTTONS
@@ -1907,7 +1942,6 @@
                 <div class="download-info-row">
                     <div class="download-settings">
                         <div class="setting-group">
-                            <label><strong>Language</strong></label>
                             <div id="language-select" class="language-buttons"></div>
                         </div>
                         <div class="description-section" id="description-section" style="display:none;">

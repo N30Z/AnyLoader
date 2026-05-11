@@ -551,26 +551,9 @@ return response.json();
         // Populate modal
         document.getElementById('download-anime-title').textContent = animeTitle;
 
-        // Show cover image if available
+        // Cover suppressed on mobile_v2 — hide unconditionally
         const coverContainer = document.getElementById('download-cover');
-        const coverImg = document.getElementById('download-cover-img');
-        if (coverUrl && coverContainer && coverImg) {
-            // Normalize relative remote URLs to absolute
-            if (coverUrl && !coverUrl.startsWith('http') && !coverUrl.startsWith('/api/')) {
-                if (coverUrl.startsWith('//')) {
-                    coverUrl = 'https:' + coverUrl;
-                } else if (coverUrl.startsWith('/')) {
-                    let baseUrl = 'https://aniworld.to';
-                    if (detectedSite === 's.to') baseUrl = 'https://s.to';
-                    else if (detectedSite === 'movie4k.sx') baseUrl = 'https://movie4k.sx';
-                    coverUrl = baseUrl + coverUrl;
-                }
-            }
-            coverImg.src = coverUrl;
-            coverContainer.style.display = 'block';
-        } else if (coverContainer) {
-            coverContainer.style.display = 'none';
-        }
+        if (coverContainer) coverContainer.style.display = 'none';
 
         // Reset language buttons
         if (languageSelect) {
