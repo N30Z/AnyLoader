@@ -6,16 +6,17 @@ A self-hosted download manager and streaming aggregator for anime, series, and m
 
 ## Features
 
-- **Multi-provider search** — AniWorld.to, S.to, Movie4k.sx
+- **Multi-provider search** — AniWorld.to, S.to, Movie4k.sx, Filmpalast.to
 - **Episode tree** — browse series → season → episode with bulk-select
 - **Parallel downloads** — chunked HTTP and HLS (via yt-dlp / ffmpeg fallback)
-- **Download queue** — real-time progress, speed, and ETA polling
+- **Download queue** — real-time progress, speed, ETA polling; cancel or restart entries
 - **Watch progress** — resume from where you left off, in-browser playback
 - **File browser** — browse and delete downloaded files from the UI
 - **Homepage grids** — popular and new content from each provider on load
 - **Dark / light theme** — 7 accent color presets plus custom hex
-- **Mobile layout** — separate bottom-nav UI served at `/mobile`
-- **Subscription stubs** — groundwork for per-series auto-download (in progress)
+- **Desktop layout** — full-featured UI served at `/`
+- **Mobile layout** — native app-style Netflix redesign served at `/mobile_v2`; auto-redirect for smartphones
+- **Subscriptions** — per-series auto-download with new-episode notifications
 
 ---
 
@@ -51,36 +52,41 @@ python app.py
 ```
 
 Then open [http://localhost:5000](http://localhost:5000) in your browser.  
-Mobile layout: [http://localhost:5000/mobile](http://localhost:5000/mobile)
+Mobile layout: [http://localhost:5000/mobile_v2](http://localhost:5000/mobile_v2)
 
 ---
 
 ## Project Structure
 
 ```
-app.py                   # Flask entry point — all API routes
+app.py                   # Flask entry point — logging, app creation
 requirements.txt
 
 core/
+├── routes.py            # All API and page route handlers
 ├── module_loader.py     # Auto-discovers site + extractor modules
 ├── search_manager.py    # Parallel search across all site modules
 ├── download_manager.py  # Queue, workers, progress tracking
 └── cover_downloader.py  # Enriches search results with cover art
 
 sites/                   # One file per supported site
-│   aniworld.py          # aniworld.to  (anime)
-│   s_to.py              # s.to         (series)
-│   movie4k.py           # movie4k.sx   (movies)
-│   filmpalast.py        # filmpalast.to
-│   huhu.py
+    aniworld.py          # aniworld.to  (anime)
+    s_to.py              # s.to         (series)
+    movie4k.py           # movie4k.sx   (movies)
+    filmpalast.py        # filmpalast.to
 
 extractors/              # One file per hoster
-│   voe.py               # voe.sx
-│   doodstream.py        # doodstream.com
-│   streamtape.py        # streamtape.com
-│   vidoza.py            # vidoza.net
-│   filemoon.py
-│   vidmoly.py  ...
+    voe.py               # voe.sx
+    doodstream.py        # doodstream.com
+    streamtape.py        # streamtape.com
+    vidoza.py            # vidoza.net
+    filemoon.py          # filemoon.sx
+    vidmoly.py           # vidmoly.com
+    vidara.py
+    veev.py
+    luluvdo.py
+    loadx.py
+    speedfiles.py
 
 web/
 ├── static/
@@ -88,13 +94,14 @@ web/
 │   └── js/app.js        # All frontend logic — API calls, UI state
 └── templates/
     ├── index.html               # Desktop interface
-    ├── mobile.html              # Mobile layout
-    ├── preferences.html         # Full preferences page
+    ├── mobile.html              # Legacy mobile layout
+    ├── mobile_v2.html           # Native app-style mobile redesign
     └── preferences_modal.html   # Preferences as embeddable modal
 
 data/                    # Created at runtime
-    preferences.json     # User preferences
-    watch_progress.json  # Per-file watch positions
+    preferences.json        # User preferences
+    watch_progress.json     # Per-file watch positions
+    subscriptions.json      # Active series subscriptions
     unknown_providers.json  # Hosters encountered but not yet extracted
 ```
 
@@ -113,6 +120,7 @@ data/                    # Created at runtime
 | POST | `/api/download` | Queue downloads |
 | GET | `/api/queue-status` | Active + completed queue |
 | POST | `/api/queue/cancel/<id>` | Cancel a download |
+| POST | `/api/queue/restart/<id>` | Restart a failed or cancelled download |
 | GET | `/api/download-path` | Configured download directory |
 | POST | `/api/browse-folder` | Directory picker |
 | GET | `/api/files` | List series folders or video files |
@@ -122,10 +130,17 @@ data/                    # Created at runtime
 | GET | `/api/popular-new` | AniWorld.to homepage grid |
 | GET | `/api/popular-new-sto` | S.to homepage grid |
 | GET | `/api/popular-new-movie4k` | Movie4k.sx homepage grid |
+| GET | `/api/popular-new-filmpalast` | Filmpalast.to homepage grid |
 | GET | `/api/media-stats` | Library stats (series, episodes, size) |
+| GET/POST | `/api/subscriptions` | List / create subscriptions |
+| GET/PUT/DELETE | `/api/subscriptions/<id>` | Get, update, or delete a subscription |
+| GET/POST | `/api/subscriptions/check-url` | Validate a series URL for subscription |
+| POST | `/api/subscriptions/check` | Trigger manual new-episode check |
+| GET | `/api/subscriptions/notifications` | Poll pending subscription notifications |
 | POST | `/api/admin/reload` | Hot-reload site + extractor modules |
+| POST | `/api/debug/links` | Debug: extract raw hoster links for a URL |
 
-Popular/new endpoints accept `?force=true` to bypass the 1-hour cache.
+Popular/new endpoints accept `?force=true` to bypass the cache.
 
 ---
 
