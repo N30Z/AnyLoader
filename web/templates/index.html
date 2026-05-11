@@ -4,6 +4,24 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>AnyLoader - Web Interface</title>
+    <!-- Smartphone redirect → mobile_v2 (runs before CSS to avoid flash) -->
+    <script>
+    (function() {
+        // ?desktop=1 lets the user permanently opt out for this session
+        if (/[?&]desktop=1/.test(location.search)) {
+            sessionStorage.setItem('prefer_desktop', '1');
+            return;
+        }
+        if (sessionStorage.getItem('prefer_desktop')) return;
+
+        // Smartphone: coarse pointer (touch), narrow screen, mobile UA, not a tablet
+        var isMobile = window.matchMedia('(pointer: coarse) and (max-width: 767px)').matches
+            && /Android|iPhone|iPod/i.test(navigator.userAgent)
+            && !/iPad/i.test(navigator.userAgent);
+
+        if (isMobile) location.replace('/mobile_v2');
+    })();
+    </script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
     <!-- Fallback for file preview: relative path to static folder -->
