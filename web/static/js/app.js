@@ -41,8 +41,6 @@ document.addEventListener('DOMContentLoaded', function() {
     const closeDownloadModal = document.getElementById('close-download-modal');
     const cancelDownload = document.getElementById('cancel-download');
     const confirmDownload = document.getElementById('confirm-download');
-    const selectAllBtn = document.getElementById('select-all');
-    const deselectAllBtn = document.getElementById('deselect-all');
     const episodeTreeLoading = document.getElementById('episode-tree-loading');
     const episodeTree = document.getElementById('episode-tree');
     const selectedEpisodeCount = document.getElementById('selected-episode-count');
@@ -157,21 +155,6 @@ document.addEventListener('DOMContentLoaded', function() {
     // Initialize accent color from saved preferences
     initializeAccentColor();
 
-    // Direct input functionality
-    const directInput = document.getElementById('direct-input');
-    const directBtn = document.getElementById('direct-btn');
-    
-    if (directBtn) {
-        directBtn.addEventListener('click', handleDirectInput);
-    }
-    if (directInput) {
-        directInput.addEventListener('keypress', function(e) {
-            if (e.key === 'Enter') {
-                handleDirectInput();
-            }
-        });
-    }
-
     // Search functionality
     if (searchBtn) {
         searchBtn.addEventListener('click', performSearch);
@@ -211,13 +194,6 @@ document.addEventListener('DOMContentLoaded', function() {
     if (confirmDownload) {
         confirmDownload.addEventListener('click', startDownload);
     }
-    if (selectAllBtn) {
-        selectAllBtn.addEventListener('click', selectAllEpisodes);
-    }
-    if (deselectAllBtn) {
-        deselectAllBtn.addEventListener('click', deselectAllEpisodes);
-    }
-
     // Theme toggle functionality (only if element exists)
     if (themeToggle) {
         themeToggle.addEventListener('click', toggleTheme);
@@ -946,6 +922,26 @@ return response.json();
             seasonNav.className = 'season-nav';
             seasonNav.id = 'season-nav';
 
+            // Series-level select-all toggle checkbox
+            const allLabel = document.createElement('label');
+            allLabel.className = 'season-all-toggle';
+            allLabel.title = 'Select / deselect all';
+            const allCheckbox = document.createElement('input');
+            allCheckbox.type = 'checkbox';
+            allCheckbox.id = 'series-select-all';
+            allCheckbox.addEventListener('change', () => {
+                if (allCheckbox.checked) {
+                    selectAllEpisodes();
+                } else {
+                    deselectAllEpisodes();
+                }
+            });
+            allLabel.appendChild(allCheckbox);
+            const allText = document.createElement('span');
+            allText.textContent = 'All';
+            allLabel.appendChild(allText);
+            seasonNav.appendChild(allLabel);
+
             const seasonLabel = document.createElement('span');
             seasonLabel.className = 'season-nav-label';
             seasonLabel.textContent = 'Seasons:';
@@ -1300,8 +1296,9 @@ return response.json();
             selectedEpisodes.delete(episodeKey);
         }
 
-        // Update season checkbox state
+        // Update season and series checkbox state
         updateSeasonCheckboxState(episode.season);
+        updateSeriesCheckboxState();
         updateSelectedCount();
         updateSelectionMode();
     }
@@ -1324,6 +1321,26 @@ return response.json();
         } else {
             seasonCheckbox.checked = false;
             seasonCheckbox.indeterminate = false;
+        }
+    }
+
+    function updateSeriesCheckboxState() {
+        const checkbox = document.getElementById('series-select-all');
+        if (!checkbox) return;
+        const allKeys = Object.values(availableEpisodes).flat().map(ep => `${ep.season}-${ep.episode}`);
+        const movieKeys = (availableMovies || []).map(m => `movie-${m.movie}`);
+        const total = allKeys.concat(movieKeys);
+        if (total.length === 0) return;
+        const selected = total.filter(k => selectedEpisodes.has(k)).length;
+        if (selected === total.length) {
+            checkbox.checked = true;
+            checkbox.indeterminate = false;
+        } else if (selected > 0) {
+            checkbox.checked = false;
+            checkbox.indeterminate = true;
+        } else {
+            checkbox.checked = false;
+            checkbox.indeterminate = false;
         }
     }
 
@@ -1351,8 +1368,9 @@ return response.json();
             selectedEpisodes.delete(movieKey);
         }
 
-        // Update movies section checkbox state
+        // Update movies section and series checkbox state
         updateMoviesCheckboxState();
+        updateSeriesCheckboxState();
         updateSelectedCount();
         updateSelectionMode();
     }
@@ -1469,6 +1487,7 @@ return response.json();
         // Update movies checkbox
         updateMoviesCheckboxState();
 
+        updateSeriesCheckboxState();
         updateSelectedCount();
     }
 
@@ -1481,6 +1500,7 @@ return response.json();
             checkbox.indeterminate = false;
         });
 
+        updateSeriesCheckboxState();
         updateSelectedCount();
     }
 
@@ -3072,12 +3092,12 @@ document.head.appendChild(style);
             const coverUrl = folder.local_cover || folder.cover || defaultCover;
             card.innerHTML = `
                 <div class="home-anime-cover">
-                    <img src="${coverUrl}" alt="${escapeHtmlFB(folder.name)}" loading="lazy"
+                    <img src="${coverUrl}" alt="${escapeHtml(folder.name)}" loading="lazy"
                          onerror="this.src='${defaultCover}'">
                     <span class="video-count-badge">${folder.video_count} video${folder.video_count !== 1 ? 's' : ''}</span>
                 </div>
-                <div class="home-anime-title" title="${escapeHtmlFB(folder.name)}">
-                    ${escapeHtmlFB(folder.name)}
+                <div class="home-anime-title" title="${escapeHtml(folder.name)}">
+                    ${escapeHtml(folder.name)}
                 </div>
             `;
             card.addEventListener('click', onClick);
@@ -3104,11 +3124,11 @@ document.head.appendChild(style);
                 const coverUrl = file.local_cover || file.cover || defaultCover;
                 card.innerHTML = `
                     <div class="home-anime-cover">
-                        <img src="${coverUrl}" alt="${escapeHtmlFB(file.name)}" loading="lazy"
+                        <img src="${coverUrl}" alt="${escapeHtml(file.name)}" loading="lazy"
                              onerror="this.src='${defaultCover}'">
                     </div>
-                    <div class="home-anime-title" title="${escapeHtmlFB(file.name)}">
-                        ${escapeHtmlFB(file.name.replace(/\.[^.]+$/, ''))}
+                    <div class="home-anime-title" title="${escapeHtml(file.name)}">
+                        ${escapeHtml(file.name.replace(/\.[^.]+$/, ''))}
                     </div>
                 `;
                 card.addEventListener('click', () => streamFile(file));
@@ -3154,7 +3174,7 @@ document.head.appendChild(style);
         videoModal.innerHTML = `
             <div class="modal-content video-player-modal-content">
                 <div class="modal-header">
-                    <h3><i class="fas fa-play-circle"></i> ${escapeHtmlFB(file.name)}</h3>
+                    <h3><i class="fas fa-play-circle"></i> ${escapeHtml(file.name)}</h3>
                     <button class="close-btn" id="close-video-player">&times;</button>
                 </div>
                 <div class="modal-body">
@@ -3265,7 +3285,7 @@ document.head.appendChild(style);
                 if (data.success && data.devices.length > 0) {
                     renderDeviceList(data.devices);
                 } else if (data.error) {
-                    castModalDevicesList.innerHTML = `<p class="cast-devices-empty">${escapeHtmlFB(data.error)}</p>`;
+                    castModalDevicesList.innerHTML = `<p class="cast-devices-empty">${escapeHtml(data.error)}</p>`;
                 } else {
                     castModalDevicesList.innerHTML = '<p class="cast-devices-empty">No Chromecast devices found</p>';
                 }
@@ -3291,8 +3311,8 @@ document.head.appendChild(style);
                     <i class="fas fa-tv"></i>
                 </div>
                 <div class="cast-device-info">
-                    <div class="cast-device-name">${escapeHtmlFB(device.name)}</div>
-                    <div class="cast-device-model">${escapeHtmlFB(device.model)}</div>
+                    <div class="cast-device-name">${escapeHtml(device.name)}</div>
+                    <div class="cast-device-model">${escapeHtml(device.model)}</div>
                 </div>
                 <button class="cast-device-select-btn">Select</button>
             `;
@@ -3491,12 +3511,6 @@ document.head.appendChild(style);
         return `${mins}:${secs.toString().padStart(2, '0')}`;
     }
 
-    function escapeHtmlFB(text) {
-        const div = document.createElement('div');
-        div.textContent = text;
-        return div.innerHTML;
-    }
-
     // ========================================
     // Continue Watching Section
     // ========================================
@@ -3562,12 +3576,12 @@ document.head.appendChild(style);
                 const card = document.createElement('div');
                 card.className = 'cw-card';
                 card.innerHTML = `
-                    <img src="${cardCover}" alt="${escapeHtmlFB(fileName)}" loading="lazy"
+                    <img src="${cardCover}" alt="${escapeHtml(fileName)}" loading="lazy"
                          onerror="this.onerror=null;this.src='${defaultCover}'">
                     <div class="cw-play-overlay"><i class="fas fa-redo"></i></div>
-                    ${seriesTitle ? `<div class="cw-card-series">${escapeHtmlFB(seriesTitle)}</div>` : ''}
+                    ${seriesTitle ? `<div class="cw-card-series">${escapeHtml(seriesTitle)}</div>` : ''}
                     <div class="cw-card-info">
-                        <div class="cw-card-title" title="${escapeHtmlFB(fileName)}">${escapeHtmlFB(fileName)}</div>
+                        <div class="cw-card-title" title="${escapeHtml(fileName)}">${escapeHtml(fileName)}</div>
                         <div class="cw-card-progress">
                             <div class="cw-card-progress-fill" style="width: ${Math.round(prog.percentage)}%"></div>
                         </div>
@@ -3650,10 +3664,10 @@ document.head.appendChild(style);
                     card.innerHTML = `
                         ${hasNew ? `<span class="sub-new-badge"><i class="fas fa-bell"></i> New</span>` : ''}
                         <div class="home-anime-cover">
-                            <img src="${escapeHtmlFB(coverUrl)}" alt="${escapeHtmlFB(sub.title)}" loading="lazy"
+                            <img src="${escapeHtml(coverUrl)}" alt="${escapeHtml(sub.title)}" loading="lazy"
                                  onerror="this.src='${defaultCover}'">
                         </div>
-                        <div class="home-anime-title" title="${escapeHtmlFB(sub.title)}">${escapeHtmlFB(sub.title)}</div>
+                        <div class="home-anime-title" title="${escapeHtml(sub.title)}">${escapeHtml(sub.title)}</div>
                         <div class="sub-info-chips">
                             ${sub.notify ? `<span class="sub-chip active"><i class="fas fa-bell"></i> Notify</span>` : ''}
                             ${sub.auto_download ? `<span class="sub-chip active"><i class="fas fa-download"></i> Auto</span>` : ''}
@@ -3719,7 +3733,7 @@ document.head.appendChild(style);
         overlay.innerHTML = `
             <div class="modal-content" style="max-width: 380px;">
                 <div class="modal-header download-info">
-                    <strong>${escapeHtmlFB(sub.title)}</strong>
+                    <strong>${escapeHtml(sub.title)}</strong>
                     <button class="close-btn" id="sub-settings-close">&times;</button>
                 </div>
                 <div class="modal-body">

@@ -2739,6 +2739,38 @@ body[data-theme="dark"] .episode-progress-text {
     white-space: nowrap;
 }
 
+.season-all-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+    padding: 0 10px;
+    height: 32px;
+    border-radius: 6px;
+    border: 1px solid var(--border-color);
+    background: var(--tree-header-bg);
+    color: var(--text-secondary);
+    font-size: 0.85rem;
+    font-weight: 600;
+    user-select: none;
+    transition: all 0.2s ease;
+    margin-right: 0.25rem;
+}
+
+.season-all-toggle:hover {
+    box-shadow: 0 4px 12px rgba(var(--accent-primary-rgb), 0.4);
+    background: var(--accent-primary);
+    color: #fff;
+}
+
+.season-all-toggle input[type="checkbox"] {
+    width: 15px;
+    height: 15px;
+    accent-color: var(--accent-primary);
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
 .season-pill {
     display: inline-flex;
     align-items: center;
