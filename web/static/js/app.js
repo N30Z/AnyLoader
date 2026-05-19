@@ -1906,8 +1906,9 @@ return response.json();
         const overallProgressClamped = Math.max(0, Math.min(100, overallProgress));
         const episodeProgressClamped = Math.max(0, Math.min(100, episodeProgress));
         const canCancel = isActive;
-        const canRestart = item.status === 'error' || item.status === 'cancelled';
+        const canRestart = item.status === 'error' || item.status === 'failed' || item.status === 'cancelled';
 
+        const errorMsg = item.error || null;
         const statusLabels = {
             pending: 'Waiting in queue',
             fetching_links: 'Fetching links...',
@@ -1915,7 +1916,8 @@ return response.json();
             downloading: `Downloading ${overallProgressClamped.toFixed(1)}%`,
             completed: 'Download completed',
             cancelled: 'Cancelled',
-            error: item.error ? `Error: ${item.error}` : 'Download failed',
+            error: errorMsg ? `Error: ${errorMsg}` : 'Download failed',
+            failed: errorMsg ? `Failed: ${errorMsg}` : 'Download failed',
         };
         const detailText = statusLabels[item.status] || item.status;
 
@@ -2071,7 +2073,8 @@ return response.json();
         const episodeProgressClamped = Math.max(0, Math.min(100, episodeProgress));
         const isDownloading = item.status === 'downloading';
         const canCancel = item.status === 'downloading' || item.status === 'queued';
-        const canRestart = item.status === 'error' || item.status === 'cancelled';
+        const canRestart = item.status === 'error' || item.status === 'failed' || item.status === 'cancelled';
+        const isFailed = item.status === 'error' || item.status === 'failed';
         let episodeLabel;
         if (item.season != null && item.episode != null) {
             episodeLabel = `S${String(item.season).padStart(2,'0')}E${String(item.episode).padStart(2,'0')}`;
@@ -2100,6 +2103,9 @@ return response.json();
             ` : ''}
             ${item.current_episode && isDownloading ? `
             <div class="queue-item-details">${escapeHtml(item.current_episode)}</div>
+            ` : ''}
+            ${isFailed && item.error ? `
+            <div class="queue-item-details queue-item-error">${escapeHtml(item.error)}</div>
             ` : ''}
         `;
 

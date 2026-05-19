@@ -25,16 +25,20 @@ Expected API contract (implemented by the Flask routes layer, not here):
     → { success: true }
 """
 
+import logging
 import re
 import subprocess
 import threading
 import time
+import traceback
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from urllib.parse import urlparse
 
 import requests
+
+logger = logging.getLogger(__name__)
 
 from core.module_loader import (
     get_extractor_for_url,
@@ -224,14 +228,18 @@ def _worker(download_id: str, url: str, language: str | None, preferences: dict,
         # 1 — resolve site module from URL domain
         site = get_site_module_for_url(url)
         if not site:
-            _set(download_id, status="error", error=f"No site module for domain: {urlparse(url).netloc}")
+            msg = f"No site module for domain: {urlparse(url).netloc}"
+            logger.error("Download %s failed: %s", download_id[:8], msg)
+            _set(download_id, status="error", error=msg)
             return
 
         # 2 — fetch hoster links from the episode/movie page
         _set(download_id, status="fetching_links")
         links: list[dict] = site.get_links(url)
         if not links:
-            _set(download_id, status="error", error="No hoster links found on page")
+            msg = "No hoster links found on page"
+            logger.error("Download %s failed: %s  url=%s", download_id[:8], msg, url)
+            _set(download_id, status="error", error=msg)
             return
 
         # 3 — apply language filter (fall back to all if none match)
@@ -260,7 +268,9 @@ def _worker(download_id: str, url: str, language: str | None, preferences: dict,
                 break
 
         if not direct_url:
-            _set(download_id, status="error", error="No extractor could resolve a media URL")
+            msg = "No extractor could resolve a media URL"
+            logger.error("Download %s failed: %s  url=%s", download_id[:8], msg, url)
+            _set(download_id, status="error", error=msg)
             return
 
         if _is_cancelled(download_id):
@@ -271,7 +281,9 @@ def _worker(download_id: str, url: str, language: str | None, preferences: dict,
         _download_file(download_id, direct_url, preferences)
 
     except Exception as exc:
-        _set(download_id, status="error", error=str(exc))
+        error_msg = str(exc)
+        logger.error("Download %s failed: %s\n%s", download_id[:8], error_msg, traceback.format_exc())
+        _set(download_id, status="error", error=error_msg)
 
 
 # ── download helpers ──────────────────────────────────────────────────────────
@@ -368,7 +380,9 @@ def _download_parallel(download_id: str, url: str, dest: Path,
                     error.append(str(exc))
 
         if error:
-            _set(download_id, status="error", error=f"Parallel download failed: {error[0]}")
+            msg = f"Parallel download failed: {error[0]}"
+            logger.error("Download %s failed: %s", download_id[:8], msg)
+            _set(download_id, status="error", error=msg)
             return
 
         completed = True

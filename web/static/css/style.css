@@ -1976,6 +1976,12 @@ body[data-theme="dark"] .episode-progress-text {
     transition: color 0.3s ease;
 }
 
+.queue-item-error {
+    color: #e05252;
+    font-size: 0.8rem;
+    word-break: break-word;
+}
+
 /* Queue Group (collapsible container for same-title downloads) */
 .queue-group {
     background: var(--input-bg);
