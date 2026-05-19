@@ -8,6 +8,12 @@
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="theme-color" content="#0d0d1a">
     <title>AnyLoader - Web Interface</title>
+    <!-- Redirect to mobile_v2 (add ?v1=1 to stay on this page) -->
+    <script>
+    (function() {
+        if (!/[?&]v1=1/.test(location.search)) location.replace('/mobile_v2');
+    })();
+    </script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
     <style>

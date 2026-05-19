@@ -113,3 +113,91 @@ def get_links(url: str) -> list[dict]:
         return links
     except Exception:
         return []
+
+
+def _slug(title: str) -> str:
+    """Convert a movie title to a movie4k.sx URL slug."""
+    slug = title.lower()
+    slug = re.sub(r"[äÄ]", "a", slug)
+    slug = re.sub(r"[öÖ]", "o", slug)
+    slug = re.sub(r"[üÜ]", "u", slug)
+    slug = re.sub(r"ß", "ss", slug)
+    slug = re.sub(r"[^a-z0-9\s-]", "", slug)
+    slug = re.sub(r"[\s-]+", "-", slug)
+    return slug.strip("-")
+
+
+def get_episodes(movie_url: str) -> dict:
+    """movie4k.sx pages are single movies — return a one-entry movies list."""
+    title = ""
+    description = ""
+    languages = ["Deutsch", "English"]
+
+    try:
+        resp = requests.get(movie_url, headers=_HEADERS, timeout=15)
+        resp.raise_for_status()
+        soup = BeautifulSoup(resp.text, "html.parser")
+
+        h1 = soup.find("h1")
+        if h1:
+            title = h1.get_text(strip=True)
+
+        desc_el = (soup.select_one("#storyline span")
+                   or soup.select_one("meta[name='description']")
+                   or soup.select_one(".description"))
+        if desc_el:
+            description = desc_el.get("content", "") if desc_el.name == "meta" else desc_el.get_text(strip=True)
+            description = str(description)
+
+        movie_id = _movie_id_from_url(movie_url)
+        if movie_id:
+            lang_resp = requests.get(
+                f"{BASE_URL}/data/langList/?_id={movie_id}",
+                headers=_HEADERS, timeout=8,
+            )
+            lang_data = lang_resp.json()
+            _label = {"de": "Deutsch", "en": "English", "de-sub": "German Sub"}
+            if isinstance(lang_data, list):
+                languages = [_label.get(l, l) for l in lang_data if l in _label]
+    except Exception:
+        pass
+
+    return {
+        "episodes": {},
+        "movies": [{"movie": 1, "url": movie_url, "title": title or "Movie", "local_path": None}],
+        "description": description,
+        "available_languages": languages or ["Deutsch", "English"],
+    }
+
+
+def get_popular() -> dict:
+    """Fetch trending movies from the movie4k.sx browse API."""
+    headers = {
+        **_HEADERS,
+        "Referer": f"{BASE_URL}/browse?c=movie&m=filter&order_by=Trending&lang=&type=movies",
+        "Sec-Fetch-Dest": "empty",
+        "Sec-Fetch-Mode": "cors",
+        "Sec-Fetch-Site": "same-origin",
+    }
+    api_url = f"{BASE_URL}/data/browse/?lang=2&keyword=&year=&rating=&votes=&genre=&country=&cast=&directors=&type=movies&order_by=trending&page=1&limit=20"
+
+    resp = requests.get(api_url, headers=headers, timeout=15)
+    resp.raise_for_status()
+    data = resp.json()
+
+    popular: list[dict] = []
+    for m in data.get("movies", []):
+        title = m.get("title", "")
+        if not title:
+            continue
+        movie_id = m.get("_id", "")
+        poster_path = m.get("poster_path", "")
+        cover = f"https://image.tmdb.org/t/p/w92{poster_path}" if poster_path else None
+        popular.append({
+            "title": title,
+            "cover": cover,
+            "url": f"{BASE_URL}/watch/{_slug(title)}/{movie_id}",
+            "site": NAME,
+        })
+
+    return {"popular": popular, "new": []}

@@ -240,20 +240,10 @@ document.addEventListener('DOMContentLoaded', function() {
     if (refreshStoBtn) refreshStoBtn.addEventListener('click', () => loadProviderSto(true));
     if (refreshMovie4kBtn) refreshMovie4kBtn.addEventListener('click', () => loadProviderMovie4k(true));
 
-    // Navbar title click functionality
+    // Navbar title click → full page reload
     if (navTitle) {
         navTitle.addEventListener('click', function() {
-            // Clear search input
-            if (searchInput) {
-                searchInput.value = '';
-            }
-            if (localshown) {
-                localshown = false;
-            }
-            // Show home content (original state)
-            showHomeContent();
-            // Reload popular and new anime
-            loadPopularAndNewAnime();
+            location.reload();
         });
     }
 
@@ -533,11 +523,12 @@ return response.json();
     function showDownloadModal(animeTitle, episodeTitle, episodeUrl, coverUrl, folderPath) {
         // Detect site from URL
         let detectedSite = 'aniworld.to'; // default
-        if (episodeUrl.includes('movie4k')) {
+        const url = episodeUrl || '';
+        if (url.includes('movie4k')) {
             detectedSite = 'movie4k.sx';
-        } else if (episodeUrl.includes('filmpalast')) {
+        } else if (url.includes('filmpalast')) {
             detectedSite = 'filmpalast.to';
-        } else if (episodeUrl.includes('/serie/') || episodeUrl.includes('s.to')) {
+        } else if (url.includes('/serie/') || url.includes('s.to')) {
             detectedSite = 's.to';
         }
 
@@ -560,26 +551,9 @@ return response.json();
         // Populate modal
         document.getElementById('download-anime-title').textContent = animeTitle;
 
-        // Show cover image if available
+        // Cover suppressed on mobile_v2 — hide unconditionally
         const coverContainer = document.getElementById('download-cover');
-        const coverImg = document.getElementById('download-cover-img');
-        if (coverUrl && coverContainer && coverImg) {
-            // Normalize relative remote URLs to absolute
-            if (coverUrl && !coverUrl.startsWith('http') && !coverUrl.startsWith('/api/')) {
-                if (coverUrl.startsWith('//')) {
-                    coverUrl = 'https:' + coverUrl;
-                } else if (coverUrl.startsWith('/')) {
-                    let baseUrl = 'https://aniworld.to';
-                    if (detectedSite === 's.to') baseUrl = 'https://s.to';
-                    else if (detectedSite === 'movie4k.sx') baseUrl = 'https://movie4k.sx';
-                    coverUrl = baseUrl + coverUrl;
-                }
-            }
-            coverImg.src = coverUrl;
-            coverContainer.style.display = 'block';
-        } else if (coverContainer) {
-            coverContainer.style.display = 'none';
-        }
+        if (coverContainer) coverContainer.style.display = 'none';
 
         // Reset language buttons
         if (languageSelect) {
@@ -657,21 +631,55 @@ return response.json();
                 if (currentDescription && descriptionSection && descriptionText) {
                     descriptionText.textContent = currentDescription;
                     descriptionSection.style.display = 'block';
+                }
 
-                    // For single movies, show description expanded and hide episode tree
-                    const isSingleMovie = Object.keys(availableEpisodes).length === 0
-                        && availableMovies && availableMovies.length <= 1;
-                    if (isSingleMovie) {
-                        if (episodeSelection) episodeSelection.style.display = 'none';
+                // For single movies: hide episode tree, expand description, auto-select, show footer actions
+                const isSingleMovie = Object.keys(availableEpisodes).length === 0
+                    && availableMovies && availableMovies.length <= 1;
+                if (isSingleMovie) {
+                    if (episodeSelection) episodeSelection.style.display = 'none';
+                    if (currentDescription) {
                         if (descriptionContent) descriptionContent.style.display = 'block';
                         if (descriptionToggle) {
                             descriptionToggle.classList.add('expanded');
                             const icon = descriptionToggle.querySelector('i');
                             if (icon) icon.className = 'fas fa-chevron-up';
                         }
-                        // Auto-select the single movie
-                        if (availableMovies.length === 1) {
-                            toggleMovie(availableMovies[0], true);
+                    }
+                    // Auto-select the single movie
+                    if (availableMovies.length === 1) {
+                        toggleMovie(availableMovies[0], true);
+
+                        // If movie is already downloaded, show Play/Cast in footer
+                        const singleMovie = availableMovies[0];
+                        if (singleMovie.local && singleMovie.local_path) {
+                            const moviePlayBtn = document.getElementById('movie-play-btn');
+                            const movieCastBtn = document.getElementById('movie-cast-btn');
+                            if (moviePlayBtn) {
+                                const mvProg = modalWatchProgress[singleMovie.local_path] || null;
+                                const mvPct = mvProg ? (mvProg.percentage || 0) : 0;
+                                moviePlayBtn.style.display = 'inline-flex';
+                                if (mvPct > 95) {
+                                    moviePlayBtn.innerHTML = '<i class="fas fa-play"></i> Replay';
+                                    moviePlayBtn.title = 'Replay';
+                                } else if (mvPct > 5) {
+                                    moviePlayBtn.innerHTML = `<i class="fas fa-redo"></i> Resume (${Math.round(mvPct)}%)`;
+                                    moviePlayBtn.title = `Resume from ${Math.round(mvPct)}%`;
+                                } else {
+                                    moviePlayBtn.innerHTML = '<i class="fas fa-play"></i> Play';
+                                    moviePlayBtn.title = 'Play';
+                                }
+                                moviePlayBtn.onclick = () => {
+                                    const liveProg = modalWatchProgress[singleMovie.local_path] || null;
+                                    const livePct = liveProg ? (liveProg.percentage || 0) : 0;
+                                    const startTime = (livePct > 5 && livePct < 95 && liveProg) ? liveProg.current_time : 0;
+                                    window.streamFile({ path: singleMovie.local_path, name: singleMovie.title }, startTime);
+                                };
+                            }
+                            if (movieCastBtn) {
+                                movieCastBtn.style.display = 'inline-flex';
+                                movieCastBtn.onclick = () => openCastModalForFile({ path: singleMovie.local_path, name: singleMovie.title });
+                            }
                         }
                     }
                 }
@@ -713,7 +721,7 @@ return response.json();
         const subscriptionOptions = document.getElementById('subscription-options');
         const isMovie = currentDownloadData.site === 'movie4k.sx';
 
-        if (subscribeBtn && !isMovie) {
+        if (subscribeBtn && !isMovie && currentDownloadData.url) {
             subscribeBtn.style.display = 'inline-flex';
             subscribeBtn.classList.remove('is-subscribed');
             subscribeBtn.innerHTML = '<i class="fas fa-star"></i> Subscribe';
@@ -885,13 +893,16 @@ return response.json();
 
                     // Update progress/watched badge in-place
                     titleCell.querySelectorAll('.ep-progress-inline, .ep-watched-badge').forEach(el => el.remove());
+                    tr.classList.remove('episode-started', 'episode-watched');
                     if (pct > 95) {
                         titleCell.insertAdjacentHTML('beforeend', `<span class="ep-watched-badge" title="Watched"><i class="fas fa-check"></i></span>`);
+                        tr.classList.add('episode-watched');
                         playBtn.className = 'episode-play-btn';
-                        playBtn.title = 'Watched - Play again';
+                        playBtn.title = 'Replay';
                         playBtn.innerHTML = '<i class="fas fa-play"></i>';
                     } else if (pct > 5) {
                         titleCell.insertAdjacentHTML('beforeend', `<span class="ep-progress-inline" title="${Math.round(pct)}% watched"><span class="ep-progress-bar"><span class="ep-progress-fill" style="width:${Math.round(pct)}%"></span></span></span>`);
+                        tr.classList.add('episode-started');
                         playBtn.className = 'episode-play-btn episode-resume-btn';
                         playBtn.title = `Resume from ${Math.round(pct)}%`;
                         playBtn.innerHTML = '<i class="fas fa-redo"></i>';
@@ -916,6 +927,11 @@ return response.json();
         currentDescription = '';
         // Reset subscription options
         if (subscriptionOptionsPanel) subscriptionOptionsPanel.style.display = 'none';
+        // Hide movie footer buttons
+        const moviePlayBtn = document.getElementById('movie-play-btn');
+        const movieCastBtn = document.getElementById('movie-cast-btn');
+        if (moviePlayBtn) moviePlayBtn.style.display = 'none';
+        if (movieCastBtn) movieCastBtn.style.display = 'none';
     }
 
     function renderEpisodeTree() {
@@ -1010,7 +1026,14 @@ return response.json();
                 const episodeId = `${episode.season}-${episode.episode}`;
                 const isLocal = episode.local || false;
                 const tr = document.createElement('tr');
-                tr.className = 'episode-row' + (isLocal ? ' local-episode' : '');
+                let stateClass = '';
+                if (isLocal) {
+                    const epProgress0 = (episode.local_path) ? (modalWatchProgress[episode.local_path] || null) : null;
+                    const epPct0 = epProgress0 ? (epProgress0.percentage || 0) : 0;
+                    if (epPct0 > 95) stateClass = ' episode-watched';
+                    else if (epPct0 > 5) stateClass = ' episode-started';
+                }
+                tr.className = 'episode-row' + (isLocal ? ' local-episode' : '') + stateClass;
                 if (isLocal && episode.local_path) tr.dataset.localPath = episode.local_path;
 
                 // Watch progress for this episode (by local_path)
@@ -1019,11 +1042,13 @@ return response.json();
 
                 let localBadge = '';
                 let playBtn = '';
+                let castBtn = '';
                 let progressHtml = '';
                 if (isLocal) {
                     localBadge = ' <span class="episode-local-badge"><i class="fas fa-check-circle"></i></span>';
+                    castBtn = `<button class="episode-cast-btn" title="Cast"><i class="fas fa-tv"></i></button>`;
                     if (epPct > 95) {
-                        playBtn = `<button class="episode-play-btn" title="Watched - Play again"><i class="fas fa-play"></i></button>`;
+                        playBtn = `<button class="episode-play-btn" title="Replay"><i class="fas fa-play"></i></button>`;
                         progressHtml = `<span class="ep-watched-badge" title="Watched"><i class="fas fa-check"></i></span>`;
                     } else if (epPct > 5) {
                         playBtn = `<button class="episode-play-btn episode-resume-btn" title="Resume from ${Math.round(epPct)}%"><i class="fas fa-redo"></i></button>`;
@@ -1041,7 +1066,7 @@ return response.json();
                     </td>
                     <td class="episode-number-cell">${episode.episode}</td>
                     <td class="episode-title-cell">${formatEpisodeTitle(episode.title)}${localBadge}${progressHtml}</td>
-                    <td>${playBtn}</td>
+                    <td class="episode-actions-cell">${castBtn}${playBtn}</td>
                 `;
 
                 const checkbox = tr.querySelector('.episode-checkbox');
@@ -1064,16 +1089,22 @@ return response.json();
                     updateCheckboxDimming();
                 });
 
-                // Play/resume button for local episodes
+                // Play/resume and cast buttons for local episodes
                 const playButton = tr.querySelector('.episode-play-btn');
                 if (playButton && isLocal && episode.local_path) {
                     playButton.addEventListener('click', (e) => {
                         e.stopPropagation();
-                        // Always read live progress so resume position is current
                         const liveProg = modalWatchProgress[episode.local_path] || null;
                         const livePct = liveProg ? (liveProg.percentage || 0) : 0;
                         const startTime = (livePct > 5 && livePct < 95 && liveProg) ? liveProg.current_time : 0;
                         window.streamFile({ path: episode.local_path, name: episode.title }, startTime);
+                    });
+                }
+                const castButton = tr.querySelector('.episode-cast-btn');
+                if (castButton && isLocal && episode.local_path) {
+                    castButton.addEventListener('click', (e) => {
+                        e.stopPropagation();
+                        openCastModalForFile({ path: episode.local_path, name: episode.title });
                     });
                 }
 
@@ -1125,7 +1156,14 @@ return response.json();
                 const movieId = `movie-${movie.movie}`;
                 const isLocal = movie.local || false;
                 const tr = document.createElement('tr');
-                tr.className = 'episode-row' + (isLocal ? ' local-episode' : '');
+                let mvStateClass = '';
+                if (isLocal) {
+                    const mvProgress0 = (movie.local_path) ? (modalWatchProgress[movie.local_path] || null) : null;
+                    const mvPct0 = mvProgress0 ? (mvProgress0.percentage || 0) : 0;
+                    if (mvPct0 > 95) mvStateClass = ' episode-watched';
+                    else if (mvPct0 > 5) mvStateClass = ' episode-started';
+                }
+                tr.className = 'episode-row' + (isLocal ? ' local-episode' : '') + mvStateClass;
                 if (isLocal && movie.local_path) tr.dataset.localPath = movie.local_path;
 
                 // Watch progress for this movie
@@ -1134,11 +1172,13 @@ return response.json();
 
                 let localBadge = '';
                 let playBtn = '';
+                let castBtn = '';
                 let progressHtml = '';
                 if (isLocal) {
                     localBadge = ' <span class="episode-local-badge"><i class="fas fa-check-circle"></i></span>';
+                    castBtn = `<button class="episode-cast-btn" title="Cast"><i class="fas fa-tv"></i></button>`;
                     if (mvPct > 95) {
-                        playBtn = `<button class="episode-play-btn" title="Watched - Play again"><i class="fas fa-play"></i></button>`;
+                        playBtn = `<button class="episode-play-btn" title="Replay"><i class="fas fa-play"></i></button>`;
                     } else if (mvPct > 5) {
                         playBtn = `<button class="episode-play-btn episode-resume-btn" title="Resume from ${Math.round(mvPct)}%"><i class="fas fa-redo"></i></button>`;
                         progressHtml = `<span class="ep-progress-inline" title="${Math.round(mvPct)}% watched">
@@ -1155,7 +1195,7 @@ return response.json();
                     </td>
                     <td class="episode-number-cell">${index + 1}</td>
                     <td class="episode-title-cell">${formatEpisodeTitle(movie.title)}${localBadge}${progressHtml}</td>
-                    <td>${playBtn}</td>
+                    <td class="episode-actions-cell">${castBtn}${playBtn}</td>
                 `;
 
                 const checkbox = tr.querySelector('.episode-checkbox');
@@ -1178,7 +1218,7 @@ return response.json();
                     updateCheckboxDimming();
                 });
 
-                // Play/resume button for local movies
+                // Play/resume and cast buttons for local movies
                 const playButton = tr.querySelector('.episode-play-btn');
                 if (playButton && isLocal && movie.local_path) {
                     playButton.addEventListener('click', (e) => {
@@ -1187,6 +1227,13 @@ return response.json();
                         const livePct = liveProg ? (liveProg.percentage || 0) : 0;
                         const startTime = (livePct > 5 && livePct < 95 && liveProg) ? liveProg.current_time : 0;
                         window.streamFile({ path: movie.local_path, name: movie.title }, startTime);
+                    });
+                }
+                const castButton = tr.querySelector('.episode-cast-btn');
+                if (castButton && isLocal && movie.local_path) {
+                    castButton.addEventListener('click', (e) => {
+                        e.stopPropagation();
+                        openCastModalForFile({ path: movie.local_path, name: movie.title });
                     });
                 }
 
@@ -2148,6 +2195,23 @@ return response.json();
         return childEl;
     }
 
+    // --- Provider content cache (24-hour localStorage) ---
+    const CACHE_TTL = 24 * 60 * 60 * 1000; // 24 h in ms
+
+    function _cacheGet(key) {
+        try {
+            const raw = localStorage.getItem('anyloader_cache_' + key);
+            if (!raw) return null;
+            const entry = JSON.parse(raw);
+            if (Date.now() - entry.ts > CACHE_TTL) { localStorage.removeItem('anyloader_cache_' + key); return null; }
+            return entry.data;
+        } catch (e) { return null; }
+    }
+
+    function _cacheSet(key, data) {
+        try { localStorage.setItem('anyloader_cache_' + key, JSON.stringify({ ts: Date.now(), data })); } catch (e) {}
+    }
+
     function loadPopularAndNewAnime() {
         // Show sections immediately; each column manages its own spinner.
         popularNewSections.style.display = 'block';
@@ -2158,17 +2222,29 @@ return response.json();
     }
 
     function _providerFetch(apiUrl, popularGrid, newGrid, loadingEl, contentEl, btnId, force) {
+        const cacheKey = btnId.replace('refresh-', '');
+
+        // Serve from cache when not forced and cache is fresh
+        if (!force) {
+            const cached = _cacheGet(cacheKey);
+            if (cached) {
+                displayProviderContent(cached.popular || [], cached.new || [], popularGrid, newGrid);
+                if (loadingEl) loadingEl.style.display = 'none';
+                if (contentEl) contentEl.style.display = 'block';
+                return;
+            }
+        }
+
         if (force) apiUrl += '?force=true';
         if (loadingEl) loadingEl.style.display = 'flex';
         if (contentEl) contentEl.style.display = 'none';
         const btn = document.getElementById(btnId);
         if (btn) { btn.disabled = true; btn.querySelector('i').classList.add('fa-spin'); }
         fetch(apiUrl)
-            .then(response => {
-return response.json();
-            })
+            .then(response => response.json())
             .then(data => {
                 if (!data || !data.success) return;
+                _cacheSet(cacheKey, { popular: data.popular || [], new: data.new || [] });
                 displayProviderContent(data.popular || [], data.new || [], popularGrid, newGrid);
             })
             .catch(error => console.error('Error loading', apiUrl, error))
@@ -2190,6 +2266,19 @@ return response.json();
     }
 
     function loadProviderMovie4k(force) {
+        const cacheKey = 'movie4k';
+
+        // Serve from cache when not forced and cache is fresh
+        if (!force) {
+            const cached = _cacheGet(cacheKey);
+            if (cached) {
+                displayProviderContent(cached.popular || [], cached.new || [], popularMovie4kGrid, newMovie4kGrid);
+                if (movie4kLoading) movie4kLoading.style.display = 'none';
+                if (movie4kContent) movie4kContent.style.display = 'block';
+                return;
+            }
+        }
+
         const qs = force ? '?force=true' : '';
         if (movie4kLoading) movie4kLoading.style.display = 'flex';
         if (movie4kContent) movie4kContent.style.display = 'none';
@@ -2202,6 +2291,7 @@ return response.json();
             .then(([movie4kData, filmpalastData]) => {
                 const popular = (movie4kData && movie4kData.success) ? (movie4kData.popular || []) : [];
                 const newItems = (filmpalastData && filmpalastData.success) ? (filmpalastData.new || []) : [];
+                _cacheSet(cacheKey, { popular, new: newItems });
                 displayProviderContent(popular, newItems, popularMovie4kGrid, newMovie4kGrid);
             })
             .catch(error => console.error('Error loading Movies column', error))
@@ -2795,17 +2885,6 @@ document.head.appendChild(style);
     const localFilesBackBtn = document.getElementById('local-files-back-btn');
     const localFilesRefreshBtn = document.getElementById('local-files-refresh-btn');
 
-    // File modal elements
-    const fileModal = document.getElementById('file-modal');
-    const closeFileModal = document.getElementById('close-file-modal');
-    const fileModalTitle = document.getElementById('file-modal-title');
-    const fileModalLoading = document.getElementById('file-modal-loading');
-    const fileModalList = document.getElementById('file-modal-list');
-    const fileModalEmpty = document.getElementById('file-modal-empty');
-    const fileModalSelectAll = document.getElementById('file-modal-select-all');
-    const fileModalSelectedCount = document.getElementById('file-modal-selected-count');
-    const fileModalDeleteSelected = document.getElementById('file-modal-delete-selected');
-
     // Cast modal elements
     const castModal = document.getElementById('cast-modal');
     const closeCastModalBtn = document.getElementById('close-cast-modal');
@@ -2832,8 +2911,6 @@ document.head.appendChild(style);
 
     // State
     let watchProgress = {};
-    let selectedFiles = new Set();
-    let currentFileModalFolder = '';
     let currentCastDevice = null;
     let currentCastFile = null;
     let castStatusInterval = null;
@@ -2910,26 +2987,6 @@ document.head.appendChild(style);
         localFilesRefreshBtn.addEventListener('click', () => {
             loadLocalFiles();
         });
-    }
-
-    // ---- File Modal events ----
-    if (closeFileModal) {
-        closeFileModal.addEventListener('click', closeFileModalFn);
-    }
-    if (fileModal) {
-        fileModal.addEventListener('click', (e) => {
-            if (e.target === fileModal) closeFileModalFn();
-        });
-    }
-    if (fileModalSelectAll) {
-        fileModalSelectAll.addEventListener('change', () => {
-            const checkboxes = fileModalList.querySelectorAll('.file-checkbox');
-            checkboxes.forEach(cb => { cb.checked = fileModalSelectAll.checked; });
-            updateFileModalSelection();
-        });
-    }
-    if (fileModalDeleteSelected) {
-        fileModalDeleteSelected.addEventListener('click', deleteSelectedFiles);
     }
 
     // ---- Cast Modal events ----
@@ -3037,7 +3094,7 @@ document.head.appendChild(style);
         localFilesSeriesGrid.innerHTML = '';
         if (series.length > 0) {
             series.forEach(folder => {
-                localFilesSeriesGrid.appendChild(makeFolderCard(folder, () => openFileModal(folder.name, folder.path)));
+                localFilesSeriesGrid.appendChild(makeFolderCard(folder, () => showDownloadModal(folder.name, null, folder.url || null, folder.local_cover || folder.cover || null, folder.path)));
             });
             localFilesSeriesSection.style.display = 'block';
         } else {
@@ -3080,7 +3137,7 @@ document.head.appendChild(style);
                 </div>
                 <div class="home-anime-title" title="Unsorted Files">Unsorted Files</div>
             `;
-            card.addEventListener('click', () => openFileModal('Unsorted Files', ''));
+            card.style.cursor = 'default';
             localFilesUnsortedGrid.appendChild(card);
             localFilesUnsortedSection.style.display = 'block';
         } else {
@@ -3088,263 +3145,6 @@ document.head.appendChild(style);
         }
 
         localFilesContent.style.display = 'block';
-    }
-
-    // ========================================
-    // File Modal
-    // ========================================
-
-    function openFileModal(title, folderPath) {
-        fileModalTitle.textContent = title;
-        currentFileModalFolder = folderPath;
-        selectedFiles.clear();
-        fileModalSelectAll.checked = false;
-        updateFileModalSelectionCount();
-
-        fileModalLoading.style.display = 'flex';
-        fileModalList.style.display = 'none';
-        fileModalEmpty.style.display = 'none';
-
-        fileModal.style.display = 'flex';
-
-        // Load files for this folder
-        let url = '/api/files';
-        if (folderPath) {
-            url += `?path=${encodeURIComponent(folderPath)}`;
-        }
-
-        Promise.all([
-            fetch(url).then(r => r.json()),
-            fetch('/api/watch-progress').then(r => r.json())
-        ])
-        .then(([filesData, progressData]) => {
-            if (filesData.success) {
-                watchProgress = progressData.success ? progressData.progress : {};
-                renderFileModalList(filesData.files || [], filesData.folders || [], filesData.parent_path);
-            } else {
-                showNotification(filesData.error || 'Failed to load files', 'error');
-            }
-        })
-        .catch(error => {
-            console.error('Failed to load files for modal:', error);
-            showNotification('Failed to load files', 'error');
-        })
-        .finally(() => {
-            fileModalLoading.style.display = 'none';
-        });
-    }
-
-    function closeFileModalFn() {
-        fileModal.style.display = 'none';
-        selectedFiles.clear();
-        // Refresh the local files grid in case deletions happened
-        loadLocalFiles();
-    }
-
-    function renderFileModalList(files, folders, parentPath) {
-        // For the file modal, show subfolders (navigate into them) and files
-        const hasFiles = files && files.length > 0;
-        const hasFolders = folders && folders.length > 0;
-
-        if (!hasFiles && !hasFolders) {
-            fileModalEmpty.style.display = 'block';
-            fileModalList.style.display = 'none';
-            return;
-        }
-
-        fileModalList.innerHTML = '';
-        fileModalList.style.display = 'block';
-        fileModalEmpty.style.display = 'none';
-
-        // Render subfolders (navigable)
-        if (hasFolders) {
-            folders.forEach(folder => {
-                const item = document.createElement('div');
-                item.className = 'file-modal-item';
-                item.style.cursor = 'pointer';
-                item.innerHTML = `
-                    <div class="file-icon" style="color: #ed8936;">
-                        <i class="fas fa-folder"></i>
-                    </div>
-                    <div class="file-info">
-                        <div class="file-name">${escapeHtmlFB(folder.name)}</div>
-                        <div class="file-meta">${folder.video_count} video${folder.video_count !== 1 ? 's' : ''}</div>
-                    </div>
-                    <div style="color: var(--text-tertiary);"><i class="fas fa-chevron-right"></i></div>
-                `;
-                item.addEventListener('click', () => {
-                    fileModalTitle.textContent = folder.name;
-                    currentFileModalFolder = folder.path;
-                    selectedFiles.clear();
-                    fileModalSelectAll.checked = false;
-                    updateFileModalSelectionCount();
-
-                    fileModalLoading.style.display = 'flex';
-                    fileModalList.style.display = 'none';
-                    fileModalEmpty.style.display = 'none';
-
-                    let url = `/api/files?path=${encodeURIComponent(folder.path)}`;
-                    Promise.all([
-                        fetch(url).then(r => r.json()),
-                        fetch('/api/watch-progress').then(r => r.json())
-                    ]).then(([fd, pd]) => {
-                        if (fd.success) {
-                            watchProgress = pd.success ? pd.progress : {};
-                            renderFileModalList(fd.files || [], fd.folders || [], fd.parent_path);
-                        }
-                    }).finally(() => {
-                        fileModalLoading.style.display = 'none';
-                    });
-                });
-                fileModalList.appendChild(item);
-            });
-        }
-
-        // Render files with checkboxes
-        if (hasFiles) {
-            files.forEach(file => {
-                const item = document.createElement('div');
-                item.className = 'file-modal-item';
-
-                const extension = file.name.split('.').pop().toLowerCase();
-                let iconClass = 'fas fa-video';
-                if (['mkv', 'avi'].includes(extension)) {
-                    iconClass = 'fas fa-film';
-                }
-
-                // Watch progress
-                const progress = watchProgress[file.path] || null;
-                let progressHtml = '';
-
-                if (progress) {
-                    const percentage = progress.percentage || 0;
-                    const isWatched = percentage > 95;
-
-                    if (isWatched) {
-                        progressHtml = `
-                            <div class="file-progress">
-                                <span class="file-progress-watched"><i class="fas fa-check-circle"></i> Watched</span>
-                            </div>
-                        `;
-                    } else if (percentage > 0) {
-                        progressHtml = `
-                            <div class="file-progress">
-                                <div class="file-progress-bar">
-                                    <div class="file-progress-fill" style="width: ${percentage}%"></div>
-                                </div>
-                                <span class="file-progress-text">${Math.round(percentage)}%</span>
-                            </div>
-                        `;
-                    }
-                }
-
-                item.innerHTML = `
-                    <input type="checkbox" class="file-checkbox" data-path="${escapeHtmlFB(file.path)}">
-                    <div class="file-icon">
-                        <i class="${iconClass}"></i>
-                    </div>
-                    <div class="file-info">
-                        <div class="file-name">${escapeHtmlFB(file.name)}</div>
-                        <div class="file-meta">
-                            <span class="file-size">${file.size_human}</span>
-                            <span class="file-date">${file.modified_human}</span>
-                        </div>
-                        ${progressHtml}
-                    </div>
-                    <div class="file-actions">
-                        ${(progress && progress.percentage > 5 && progress.percentage < 95)
-                            ? `<button class="file-action-btn continue-btn" title="Resume from ${Math.round(progress.percentage)}%"><i class="fas fa-redo"></i></button>`
-                            : ''}
-                        <button class="file-action-btn stream-btn" title="${(progress && progress.percentage > 5 && progress.percentage < 95) ? 'Play from beginning' : 'Stream in browser'}">
-                            <i class="fas fa-play"></i>
-                        </button>
-                        <button class="file-action-btn cast-file-btn" title="Cast to Chromecast">
-                            <i class="fas fa-tv"></i>
-                        </button>
-                    </div>
-                `;
-
-                // Checkbox change
-                const checkbox = item.querySelector('.file-checkbox');
-                checkbox.addEventListener('change', () => {
-                    if (checkbox.checked) {
-                        selectedFiles.add(file.path);
-                    } else {
-                        selectedFiles.delete(file.path);
-                    }
-                    updateFileModalSelectionCount();
-                });
-
-                // Continue (resume) button
-                const continueBtn = item.querySelector('.continue-btn');
-                if (continueBtn) {
-                    continueBtn.addEventListener('click', () => {
-                        streamFile(file, progress.current_time);
-                    });
-                }
-
-                // Stream button (always from beginning when there's also a continue btn)
-                const streamBtn = item.querySelector('.stream-btn');
-                streamBtn.addEventListener('click', () => {
-                    const startTime = (progress && progress.percentage > 0 && progress.percentage < 95 && !continueBtn)
-                        ? progress.current_time : 0;
-                    streamFile(file, startTime);
-                });
-
-                // Cast button
-                const castBtn = item.querySelector('.cast-file-btn');
-                castBtn.addEventListener('click', () => {
-                    openCastModalForFile(file);
-                });
-
-                fileModalList.appendChild(item);
-            });
-        }
-    }
-
-    function updateFileModalSelection() {
-        const checkboxes = fileModalList.querySelectorAll('.file-checkbox');
-        selectedFiles.clear();
-        checkboxes.forEach(cb => {
-            if (cb.checked) {
-                selectedFiles.add(cb.dataset.path);
-            }
-        });
-        updateFileModalSelectionCount();
-    }
-
-    function updateFileModalSelectionCount() {
-        const count = selectedFiles.size;
-        fileModalSelectedCount.textContent = `${count} selected`;
-        fileModalDeleteSelected.style.display = count > 0 ? 'inline-flex' : 'none';
-    }
-
-    function deleteSelectedFiles() {
-        if (selectedFiles.size === 0) return;
-        if (!confirm(`Delete ${selectedFiles.size} selected file(s)?`)) return;
-
-        const deletions = Array.from(selectedFiles).map(path =>
-            fetch('/api/files/delete', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ path })
-            }).then(r => r.json())
-        );
-
-        Promise.all(deletions)
-            .then(results => {
-                const successCount = results.filter(r => r.success).length;
-                showNotification(`${successCount} file(s) deleted`, 'success');
-                selectedFiles.clear();
-                fileModalSelectAll.checked = false;
-                updateFileModalSelectionCount();
-                // Reload the file modal content
-                openFileModal(fileModalTitle.textContent, currentFileModalFolder);
-            })
-            .catch(error => {
-                console.error('Delete error:', error);
-                showNotification('Failed to delete some files', 'error');
-            });
     }
 
     // ========================================

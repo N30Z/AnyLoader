@@ -89,6 +89,30 @@ def get_links(url: str) -> list[dict]:
     ...
 ```
 
+### Optional interface
+
+These functions are called by the API routes when present. Implement them
+if the site supports the corresponding feature.
+
+```python
+def get_episodes(content_url: str) -> dict:
+    """
+    Scrape the full episode/season tree (for series) or movie metadata (for movies).
+    Called by GET /api/episodes.
+    Returns a dict with keys: episodes, movies, description, available_languages.
+    """
+    ...
+
+
+def get_popular() -> dict:
+    """
+    Fetch the popular/new content lists from the site's homepage.
+    Called by GET /api/popular-new-<site>.
+    Returns {"popular": [...], "new": [...]}.
+    """
+    ...
+```
+
 ### Return formats
 
 **`search()` result dict** — one entry per result card:
@@ -111,6 +135,50 @@ def get_links(url: str) -> list[dict]:
     "hoster": str,          # domain of the hoster, e.g. "voe.sx" or "doodstream.com"
     "url": str,             # absolute URL to the hoster page, e.g. "https://voe.sx/abc123"
     "language": str | None, # "de-dub", "en-sub", "de-sub", or None if unknown
+}
+```
+
+**`get_episodes()` return dict**:
+
+```python
+{
+    "episodes": {           # keyed by season number string, e.g. "1", "2"
+        "1": [
+            {
+                "season": int,
+                "episode": int,
+                "url": str,         # absolute URL to the episode page
+                "title": str,       # episode title or "Episode N"
+                "local_path": None, # always None; app.py fills this in post-processing
+            },
+            ...
+        ],
+    },
+    "movies": [             # for movie-only sites; empty list for series sites
+        {
+            "movie": int,   # film number (1-based)
+            "url": str,
+            "title": str,
+            "local_path": None,
+        },
+    ],
+    "description": str,     # series/movie synopsis, empty string if unavailable
+    "available_languages": list[str],  # e.g. ["German Dub", "English Sub"]
+}
+```
+
+**`get_popular()` return dict**:
+
+```python
+{
+    "popular": [
+        {"title": str, "cover": str | None, "url": str, "site": str},
+        ...
+    ],
+    "new": [
+        {"title": str, "cover": str | None, "url": str, "site": str},
+        ...
+    ],
 }
 ```
 
