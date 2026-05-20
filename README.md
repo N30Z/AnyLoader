@@ -7,23 +7,26 @@ A self-hosted download manager and streaming aggregator for anime, series, and m
 ## Features
 
 - **Multi-provider search** — AniWorld.to, S.to, Movie4k.sx, Filmpalast.to
-- **Episode tree** — browse series → season → episode with bulk-select
-- **Parallel downloads** — chunked HTTP and HLS (via yt-dlp / ffmpeg fallback)
+- **Episode tree** — browse series → season → episode with bulk-select per season or whole series
+- **Parallel downloads** — chunked HTTP and HLS (yt-dlp → ffmpeg → pure-Python fallback chain)
 - **Download queue** — real-time progress, speed, ETA polling; cancel or restart entries
-- **Watch progress** — resume from where you left off, in-browser playback
+- **Watch progress** — resume from where you left off, in-browser playback with Range support
 - **File browser** — browse and delete downloaded files from the UI
-- **Homepage grids** — popular and new content from each provider on load
+- **Homepage grids** — popular and new content from each provider on load (24 h cache)
 - **Dark / light theme** — 7 accent color presets plus custom hex
 - **Desktop layout** — full-featured UI served at `/`
-- **Mobile layout** — native app-style Netflix redesign served at `/mobile_v2`; auto-redirect for smartphones
+- **Mobile layout** — native app-style Netflix redesign served at `/mobile_v2`; auto-redirects smartphones
 - **Subscriptions** — per-series auto-download with new-episode notifications
+- **Hot-reload** — add site or extractor modules without restarting the server
 
 ---
 
 ## Requirements
 
 - Python 3.11+
-- `yt-dlp` and/or `ffmpeg` on `PATH` for HLS streams (optional but recommended)
+- `ffmpeg` on `PATH` for HLS streams (optional but recommended; used as fallback after yt-dlp)
+
+All Python dependencies — including `yt-dlp` — are installed automatically via `pip install -r requirements.txt`.
 
 ---
 
@@ -42,6 +45,8 @@ source .venv/bin/activate
 
 pip install -r requirements.txt
 ```
+
+> **Note:** Install `ffmpeg` separately from your system package manager (`apt`, `brew`, `choco`, etc.) if you want HLS fallback support.
 
 ---
 
@@ -184,7 +189,7 @@ Unknown hosters encountered during downloads are logged to `data/unknown_provide
 
 ## Configuration
 
-All settings are stored in `data/preferences.json` and editable via the UI at `/preferences`.
+All settings are stored in `data/preferences.json` and editable via the UI preferences panel.
 
 | Key | Default | Description |
 |-----|---------|-------------|
@@ -193,6 +198,8 @@ All settings are stored in `data/preferences.json` and editable via the UI at `/
 | `preferred_hoster` | `""` | Hoster domain substring to try first |
 | `chunks` | `10` | Parallel download chunks (HTTP range requests) |
 | `theme` | `"dark"` | `"dark"` or `"light"` |
-| `accent_color` | `"purple"` | One of: purple, blue, green, orange, red, pink, cyan, custom |
+| `accent_color` | `"purple"` | One of: `purple`, `blue`, `green`, `orange`, `red`, `pink`, `cyan`, `custom` |
+| `custom_accent_hex` | `""` | Hex color used when `accent_color` is `"custom"` |
 | `animations_enabled` | `true` | Background particle animations |
 | `plex_enabled` | `false` | Show Plex watchlist button |
+| `plex_token` | `""` | Plex authentication token (set via OAuth flow in UI) |
