@@ -415,14 +415,23 @@ return response.json();
             if (!data) return;
             if (data.success) {
                 displaySearchResults(data.results);
+                if ((!data.results || data.results.length === 0) && selectedSites.includes('s.to')) {
+                    showNotification('No results. If s.to was unreachable, a Cloudflare challenge may be blocking it — open s.to in your browser to solve it, then retry.', 'warning');
+                }
             } else {
-                showNotification(data.error || 'Search failed', 'error');
+                const stoHint = selectedSites.includes('s.to')
+                    ? ' s.to may be blocked by a Cloudflare challenge.'
+                    : '';
+                showNotification((data.error || 'Search failed') + stoHint, 'error');
                 showEmptyState();
             }
         })
         .catch(error => {
             console.error('Search error:', error);
-            showNotification('Search failed. Please try again.', 'error');
+            const stoHint = selectedSites.includes('s.to')
+                ? ' If s.to was involved, a Cloudflare challenge may be the cause.'
+                : '';
+            showNotification('Search failed. Please try again.' + stoHint, 'error');
             showEmptyState();
         })
         .finally(() => {
@@ -2237,6 +2246,7 @@ return response.json();
 
     function _providerFetch(apiUrl, popularGrid, newGrid, loadingEl, contentEl, btnId, force) {
         const cacheKey = btnId.replace('refresh-', '');
+        const isSto = btnId === 'refresh-sto';
 
         // Serve from cache when not forced and cache is fresh
         if (!force) {
@@ -2249,6 +2259,26 @@ return response.json();
             }
         }
 
+        function showProviderError() {
+            if (!contentEl) return;
+            const msg = isSto
+                ? `<div class="provider-error-state">
+                       <i class="fas fa-shield-alt"></i>
+                       <p>s.to could not be loaded.<br>
+                          A <strong>Cloudflare challenge</strong> may be blocking requests.
+                       </p>
+                       <a href="https://s.to" target="_blank" rel="noopener" class="provider-error-link">
+                           <i class="fas fa-external-link-alt"></i> Open s.to to solve it
+                       </a>
+                   </div>`
+                : `<div class="provider-error-state">
+                       <i class="fas fa-exclamation-circle"></i>
+                       <p>Failed to load content. Try refreshing.</p>
+                   </div>`;
+            contentEl.innerHTML = msg;
+            contentEl.style.display = 'block';
+        }
+
         if (force) apiUrl += '?force=true';
         if (loadingEl) loadingEl.style.display = 'flex';
         if (contentEl) contentEl.style.display = 'none';
@@ -2257,14 +2287,14 @@ return response.json();
         fetch(apiUrl)
             .then(response => response.json())
             .then(data => {
-                if (!data || !data.success) return;
+                if (!data || !data.success) { showProviderError(); return; }
                 _cacheSet(cacheKey, { popular: data.popular || [], new: data.new || [] });
                 displayProviderContent(data.popular || [], data.new || [], popularGrid, newGrid);
             })
-            .catch(error => console.error('Error loading', apiUrl, error))
+            .catch(error => { console.error('Error loading', apiUrl, error); showProviderError(); })
             .finally(() => {
                 if (loadingEl) loadingEl.style.display = 'none';
-                if (contentEl) contentEl.style.display = 'block';
+                if (contentEl && contentEl.innerHTML === '') contentEl.style.display = 'block';
                 if (btn) { btn.disabled = false; btn.querySelector('i').classList.remove('fa-spin'); }
             });
     }
@@ -2735,6 +2765,10 @@ function showNotification(message, type = 'info') {
         case 'error':
             notification.style.background = '#f56565';
             break;
+        case 'warning':
+            notification.style.background = '#ed8936';
+            notification.style.maxWidth = '380px';
+            break;
         default:
             notification.style.background = '#4299e1';
     }
@@ -2742,7 +2776,8 @@ function showNotification(message, type = 'info') {
     // Add to page
     document.body.appendChild(notification);
 
-    // Remove after 3 seconds
+    // Longer messages stay visible longer (min 3s, +50ms per extra char over 60)
+    const delay = Math.max(3000, 3000 + (message.length - 60) * 50);
     setTimeout(() => {
         notification.style.animation = 'slideOut 0.3s ease-in';
         setTimeout(() => {
@@ -2750,7 +2785,7 @@ function showNotification(message, type = 'info') {
                 notification.parentNode.removeChild(notification);
             }
         }, 300);
-    }, 3000);
+    }, delay);
 }
 
 // Expose showNotification as window.showMessage for use in included templates
