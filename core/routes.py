@@ -26,6 +26,18 @@ import sites.aniworld as _site_aniworld
 import sites.s_to as _site_sto
 import sites.movie4k as _site_movie4k
 import sites.filmpalast as _site_filmpalast
+try:
+    import sites.kinoger as _site_kinoger
+except ImportError:
+    _site_kinoger = None
+try:
+    import sites.megakino as _site_megakino
+except ImportError:
+    _site_megakino = None
+try:
+    import sites.moflix as _site_moflix
+except ImportError:
+    _site_moflix = None
 
 logger = logging.getLogger(__name__)
 
@@ -298,6 +310,80 @@ def _human_size(n: int) -> str:
     return f"{n:.1f} PB"
 
 
+# ── helpers: multi-source episode fetching & merging ─────────────────────────
+
+def _fetch_episodes_multi(sources: list[dict]) -> list[dict]:
+    """
+    Call get_episodes() for each source in parallel.
+    Returns list of {"site": str, "data": dict} for sources that succeeded.
+    """
+    import concurrent.futures
+
+    def _fetch_one(src: dict):
+        src_url = src.get("url", "").strip()
+        if not src_url:
+            return None
+        mod = get_site_module_for_url(src_url)
+        if not mod or not hasattr(mod, "get_episodes"):
+            return None
+        try:
+            data = mod.get_episodes(src_url)
+            if data.get("episodes") or data.get("movies"):
+                return {"site": src.get("site", ""), "data": data}
+        except Exception as exc:
+            logger.debug("get_episodes failed for %s: %s", src_url, exc)
+        return None
+
+    results = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(sources)) as ex:
+        for r in ex.map(_fetch_one, sources):
+            if r is not None:
+                results.append(r)
+    return results
+
+
+def _merge_episode_trees(source_data: list[dict]) -> dict:
+    """
+    Merge episode trees from multiple sources into one dict.
+    Episodes with the same (season, episode_number) are merged; the primary
+    URL is kept at ep["url"] and all source URLs collected in ep["all_urls"].
+    """
+    merged: dict[tuple, dict] = {}  # (season, episode) → ep dict
+    best_description = ""
+    languages: set[str] = set()
+
+    for src in source_data:
+        site = src["site"]
+        data = src["data"]
+
+        if not best_description:
+            best_description = data.get("description", "")
+
+        for lang in data.get("available_languages", []):
+            languages.add(lang)
+
+        for season_str, eps in data.get("episodes", {}).items():
+            for ep in eps:
+                key = (int(ep.get("season", 0)), int(ep.get("episode", 0)))
+                if key not in merged:
+                    ep_copy = dict(ep)
+                    ep_copy["all_urls"] = [{"site": site, "url": ep["url"]}]
+                    merged[key] = ep_copy
+                else:
+                    merged[key]["all_urls"].append({"site": site, "url": ep["url"]})
+
+    episodes: dict[str, list] = {}
+    for (season, ep_num), ep in sorted(merged.items()):
+        episodes.setdefault(str(season), []).append(ep)
+
+    return {
+        "episodes": episodes,
+        "movies": [],
+        "description": best_description,
+        "available_languages": sorted(languages),
+    }
+
+
 # ── route registration ────────────────────────────────────────────────────────
 
 def register_routes(app) -> None:
@@ -393,16 +479,22 @@ def register_routes(app) -> None:
         body = request.get_json(force=True, silent=True) or {}
         series_url = (body.get("series_url") or "").strip()
         folder_path = body.get("folder_path")
+        # sources: [{"site": "...", "url": "..."}, ...] from merged search results
+        sources: list[dict] = body.get("sources") or []
+
+        # Build a unified sources list: explicit sources OR fall back to series_url
+        if not sources and series_url:
+            sources = [{"url": series_url, "site": ""}]
 
         # Local-only mode: no URL provided — try subscription lookup first, else scan folder
-        if not series_url and folder_path:
+        if not sources and folder_path:
             folder_name = Path(folder_path).name
             with _subs_lock:
                 subs = _load_subs()
             sub = next((s for s in subs if s.get("title", "").lower() == folder_name.lower()), None)
             if sub:
+                sources = [{"url": sub["series_url"], "site": sub.get("site", "")}]
                 series_url = sub["series_url"]
-                # Fall through to online fetch below, folder_path still set for local matching
             else:
                 try:
                     data = _scan_folder_episodes(folder_path)
@@ -410,33 +502,37 @@ def register_routes(app) -> None:
                 except Exception as exc:
                     return jsonify({"success": False, "error": str(exc)})
 
-        if not series_url:
+        if not sources:
             return jsonify({"success": False, "error": "No URL provided"})
 
-        mod = get_site_module_for_url(series_url)
-        if not mod or not hasattr(mod, "get_episodes"):
-            return jsonify({"success": False, "error": "No episode scraper available for this URL"})
+        # Primary URL for folder-matching fallback
+        primary_url = series_url or sources[0].get("url", "")
 
         try:
-            data = mod.get_episodes(series_url)
+            # Fetch episodes from each source in parallel
+            source_data = _fetch_episodes_multi(sources)
+
+            if not source_data:
+                return jsonify({"success": False, "error": "No episode scraper available for this URL"})
+
+            # Merge episode trees from all sources
+            data = _merge_episode_trees(source_data)
+
             prefs = _load_prefs()
             download_dir = prefs.get("download_dir", "downloads")
 
-            # Determine the local series folder
             if folder_path:
                 series_base = folder_path
             else:
-                anime_title = series_url.rstrip("/").split("/")[-1].replace("-", " ").title()
+                anime_title = primary_url.rstrip("/").split("/")[-1].replace("-", " ").title()
                 series_base = str(Path(download_dir) / "Series" / anime_title)
 
-            # Mark episodes as local if a matching file exists on disk
             for eps in data["episodes"].values():
                 for ep in eps:
                     local = _find_local_file(series_base, ep["season"], ep["episode"])
                     ep["local"] = bool(local)
                     ep["local_path"] = local
 
-            # Mark movies as local if a matching file exists in the Movies folder
             for movie in data.get("movies", []):
                 local = _find_local_movie(download_dir, movie.get("title", ""))
                 movie["local"] = bool(local)

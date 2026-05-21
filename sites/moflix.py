@@ -1,0 +1,212 @@
+"""
+Site module for moflix-stream.xyz (clean JSON API).
+
+API base: https://moflix-stream.xyz/api/v1/
+
+Key endpoints used:
+  GET /search/{query}?loader=searchPage
+      → {results: [{id, name, type, poster, is_series, year, ...}]}
+
+  GET /titles/{id}?loader=titlePage
+      → {title: {is_series, seasons_count, ...},
+         seasons: {data: [{id, number, episodes_count}]},
+         episodes: {data: [{id, name, season_number, episode_number, ...}]}}
+
+  GET /titles/{id}/seasons/{s}/episodes/{e}?loader=episodePage
+      → {episode: {id, name, season_number, episode_number,
+                   videos: [{id, src, language, quality, ...}]}}
+
+Episode URLs are stored as:
+  https://moflix-stream.xyz/api/v1/titles/{id}/seasons/{s}/episodes/{e}
+
+`get_links()` fetches that API URL and maps episode.videos → hoster links.
+Known hosters include veev.to (existing extractor) and moflix.rpmplay.xyz /
+moflix.upns.xyz (yt-dlp fallback).
+"""
+
+import re
+import requests
+from urllib.parse import quote, urlparse
+
+NAME = "moflix-stream.xyz"
+BASE_URL = "https://moflix-stream.xyz"
+_API = f"{BASE_URL}/api/v1"
+
+_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+    "Accept": "application/json, text/plain, */*",
+    "Referer": BASE_URL + "/",
+}
+
+# Map moflix language codes → AnyLoader language codes
+_LANG_MAP = {
+    "de": "de-dub",
+    "en": "en-sub",
+    "de-sub": "de-sub",
+}
+
+
+def search(query: str) -> list[dict]:
+    try:
+        resp = requests.get(
+            f"{_API}/search/{quote(query)}?loader=searchPage",
+            headers=_HEADERS,
+            timeout=12,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+
+        results = []
+        seen: set[int] = set()
+        for item in data.get("results", []):
+            title_id = item.get("id")
+            if not title_id or title_id in seen:
+                continue
+            seen.add(title_id)
+
+            name = item.get("name", "")
+            if not name:
+                continue
+
+            slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+            url = f"{BASE_URL}/titles/{title_id}/{slug}"
+
+            cover = item.get("poster") or item.get("backdrop") or None
+            year = None
+            rd = item.get("release_date", "")
+            if rd and len(rd) >= 4:
+                year = rd[:4]
+
+            media_type = "series" if item.get("is_series") else "movie"
+
+            results.append({
+                "title": name,
+                "url": url,
+                "type": media_type,
+                "site": NAME,
+                "cover": cover,
+                "year": year,
+            })
+
+        return results
+    except Exception:
+        return []
+
+
+def get_links(url: str) -> list[dict]:
+    """
+    url must be a moflix episode API URL:
+      https://moflix-stream.xyz/api/v1/titles/{id}/seasons/{s}/episodes/{e}
+    Returns hoster links from episode.videos.
+    """
+    try:
+        # Ensure it's the API form; convert SPA form if needed
+        if "/api/v1/" not in url:
+            url = _spa_to_api(url)
+        if not url:
+            return []
+
+        resp = requests.get(
+            url + "?loader=episodePage",
+            headers=_HEADERS,
+            timeout=15,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+
+        episode = data.get("episode", {})
+        videos = episode.get("videos", [])
+
+        links = []
+        seen: set[str] = set()
+        for v in videos:
+            src = v.get("src", "").strip()
+            if not src or src in seen:
+                continue
+            seen.add(src)
+            lang_raw = v.get("language", "de")
+            language = _LANG_MAP.get(lang_raw, "de-dub")
+            domain = urlparse(src).netloc.lstrip("www.")
+            links.append({"hoster": domain, "url": src, "language": language})
+
+        return links
+    except Exception:
+        return []
+
+
+def get_episodes(series_url: str) -> dict:
+    """
+    series_url: https://moflix-stream.xyz/titles/{id}/{slug}
+    Fetches the title page and builds the episode tree from the episodes list.
+    Per-episode API calls are deferred to get_links() time.
+    """
+    try:
+        title_id = _extract_title_id(series_url)
+        if not title_id:
+            return {"episodes": {}, "movies": [], "description": "", "available_languages": []}
+
+        resp = requests.get(
+            f"{_API}/titles/{title_id}?loader=titlePage",
+            headers=_HEADERS,
+            timeout=15,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+
+        title_data = data.get("title", {})
+        description = title_data.get("description", "").strip()
+
+        # Collect all episodes from paginated list (page 1 usually enough for series ≤50 eps/season)
+        ep_list = data.get("episodes", {})
+        all_eps = ep_list.get("data", []) if isinstance(ep_list, dict) else []
+
+        if not all_eps:
+            return {"episodes": {}, "movies": [], "description": description, "available_languages": []}
+
+        episodes: dict[str, list] = {}
+        for ep in all_eps:
+            s = ep.get("season_number")
+            e = ep.get("episode_number")
+            if s is None or e is None:
+                continue
+            ep_api_url = f"{_API}/titles/{title_id}/seasons/{s}/episodes/{e}"
+            ep_dict = {
+                "season": s,
+                "episode": e,
+                "url": ep_api_url,
+                "title": ep.get("name", f"Episode {e}"),
+                "local_path": None,
+            }
+            episodes.setdefault(str(s), []).append(ep_dict)
+
+        # Sort each season's episodes by episode number
+        for eps in episodes.values():
+            eps.sort(key=lambda x: x["episode"])
+
+        return {
+            "episodes": episodes,
+            "movies": [],
+            "description": description,
+            "available_languages": ["German Dub"],
+        }
+    except Exception:
+        return {"episodes": {}, "movies": [], "description": "", "available_languages": []}
+
+
+# ── helpers ───────────────────────────────────────────────────────────────────
+
+def _extract_title_id(url: str) -> int | None:
+    """Extract numeric title ID from any moflix URL form."""
+    m = re.search(r'/titles/(\d+)', url)
+    return int(m.group(1)) if m else None
+
+
+def _spa_to_api(url: str) -> str:
+    """
+    Convert SPA episode URL to API URL:
+      /titles/32844/from/season/1/episode/1  →  /api/v1/titles/32844/seasons/1/episodes/1
+    """
+    m = re.search(r'/titles/(\d+)/[^/]+/season/(\d+)/episode/(\d+)', url)
+    if m:
+        return f"{_API}/titles/{m.group(1)}/seasons/{m.group(2)}/episodes/{m.group(3)}"
+    return ""

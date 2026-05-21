@@ -457,6 +457,20 @@ return response.json();
         showResultsSection();
     }
 
+    function abbreviateSite(site) {
+        if (!site) return '';
+        const map = {
+            'aniworld.to':       'AniWorld',
+            's.to':              'S.to',
+            'kinoger.com':       'Kinoger',
+            'megakino4.org':     'MegaKino',
+            'moflix-stream.xyz': 'Moflix',
+            'movie4k.sx':        'Movie4K',
+            'filmpalast.to':     'Filmpalast',
+        };
+        return map[site] || site.split('.')[0].replace(/-/g, '').slice(0, 10);
+    }
+
     function createAnimeCard(anime) {
         const card = document.createElement('div');
         card.className = 'anime-card';
@@ -489,23 +503,44 @@ return response.json();
             coverStyle = `style="background-image: url('${coverUrl}')"`;
         }
 
+        // Build source hints
+        const sources = (anime.sources && anime.sources.length > 0)
+            ? anime.sources
+            : [{ site: anime.site, url: anime.url }];
+        const sourceCount = sources.length;
+
+        // Top-right badge: number of sources (only when more than one)
+        const countBadgeHtml = sourceCount > 1
+            ? `<div class="card-source-count">${sourceCount} Sites</div>`
+            : '';
+
+        // Bottom pills: one chip per site
+        const pillsHtml = sources
+            .map(s => `<span class="card-source-badge">${escapeHtml(abbreviateSite(s.site))}</span>`)
+            .join('');
+        const badgesHtml = pillsHtml
+            ? `<div class="card-source-badges">${pillsHtml}</div>`
+            : '';
+
         card.innerHTML = `
+            ${countBadgeHtml}
             <div class="anime-card-background" ${coverStyle}></div>
             <div class="anime-card-content">
                 <div class="anime-title">${escapeHtml(anime.title)}</div>
+                ${badgesHtml}
             </div>
         `;
 
         // Make the entire card clickable to open download modal
         const episodeLabel = (anime.type === 'movie' || anime.is_movie) ? 'Movie' : 'Series';
         card.addEventListener('click', () => {
-            showDownloadModal(anime.title, episodeLabel, anime.url, anime.cover);
+            showDownloadModal(anime.title, episodeLabel, anime.url, anime.cover, undefined, anime.sources);
         });
 
         return card;
     }
 
-    function showDownloadModal(animeTitle, episodeTitle, episodeUrl, coverUrl, folderPath) {
+    function showDownloadModal(animeTitle, episodeTitle, episodeUrl, coverUrl, folderPath, sources) {
         // Detect site from URL
         let detectedSite = 'aniworld.to'; // default
         const url = episodeUrl || '';
@@ -524,6 +559,7 @@ return response.json();
             site: detectedSite,
             cover: coverUrl || '',
             folderPath: folderPath || '',
+            sources: sources || [],
             downloadPath: '/Downloads'
         };
 
@@ -583,6 +619,9 @@ return response.json();
         const reqBody = { series_url: episodeUrl };
         if (folderPath) {
             reqBody.folder_path = folderPath;
+        }
+        if (sources && sources.length > 1) {
+            reqBody.sources = sources;
         }
 
         // Fetch episodes and watch progress in parallel
@@ -1609,7 +1648,11 @@ return response.json();
                 const [season, episode] = episodeKey.split('-').map(Number);
                 const episodeData = availableEpisodes[season]?.find(ep => ep.season === season && ep.episode === episode);
                 if (episodeData) {
-                    selectedEpisodesList.push({ url: episodeData.url, season: episodeData.season, episode: episodeData.episode });
+                    const epEntry = { url: episodeData.url, season: episodeData.season, episode: episodeData.episode };
+                    if (episodeData.all_urls && episodeData.all_urls.length > 1) {
+                        epEntry.all_urls = episodeData.all_urls;
+                    }
+                    selectedEpisodesList.push(epEntry);
                 }
             }
         });

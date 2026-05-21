@@ -1,13 +1,22 @@
 """
-Searches all loaded site modules in parallel and returns a flat, combined result list.
+Searches all loaded site modules in parallel and returns a combined result list.
+Results for the same title across multiple sites are merged into a single card
+with a `sources` array listing every site that matched.
 
 Expected by the frontend:
   POST /api/search  { "query": "...", "sites": ["aniworld.to", ...] }
-  → { "success": true, "results": [ { title, url, type, site, cover, year }, ... ] }
+  → { "success": true, "results": [ { title, url, type, site, cover, year, sources }, ... ] }
+
+Each result's `sources` field:
+  [{"site": "aniworld.to", "url": "https://..."}, {"site": "s.to", "url": "..."}, ...]
+
+`url` and `site` are kept at the top level for backward compatibility and point
+to the first (primary) source.
 
 The "sites" filter is optional — if omitted or empty, all modules are queried.
 """
 
+import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from core.module_loader import get_all_site_modules, get_site_module
@@ -16,7 +25,7 @@ from core.cover_downloader import enrich_results
 
 def search(query: str, sites: list[str] | None = None) -> list[dict]:
     """
-    Search across site modules in parallel.
+    Search across site modules in parallel, then merge results by title.
 
     Args:
         query: The search term entered by the user.
@@ -24,8 +33,10 @@ def search(query: str, sites: list[str] | None = None) -> list[dict]:
                Pass None or an empty list to search all loaded modules.
 
     Returns:
-        Flat list of result dicts, each containing at minimum:
-        title, url, type, site, cover, year.
+        Flat list of result dicts.  Each has at minimum:
+        title, url, type, site, cover, year, sources.
+        Results from multiple sites with the same normalised title are merged
+        into a single entry; `sources` lists every site URL for that title.
     """
     if sites:
         modules = [m for name in sites if (m := get_site_module(name)) is not None]
@@ -35,13 +46,14 @@ def search(query: str, sites: list[str] | None = None) -> list[dict]:
     if not modules:
         return []
 
-    results: list[dict] = []
+    raw: list[dict] = []
     with ThreadPoolExecutor(max_workers=len(modules)) as executor:
         futures = {executor.submit(_safe_search, mod, query): mod for mod in modules}
         for future in as_completed(futures):
-            results.extend(future.result())
+            raw.extend(future.result())
 
-    return enrich_results(results)
+    merged = _merge_by_title(raw)
+    return enrich_results(merged)
 
 
 def _safe_search(module, query: str) -> list[dict]:
@@ -49,3 +61,53 @@ def _safe_search(module, query: str) -> list[dict]:
         return module.search(query) or []
     except Exception:
         return []
+
+
+# ── title normalisation & merging ─────────────────────────────────────────────
+
+def _normalise(title: str) -> str:
+    """
+    Return a canonical key for deduplication.
+    Strips punctuation, year suffixes, and collapses whitespace.
+    """
+    t = title.lower()
+    t = re.sub(r'\s*\(\d{4}\)\s*', ' ', t)  # remove (year)
+    t = re.sub(r'[^a-z0-9\s]', '', t)
+    t = re.sub(r'\s+', ' ', t).strip()
+    return t
+
+
+def _merge_by_title(results: list[dict]) -> list[dict]:
+    """
+    Group results by normalised title.  Within each group the first result
+    becomes the primary (its `url` / `site` / `cover` are kept at top level),
+    and all site URLs are collected into `sources`.
+    """
+    groups: dict[str, dict] = {}
+    order: list[str] = []  # preserves first-seen order
+
+    for r in results:
+        key = _normalise(r.get("title", ""))
+        if not key:
+            continue
+
+        source_entry = {"site": r.get("site", ""), "url": r.get("url", "")}
+
+        if key not in groups:
+            groups[key] = dict(r)
+            groups[key]["sources"] = [source_entry]
+            order.append(key)
+        else:
+            existing = groups[key]
+            # Avoid duplicate sources for the same site
+            existing_sites = {s["site"] for s in existing["sources"]}
+            if source_entry["site"] not in existing_sites:
+                existing["sources"].append(source_entry)
+            # Upgrade cover if the primary result has none
+            if not existing.get("cover") and r.get("cover"):
+                existing["cover"] = r["cover"]
+            # Upgrade year if missing
+            if not existing.get("year") and r.get("year"):
+                existing["year"] = r["year"]
+
+    return [groups[k] for k in order]

@@ -62,7 +62,8 @@ def enqueue(
     Queue one download per episode dict.  Returns the list of assigned download IDs.
 
     Args:
-        episodes:      List of dicts with at least "url", optionally "season" and "episode".
+        episodes:      List of dicts with at least "url", optionally "season",
+                       "episode", and "all_urls" (list of {site, url} for multi-source).
         anime_title:   Display title used for grouping in the frontend.
         language:      Preferred language code ("de-dub", "en-sub", "de-sub").
         preferences:   Dict with at least "download_dir" and optionally
@@ -74,7 +75,8 @@ def enqueue(
         url = ep["url"]
         season = ep.get("season")
         episode = ep.get("episode")
-        entry = _make_entry(url, anime_title, language, season, episode)
+        all_urls = ep.get("all_urls")  # list of {site, url} or None
+        entry = _make_entry(url, anime_title, language, season, episode, all_urls)
         with _lock:
             _queue[entry["id"]] = entry
         start_delay = i * 6 if stagger else 0
@@ -150,12 +152,14 @@ def get_entry(download_id: str) -> dict | None:
 # ── internal helpers ──────────────────────────────────────────────────────────
 
 def _make_entry(url: str, anime_title: str, language: str | None,
-                season: int | None = None, episode: int | None = None) -> dict:
+                season: int | None = None, episode: int | None = None,
+                all_urls: list | None = None) -> dict:
     return {
         "id": str(uuid.uuid4()),
         "anime_title": anime_title,
         "title": anime_title,
         "url": url,
+        "all_urls": all_urls,  # [{site, url}, ...] for multi-source episodes
         "language": language,
         "season": season,
         "episode": episode,
@@ -225,41 +229,62 @@ def _worker(download_id: str, url: str, language: str | None, preferences: dict,
             return
 
     try:
-        # 1 — resolve site module from URL domain
-        site = get_site_module_for_url(url)
-        if not site:
-            msg = f"No site module for domain: {urlparse(url).netloc}"
-            logger.error("Download %s failed: %s", download_id[:8], msg)
-            _set(download_id, status="error", error=msg)
-            return
+        # Determine all episode source URLs (primary + additional from merged sources)
+        with _lock:
+            entry = _queue.get(download_id, {})
+            all_url_entries = entry.get("all_urls") or [{"url": url}]
 
-        # 2 — fetch hoster links from the episode/movie page
+        # 1 — collect hoster links from ALL source URLs
         _set(download_id, status="fetching_links")
-        links: list[dict] = site.get_links(url)
-        if not links:
-            msg = "No hoster links found on page"
-            logger.error("Download %s failed: %s  url=%s", download_id[:8], msg, url)
-            _set(download_id, status="error", error=msg)
-            return
+        links: list[dict] = []
+        seen_hoster_urls: set[str] = set()
 
-        # 3 — apply language filter (fall back to all if none match)
+        for src in all_url_entries:
+            src_url = src.get("url", url) if isinstance(src, dict) else src
+            site = get_site_module_for_url(src_url)
+            if not site:
+                continue
+            try:
+                for link in (site.get_links(src_url) or []):
+                    hoster_url = link.get("url", "")
+                    if hoster_url and hoster_url not in seen_hoster_urls:
+                        seen_hoster_urls.add(hoster_url)
+                        links.append(link)
+            except Exception as exc:
+                logger.debug("get_links failed for %s: %s", src_url, exc)
+
+        if not links:
+            # Last-ditch: try the primary URL alone even without a registered module
+            site = get_site_module_for_url(url)
+            if site:
+                links = site.get_links(url) or []
+            if not links:
+                msg = "No hoster links found on page"
+                logger.error("Download %s failed: %s  url=%s", download_id[:8], msg, url)
+                _set(download_id, status="error", error=msg)
+                return
+
+        # 2 — apply language filter (fall back to all if none match)
         if language:
             preferred = [l for l in links if l.get("language") == language]
             links = preferred or links
 
-        # 4 — sort preferred hoster first
+        # 3 — sort preferred hoster first
         preferred_hoster = preferences.get("preferred_hoster", "").lower()
         if preferred_hoster:
             links.sort(key=lambda l: (0 if preferred_hoster in l.get("hoster", "") else 1))
 
-        # 5 — try each link until an extractor succeeds
+        # 4 — try each link: known extractor first, then yt-dlp fallback
         direct_url: str | None = None
+        unknown_links: list[dict] = []
+
         for link in links:
             if _is_cancelled(download_id):
                 return
             hoster_url = link.get("url", "")
             extractor = get_extractor_for_url(hoster_url)
             if not extractor:
+                unknown_links.append(link)
                 log_unknown_provider(hoster_url)
                 continue
             _set(download_id, status="extracting")
@@ -267,16 +292,41 @@ def _worker(download_id: str, url: str, language: str | None, preferences: dict,
             if direct_url:
                 break
 
+        if _is_cancelled(download_id):
+            return
+
+        # 5 — if no extractor succeeded, try yt-dlp directly on each unknown hoster URL
+        if not direct_url and unknown_links:
+            _set(download_id, status="downloading")
+            for link in unknown_links:
+                if _is_cancelled(download_id):
+                    return
+                hoster_url = link.get("url", "")
+                if not hoster_url:
+                    continue
+                logger.info("Download %s: trying yt-dlp on unknown hoster %s",
+                            download_id[:8], urlparse(hoster_url).netloc)
+                dest = _make_dest_path(download_id, preferences)
+                if _try_ytdlp(download_id, hoster_url, dest, preferences):
+                    with _lock:
+                        if _queue.get(download_id, {}).get("status") == "completed":
+                            return
+            # Check once more if yt-dlp completed it
+            with _lock:
+                if _queue.get(download_id, {}).get("status") == "completed":
+                    return
+            msg = "No extractor could resolve a media URL"
+            logger.error("Download %s failed: %s  url=%s", download_id[:8], msg, url)
+            _set(download_id, status="error", error=msg)
+            return
+
         if not direct_url:
             msg = "No extractor could resolve a media URL"
             logger.error("Download %s failed: %s  url=%s", download_id[:8], msg, url)
             _set(download_id, status="error", error=msg)
             return
 
-        if _is_cancelled(download_id):
-            return
-
-        # 6 — download
+        # 6 — download the resolved direct URL
         _set(download_id, status="downloading")
         _download_file(download_id, direct_url, preferences)
 
@@ -284,6 +334,26 @@ def _worker(download_id: str, url: str, language: str | None, preferences: dict,
         error_msg = str(exc)
         logger.error("Download %s failed: %s\n%s", download_id[:8], error_msg, traceback.format_exc())
         _set(download_id, status="error", error=error_msg)
+
+
+def _make_dest_path(download_id: str, preferences: dict) -> Path:
+    """Construct the destination path for a download from its queue entry."""
+    base_dir = Path(preferences.get("download_dir", "downloads"))
+    with _lock:
+        entry = _queue.get(download_id, {})
+        title = entry.get("anime_title", download_id)
+        season = entry.get("season")
+        episode = entry.get("episode")
+    safe_title = re.sub(r'[<>:"/\\|?*]', "_", title)
+    is_series = season is not None and episode is not None
+    if is_series:
+        dest_dir = base_dir / "Series" / safe_title
+        filename_base = f"S{season:02d}E{episode:02d}"
+    else:
+        dest_dir = base_dir / "Movies"
+        filename_base = safe_title
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    return dest_dir / f"{filename_base}.mp4"
 
 
 # ── download helpers ──────────────────────────────────────────────────────────
