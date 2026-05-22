@@ -4,6 +4,22 @@ A self-hosted download manager and streaming aggregator for anime, series, and m
 
 ---
 
+## Table of Contents
+
+- [Features](#features)
+- [Requirements](#requirements)
+- [Installation](#installation)
+- [Running](#running)
+- [Project Structure](#project-structure)
+- [API Reference](#api-reference)
+- [CLI](#cli)
+- [Adding a Site Module](#adding-a-site-module)
+- [Adding an Extractor](#adding-an-extractor)
+- [Configuration](#configuration)
+- [Logging](#logging)
+
+---
+
 ## Features
 
 - **Multi-provider search** — AniWorld.to, S.to, Movie4k.sx, Filmpalast.to, Aether.mom, KinoGer.com, MegaKino4.org, Moflix-Stream.xyz
@@ -57,6 +73,7 @@ Then open [http://localhost:5000](http://localhost:5000) in your browser.
 | URL | Interface |
 |-----|-----------|
 | `http://localhost:5000/` | V3 React UI (default) |
+| `http://localhost:5000/v3` | V3 React UI (alias) |
 | `http://localhost:5000/legacy` | Original desktop UI |
 | `http://localhost:5000/mobile_v2` | Mobile layout |
 
@@ -242,7 +259,7 @@ A starter template is at `extractors/template.md`.
 
 ## Configuration
 
-All settings are stored in `data/preferences.json` and editable via the UI at `/preferences`.
+All settings are stored in `data/preferences.json` and editable via the UI.
 
 | Key | Default | Description |
 |-----|---------|-------------|
