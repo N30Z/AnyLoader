@@ -1,0 +1,833 @@
+/* V3 screens (part 2): file browser + subscriptions + preferences.
+   Uses v3 tokens + V3Nav from earlier scripts (classic-script scope).
+*/
+
+/* Sample data ---------------------------------------------------- */
+const LIBRARY = { series: [], movies: [], episodes: [] };
+
+const SUBSCRIPTIONS = [];
+
+const PREFS = {
+  general:    { downloadPath: "~/Downloads/AnyLoader", autoStart: true, animations: false },
+  downloads:  { chunks: 10, defaultLang: "de-dub", preferredHoster: "VOE", retries: 3 },
+  providers:  { aniworld: true, sto: true, movie4k: true, filmpalast: true },
+  appearance: { theme: "dark", density: "comfortable", accent: "moss" },
+};
+
+/* ---------------------------------------------------------------- */
+/* File browser                                                     */
+/* ---------------------------------------------------------------- */
+function V3FileBrowser({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQueue = () => {} }) {
+  const [tab, setTab]            = React.useState("series");
+  const [activeSeries, setActive] = React.useState("ls1");
+  const series = LIBRARY.series.find(s => s.id === activeSeries) || LIBRARY.series[0];
+
+  return (
+    <div style={{
+      width: "100%", height: "100%", background: v3.bg, color: v3.text,
+      fontFamily: "Geist, sans-serif", display: "flex", flexDirection: "column",
+      overflow: "hidden", position: "relative",
+    }}>
+      <V3Nav active="files" onNavigate={onNavigate} />
+
+      <div style={{ padding: "8px 56px 0", flexShrink: 0, display: "flex", alignItems: "baseline", gap: 14 }}>
+        <h1 style={{ fontFamily: "Geist, sans-serif", fontSize: 28, fontWeight: 600, letterSpacing: "-0.025em", margin: 0 }}>
+          Library
+        </h1>
+        <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 11, color: v3.textMute, letterSpacing: "0.04em" }}>
+          {LIBRARY.series.length} series · {LIBRARY.movies.length} films · {STATS.size} on disk
+        </span>
+        <div style={{ flex: 1 }}></div>
+        <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10.5, color: v3.textMute }}>
+          {PREFS.general.downloadPath}
+        </span>
+      </div>
+
+      {/* Tabs */}
+      <div style={{
+        padding: "20px 56px 0", display: "flex", gap: 4, flexShrink: 0,
+        borderBottom: `1px solid ${v3.borderSoft}`, marginTop: 18,
+      }}>
+        {[
+          { l: "Series",  k: "series",   n: LIBRARY.series.length, icon: "tv"   },
+          { l: "Films",   k: "movies",   n: LIBRARY.movies.length, icon: "film" },
+          { l: "Unsorted", k: "unsorted", n: 3,                    icon: "folder" },
+        ].map(t => {
+          const active = tab === t.k;
+          return (
+            <button key={t.k} onClick={() => setTab(t.k)} style={{
+              background: "transparent", border: "none", padding: "12px 4px",
+              fontFamily: "Geist, sans-serif", fontSize: 13, fontWeight: active ? 600 : 400,
+              color: active ? v3.text : v3.textDim, cursor: "pointer",
+              borderBottom: active ? `2px solid ${v3.text}` : "2px solid transparent",
+              marginBottom: -1, display: "flex", alignItems: "center", gap: 8,
+            }}>
+              <Icon name={t.icon} size={13} />
+              {t.l}
+              <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, color: v3.textMute, fontWeight: 400 }}>
+                {t.n}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Body — two-pane: series list / current series episodes; OR movies grid */}
+      <div style={{ flex: 1, overflow: "hidden", display: "flex" }}>
+        {tab === "movies" ? (
+          <div style={{ flex: 1, overflow: "auto", padding: "24px 56px 96px" }}>
+            {LIBRARY.movies.length === 0 ? (
+              <div style={{ padding: "60px 0", textAlign: "center", fontFamily: "Geist, sans-serif", fontSize: 14, color: v3.textMute }}>
+                No films on disk yet.
+              </div>
+            ) : (
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(6, 1fr)", gap: "24px 18px" }}>
+                {LIBRARY.movies.map(mv => (
+                  <div key={mv.id} onClick={() => onOpenSeries({
+                    id: mv.id, title: mv.title, kind: "movie",
+                    hue: mv.hue, year: mv.year || "",
+                    langs: mv.langs || ["de-dub", "en-sub"],
+                    hosters: mv.hosters || ["VOE"],
+                    site: mv.site || "",
+                    url: mv.url || "", match: 1,
+                  })} style={{ cursor: "pointer" }}>
+                    <MediaCover title={mv.title} hue={mv.hue} kind="movie" />
+                    <div style={{ marginTop: 8, fontFamily: "Geist, sans-serif", fontWeight: 500, fontSize: 12.5, color: v3.text, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {mv.title}
+                    </div>
+                    <div style={{ marginTop: 2, fontFamily: "'Geist Mono', monospace", fontSize: 10, color: v3.textMute }}>
+                      {mv.duration || ""} · {mv.size} · {mv.modified}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : tab === "unsorted" ? (
+          <div style={{ flex: 1, overflow: "auto", padding: "40px 56px", fontFamily: "Geist, sans-serif", fontSize: 14, color: v3.textMute, textAlign: "center" }}>
+            Unsorted files appear here when a download lands without a matched series.
+          </div>
+        ) : (
+          <React.Fragment>
+            {/* Left rail — series list */}
+            <div style={{
+              width: 360, flexShrink: 0, borderRight: `1px solid ${v3.borderSoft}`,
+              overflow: "auto", padding: "16px 0",
+            }}>
+          {LIBRARY.series.map(sr => {
+            const sel = sr.id === activeSeries;
+            return (
+              <button key={sr.id} onClick={() => setActive(sr.id)} style={{
+                width: "100%", display: "flex", gap: 12, padding: "10px 24px 10px 56px",
+                background: sel ? v3.bgRaised : "transparent", border: "none", cursor: "pointer",
+                textAlign: "left", borderLeft: sel ? `2px solid ${v3.text}` : "2px solid transparent",
+                color: v3.text, alignItems: "center",
+              }}>
+                <MediaCover title={sr.title} hue={sr.hue} kind={sr.kind} width={36} />
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{
+                    fontFamily: "Geist, sans-serif", fontSize: 12.5, fontWeight: 500,
+                    overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+                  }}>{sr.title}</div>
+                  <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, color: v3.textMute, marginTop: 2 }}>
+                    {sr.episodes} ep · {sr.size}
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Right pane — episodes for current series */}
+        <div style={{ flex: 1, overflow: "auto", padding: "20px 56px 96px" }}>
+          <div style={{ display: "flex", gap: 20, marginBottom: 24 }}>
+            <MediaCover title={series.title} hue={series.hue} kind={series.kind} width={120} />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, letterSpacing: "0.14em", textTransform: "uppercase", color: v3.textMute, marginBottom: 8 }}>
+                Series · {series.kind}
+              </div>
+              <h2 style={{ fontFamily: "Geist, sans-serif", fontSize: 24, fontWeight: 600, letterSpacing: "-0.025em", margin: 0, marginBottom: 8 }}>
+                {series.title}
+              </h2>
+              <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 11, color: v3.textDim, marginBottom: 16 }}>
+                {series.episodes} episodes · {series.size} · updated {series.modified}
+              </div>
+              <div style={{ display: "flex", gap: 8 }}>
+                <button style={{
+                  background: v3.text, color: v3.bg, border: "none",
+                  padding: "8px 16px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 12.5, fontWeight: 600,
+                  display: "flex", alignItems: "center", gap: 6, cursor: "pointer",
+                }}>
+                  <Icon name="play" size={12} /> Resume
+                </button>
+                <button onClick={() => onOpenSeries({
+                  id: series.id, title: series.title, kind: series.kind || "series",
+                  hue: series.hue, langs: series.langs || ["de-dub", "en-sub", "de-sub"],
+                  hosters: series.hosters || ["VOE", "Vidoza"], match: 1,
+                  url: series.url || series.series_url || "",
+                  site: series.site || "", year: series.year || "",
+                })} style={{
+                  background: "transparent", border: `1px solid ${v3.borderSoft}`, color: v3.textDim,
+                  padding: "8px 14px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 12.5,
+                  display: "flex", alignItems: "center", gap: 6, cursor: "pointer",
+                }}>
+                  <Icon name="download" size={12} /> Find more episodes
+                </button>
+                <button style={{
+                  background: "transparent", border: `1px solid ${v3.borderSoft}`, color: v3.textDim,
+                  padding: "8px 14px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 12.5,
+                  display: "flex", alignItems: "center", gap: 6, cursor: "pointer",
+                }}>
+                  <Icon name="star" size={12} /> Subscribe
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Episodes table */}
+          <div style={{
+            border: `1px solid ${v3.borderSoft}`, borderRadius: 8, overflow: "hidden",
+          }}>
+            <div style={{
+              display: "grid", gridTemplateColumns: "48px 1fr 90px 90px 130px 80px",
+              padding: "10px 16px", background: v3.bgInset,
+              fontFamily: "'Geist Mono', monospace", fontSize: 10, color: v3.textMute,
+              textTransform: "uppercase", letterSpacing: "0.08em",
+              borderBottom: `1px solid ${v3.borderSoft}`,
+            }}>
+              <span>#</span>
+              <span>Title</span>
+              <span>Runtime</span>
+              <span>Size</span>
+              <span>Modified</span>
+              <span style={{ textAlign: "right" }}>Actions</span>
+            </div>
+            {LIBRARY.episodes.map(ep => (
+              <div key={ep.n} style={{
+                display: "grid", gridTemplateColumns: "48px 1fr 90px 90px 130px 80px",
+                alignItems: "center", padding: "10px 16px",
+                borderBottom: `1px solid ${v3.borderSoft}40`,
+                fontFamily: "Geist, sans-serif", fontSize: 12.5, color: v3.text,
+              }}>
+                <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10.5, color: v3.textMute }}>
+                  E{String(ep.n).padStart(2, "0")}
+                </span>
+                <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  {ep.title}
+                  {ep.watched && (
+                    <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 9, color: v3.textMute, textTransform: "uppercase", letterSpacing: "0.08em" }}>
+                      watched
+                    </span>
+                  )}
+                </span>
+                <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 11, color: v3.textDim }}>{ep.runtime}</span>
+                <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 11, color: v3.textDim }}>{ep.size}</span>
+                <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 11, color: v3.textMute }}>{ep.modified}</span>
+                <span style={{ display: "flex", justifyContent: "flex-end", gap: 4 }}>
+                  <button style={{ background: "transparent", border: "none", color: v3.textDim, cursor: "pointer", padding: 4 }}>
+                    <Icon name="play" size={12} />
+                  </button>
+                  <button style={{ background: "transparent", border: "none", color: v3.textDim, cursor: "pointer", padding: 4 }}>
+                    <Icon name="more" size={12} />
+                  </button>
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+          </React.Fragment>
+        )}
+      </div>
+
+      <V3QueuePillFloating onClick={onOpenQueue} />
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------- */
+/* Subscriptions                                                    */
+/* ---------------------------------------------------------------- */
+function V3Subscriptions({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQueue = () => {} }) {
+  return (
+    <div style={{
+      width: "100%", height: "100%", background: v3.bg, color: v3.text,
+      fontFamily: "Geist, sans-serif", display: "flex", flexDirection: "column",
+      overflow: "hidden", position: "relative",
+    }}>
+      <V3Nav active="subs" onNavigate={onNavigate} />
+
+      <div style={{ padding: "8px 56px 0", flexShrink: 0, display: "flex", alignItems: "baseline", gap: 14 }}>
+        <h1 style={{ fontFamily: "Geist, sans-serif", fontSize: 28, fontWeight: 600, letterSpacing: "-0.025em", margin: 0 }}>
+          Subscriptions
+        </h1>
+        <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 11, color: v3.textMute, letterSpacing: "0.04em" }}>
+          {SUBSCRIPTIONS.length} active · auto-checked every 6 h
+        </span>
+        <div style={{ flex: 1 }}></div>
+        <button style={{
+          background: "transparent", border: `1px solid ${v3.borderSoft}`, color: v3.textDim,
+          padding: "7px 14px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 12.5,
+          cursor: "pointer", display: "flex", alignItems: "center", gap: 6,
+        }}>
+          <Icon name="bell" size={12} /> Check now
+        </button>
+      </div>
+
+      <div style={{
+        padding: "0 56px", display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 10,
+        marginTop: 28, flexShrink: 0,
+      }}>
+        {[
+          { l: "Active",          v: SUBSCRIPTIONS.length },
+          { l: "Auto-downloading", v: SUBSCRIPTIONS.filter(s => s.auto).length, accent: true },
+          { l: "Notify only",     v: SUBSCRIPTIONS.filter(s => s.notify && !s.auto).length },
+          { l: "Missed checks",   v: SUBSCRIPTIONS.reduce((a, s) => a + s.missed, 0) },
+        ].map((s, i) => (
+          <div key={s.l} style={{
+            padding: "16px 18px",
+            background: v3.bgRaised, border: `1px solid ${v3.borderSoft}`, borderRadius: 8,
+          }}>
+            <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 9.5, color: v3.textMute, textTransform: "uppercase", letterSpacing: "0.1em" }}>
+              {s.l}
+            </div>
+            <div style={{
+              fontFamily: "Geist, sans-serif", fontSize: 30, fontWeight: 600,
+              letterSpacing: "-0.025em", marginTop: 6,
+              color: s.accent ? v3.active : v3.text,
+            }}>{s.v}</div>
+          </div>
+        ))}
+      </div>
+
+      {/* Sub list */}
+      <div style={{ flex: 1, overflow: "auto", padding: "28px 56px 96px" }}>
+        <div style={{
+          border: `1px solid ${v3.borderSoft}`, borderRadius: 8, overflow: "hidden",
+          background: v3.bgRaised,
+        }}>
+          {SUBSCRIPTIONS.map((s, i) => (
+            <div key={s.id} onClick={() => onOpenSeries({
+              id: s.id, title: s.title, kind: s.kind || "series", site: s.site,
+              hue: s.hue, year: s.year || "", langs: s.langs || ["de-dub", "en-sub", "de-sub"],
+              hosters: s.hosters || ["VOE", "Vidoza"], match: 1,
+              url: s.series_url || s.url || "",
+            })} style={{
+              display: "flex", alignItems: "center", gap: 16,
+              padding: "16px 20px", cursor: "pointer",
+              borderTop: i > 0 ? `1px solid ${v3.borderSoft}` : "none",
+              transition: "background 0.12s",
+            }} onMouseEnter={e => e.currentTarget.style.background = v3.bgInset}
+               onMouseLeave={e => e.currentTarget.style.background = "transparent"}>
+              <MediaCover title={s.title} hue={s.hue} kind={s.kind} width={50} />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontFamily: "Geist, sans-serif", fontSize: 14, fontWeight: 600, color: v3.text }}>
+                  {s.title}
+                </div>
+                <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10.5, color: v3.textMute, marginTop: 3, display: "flex", gap: 12 }}>
+                  <span>{s.site}</span>
+                  <span>Last: {s.latest}</span>
+                </div>
+              </div>
+
+              {/* Options */}
+              <div onClick={e => e.stopPropagation()} style={{ display: "flex", alignItems: "center", gap: 10, fontFamily: "Geist, sans-serif", fontSize: 11.5 }}>
+                <label style={{ display: "flex", alignItems: "center", gap: 6, color: s.auto ? v3.text : v3.textMute, cursor: "pointer" }}>
+                  <div style={{
+                    width: 26, height: 14, borderRadius: 10, background: s.auto ? v3.active : v3.borderSoft,
+                    position: "relative", transition: "background 0.15s",
+                  }}>
+                    <div style={{
+                      position: "absolute", top: 1, left: s.auto ? 13 : 1, width: 12, height: 12,
+                      borderRadius: "50%", background: "#fff", transition: "left 0.15s",
+                    }}></div>
+                  </div>
+                  Auto-download
+                </label>
+                <label style={{ display: "flex", alignItems: "center", gap: 6, color: s.notify ? v3.text : v3.textMute, cursor: "pointer" }}>
+                  <div style={{
+                    width: 26, height: 14, borderRadius: 10, background: s.notify ? v3.text : v3.borderSoft,
+                    position: "relative", transition: "background 0.15s",
+                  }}>
+                    <div style={{
+                      position: "absolute", top: 1, left: s.notify ? 13 : 1, width: 12, height: 12,
+                      borderRadius: "50%", background: s.notify ? v3.bg : "#fff", transition: "left 0.15s",
+                    }}></div>
+                  </div>
+                  Notify
+                </label>
+              </div>
+
+              <div style={{ width: 110, textAlign: "right" }}>
+                <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 9.5, color: v3.textMute, textTransform: "uppercase", letterSpacing: "0.08em" }}>
+                  Next check
+                </div>
+                <div style={{ fontFamily: "Geist, sans-serif", fontSize: 12, color: v3.text, marginTop: 2 }}>
+                  {s.next}
+                </div>
+              </div>
+
+              <button onClick={e => { e.stopPropagation(); onOpenSeries({
+                id: s.id, title: s.title, kind: s.kind || "series", site: s.site,
+                hue: s.hue, year: s.year || "", langs: s.langs || ["de-dub", "en-sub", "de-sub"],
+                hosters: s.hosters || ["VOE", "Vidoza"], match: 1,
+                url: s.series_url || s.url || "",
+              }); }} title="Open downloader" style={{
+                background: "transparent", border: `1px solid ${v3.borderSoft}`, color: v3.textDim,
+                padding: "6px 10px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 11.5,
+                cursor: "pointer", display: "flex", alignItems: "center", gap: 6,
+              }}>
+                <Icon name="download" size={11} /> Episodes
+              </button>
+              <button onClick={e => e.stopPropagation()} style={{ background: "transparent", border: "none", color: v3.textDim, cursor: "pointer", padding: 6 }}>
+                <Icon name="more" size={14} />
+              </button>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <V3QueuePillFloating onClick={onOpenQueue} />
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------- */
+/* Preferences                                                      */
+/* ---------------------------------------------------------------- */
+function V3Preferences({ onNavigate = () => {}, onOpenQueue = () => {}, liveProviders = null }) {
+  const [section, setSection] = React.useState("downloads");
+
+  const sections = [
+    { k: "general",    l: "General" },
+    { k: "downloads",  l: "Downloads" },
+    { k: "providers",  l: "Providers" },
+    { k: "appearance", l: "Appearance" },
+    { k: "about",      l: "About" },
+  ];
+
+  return (
+    <div style={{
+      width: "100%", height: "100%", background: v3.bg, color: v3.text,
+      fontFamily: "Geist, sans-serif", display: "flex", flexDirection: "column",
+      overflow: "hidden", position: "relative",
+    }}>
+      <V3Nav active="prefs" onNavigate={onNavigate} />
+
+      <div style={{ padding: "8px 56px 0", flexShrink: 0 }}>
+        <h1 style={{ fontFamily: "Geist, sans-serif", fontSize: 28, fontWeight: 600, letterSpacing: "-0.025em", margin: 0 }}>
+          Preferences
+        </h1>
+      </div>
+
+      <div style={{ flex: 1, overflow: "hidden", display: "flex", marginTop: 28 }}>
+        {/* Section nav */}
+        <div style={{ width: 220, flexShrink: 0, padding: "0 0 0 56px" }}>
+          {sections.map(s => {
+            const active = s.k === section;
+            return (
+              <button key={s.k} onClick={() => setSection(s.k)} style={{
+                display: "block", width: "100%", textAlign: "left",
+                background: "transparent", border: "none", padding: "9px 14px",
+                fontFamily: "Geist, sans-serif", fontSize: 13, fontWeight: active ? 600 : 400,
+                color: active ? v3.text : v3.textDim,
+                borderRadius: 5, cursor: "pointer",
+                background: active ? v3.bgRaised : "transparent",
+                marginBottom: 2,
+              }}>
+                {s.l}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Content */}
+        <div style={{ flex: 1, overflow: "auto", padding: "0 56px 96px 24px" }}>
+          {section === "downloads" && <V3PrefDownloads />}
+          {section === "general" && <V3PrefGeneral />}
+          {section === "providers" && <V3PrefProviders providers={liveProviders} />}
+          {section === "appearance" && <V3PrefAppearance />}
+          {section === "about" && <V3PrefAbout />}
+        </div>
+      </div>
+
+      <V3QueuePillFloating onClick={onOpenQueue} />
+    </div>
+  );
+}
+
+function PrefRow({ label, sub, children }) {
+  return (
+    <div style={{
+      display: "flex", alignItems: "center", padding: "18px 0",
+      borderBottom: `1px solid ${v3.borderSoft}`,
+    }}>
+      <div style={{ flex: 1, paddingRight: 24 }}>
+        <div style={{ fontFamily: "Geist, sans-serif", fontSize: 13.5, fontWeight: 500, color: v3.text }}>
+          {label}
+        </div>
+        {sub && (
+          <div style={{ fontFamily: "Geist, sans-serif", fontSize: 12, color: v3.textDim, marginTop: 4, lineHeight: 1.5, maxWidth: 480 }}>
+            {sub}
+          </div>
+        )}
+      </div>
+      <div>{children}</div>
+    </div>
+  );
+}
+
+const inputStyle = {
+  background: v3.bgRaised, border: `1px solid ${v3.borderSoft}`,
+  borderRadius: 5, padding: "8px 12px",
+  fontFamily: "Geist, sans-serif", fontSize: 12.5, color: v3.text,
+  outline: "none",
+};
+
+function Toggle({ on }) {
+  return (
+    <div style={{
+      width: 32, height: 18, borderRadius: 12, background: on ? v3.active : v3.borderSoft,
+      position: "relative", cursor: "pointer",
+    }}>
+      <div style={{
+        position: "absolute", top: 2, left: on ? 16 : 2, width: 14, height: 14,
+        borderRadius: "50%", background: "#fff", transition: "left 0.15s",
+      }}></div>
+    </div>
+  );
+}
+
+function V3PrefDownloads() {
+  const [path, setPath]       = React.useState(PREFS.general.downloadPath);
+  const [chunks, setChunks]   = React.useState(PREFS.downloads.chunks);
+  const [lang, setLang]       = React.useState(PREFS.downloads.defaultLang);
+  const [hoster, setHoster]   = React.useState(PREFS.downloads.preferredHoster);
+  const [retries, setRetries] = React.useState(PREFS.downloads.retries);
+  const [browseStatus, setBrowseStatus] = React.useState(null);
+
+  // Push changes to backend (debounced via simple effect)
+  const save = React.useCallback((updates) => {
+    if (window.api?.savePreferences) {
+      window.api.savePreferences(updates).catch(err => console.warn("[prefs] save:", err.message));
+    }
+  }, []);
+
+  const onBrowse = async () => {
+    setBrowseStatus("opening");
+    try {
+      if (!window.api?.browseFolder) throw new Error("backend offline");
+      const res = await window.api.browseFolder(path);
+      const next = res?.path || res?.selected_path || res?.directory;
+      if (next) { setPath(next); PREFS.general.downloadPath = next; save({ download_dir: next }); }
+      setBrowseStatus(null);
+    } catch (err) {
+      console.warn("[prefs] browse:", err.message);
+      // Fallback: inline prompt so the button still does something useful when offline.
+      const next = window.prompt("Download directory", path);
+      if (next) { setPath(next); PREFS.general.downloadPath = next; save({ download_dir: next }); }
+      setBrowseStatus(null);
+    }
+  };
+
+  return (
+    <div>
+      <SectionHeader title="Downloads" subtitle="How files are pulled, chunked, and routed." />
+      <PrefRow label="Download directory" sub="Where files land. Subfolders per series are created automatically.">
+        <div style={{ display: "flex", gap: 6 }}>
+          <input
+            value={path}
+            onChange={e => setPath(e.target.value)}
+            onBlur={() => { PREFS.general.downloadPath = path; save({ download_dir: path }); }}
+            style={{ ...inputStyle, width: 280 }}
+          />
+          <button onClick={onBrowse} disabled={browseStatus === "opening"} style={{
+            ...inputStyle, cursor: "pointer", padding: "8px 14px",
+            opacity: browseStatus === "opening" ? 0.6 : 1,
+          }}>
+            {browseStatus === "opening" ? "Opening…" : "Browse"}
+          </button>
+        </div>
+      </PrefRow>
+      <PrefRow label="Parallel chunks" sub="Number of simultaneous HTTP range requests per file. Higher is faster but heavier on the host.">
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <input type="range" min={1} max={32} value={chunks}
+            onChange={e => setChunks(+e.target.value)}
+            onMouseUp={() => { PREFS.downloads.chunks = chunks; save({ chunks }); }}
+            style={{ width: 180, accentColor: v3.text }} />
+          <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 12, color: v3.text, width: 28, textAlign: "right" }}>{chunks}</span>
+        </div>
+      </PrefRow>
+      <PrefRow label="Default language" sub="Pre-selected in the download modal. You can always override.">
+        <div style={{ display: "flex", gap: 6 }}>
+          {["de-dub", "en-sub", "de-sub"].map(l => (
+            <button key={l} onClick={() => { setLang(l); PREFS.downloads.defaultLang = l; save({ default_language: l }); }} style={{
+              background: l === lang ? v3.text : "transparent",
+              color: l === lang ? v3.bg : v3.text,
+              border: `1px solid ${l === lang ? v3.text : v3.borderSoft}`,
+              padding: "6px 12px", borderRadius: 5,
+              fontFamily: "'Geist Mono', monospace", fontSize: 11, fontWeight: 600,
+              letterSpacing: "0.06em", textTransform: "uppercase", cursor: "pointer",
+            }}>{l}</button>
+          ))}
+        </div>
+      </PrefRow>
+      <PrefRow label="Preferred hoster" sub="Tried first when multiple are available.">
+        <select value={hoster} onChange={e => { setHoster(e.target.value); PREFS.downloads.preferredHoster = e.target.value; save({ preferred_hoster: e.target.value }); }} style={{ ...inputStyle, width: 200 }}>
+          {["VOE", "Vidoza", "Doodstream", "Streamtape", "Filemoon", "Vidmoly"].map(h => <option key={h}>{h}</option>)}
+        </select>
+      </PrefRow>
+      <PrefRow label="Retry on failure" sub="Retries per file before marking as failed.">
+        <input type="number" value={retries} onChange={e => setRetries(+e.target.value)}
+          onBlur={() => { PREFS.downloads.retries = retries; save({ retries }); }}
+          style={{ ...inputStyle, width: 60, textAlign: "center" }} />
+      </PrefRow>
+    </div>
+  );
+}
+
+function V3PrefGeneral() {
+  return (
+    <div>
+      <SectionHeader title="General" />
+      <PrefRow label="Auto-start downloads" sub="When queueing new episodes, start immediately.">
+        <Toggle on={true} />
+      </PrefRow>
+      <PrefRow label="Background animations" sub="Decorative motion. Disabled by default for performance.">
+        <Toggle on={false} />
+      </PrefRow>
+      <PrefRow label="Auto-redirect mobile" sub="Smartphone visitors get the mobile layout automatically.">
+        <Toggle on={true} />
+      </PrefRow>
+    </div>
+  );
+}
+
+function V3PrefProviders({ providers: liveProviders = null }) {
+  // Default catalogue — overridden by `liveProviders` when backend responds.
+  const fallback = [
+    { l: "aniworld.to",   k: "aniworld",   desc: "Anime · 6,400+ titles · German dubs/subs" },
+    { l: "s.to",          k: "sto",        desc: "Series · German market" },
+    { l: "movie4k.sx",    k: "movie4k",    desc: "Movies · multilingual" },
+    { l: "filmpalast.to", k: "filmpalast", desc: "Movies · German" },
+  ];
+  const list = (liveProviders && liveProviders.length
+    ? liveProviders.map(p => ({
+        l: p.label || p.name || p.key,
+        k: p.key || p.name || p.label,
+        desc: p.description || p.tagline || p.url || "",
+      }))
+    : fallback
+  );
+
+  const [state, setState] = React.useState(() => {
+    const s = {};
+    list.forEach(p => { s[p.k] = PREFS.providers[p.k] ?? true; });
+    return s;
+  });
+
+  React.useEffect(() => {
+    // When live providers arrive, merge their enabled flags.
+    if (!liveProviders) return;
+    const next = { ...state };
+    liveProviders.forEach(p => {
+      const k = p.key || p.name || p.label;
+      if (p.enabled !== undefined) next[k] = !!p.enabled;
+    });
+    setState(next);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [liveProviders]);
+
+  const toggle = (k) => {
+    const next = { ...state, [k]: !state[k] };
+    setState(next);
+    PREFS.providers = { ...PREFS.providers, ...next };
+    if (window.api?.savePreferences) {
+      window.api.savePreferences({ providers: next })
+        .catch(err => console.warn("[prefs] save providers:", err.message));
+    }
+  };
+
+  return (
+    <div>
+      <SectionHeader title="Providers" subtitle={
+        liveProviders
+          ? `${list.length} site module${list.length === 1 ? "" : "s"} loaded. Toggle to include in search.`
+          : "Site modules picked up from /sites. Toggle to include in search."
+      } />
+      {list.length === 0 && (
+        <div style={{ padding: "24px 0", fontFamily: "Geist, sans-serif", fontSize: 13, color: v3.textMute }}>
+          No provider modules detected. Drop a Python module into <span style={{ fontFamily: "'Geist Mono', monospace" }}>/sites/</span> and restart.
+        </div>
+      )}
+      {list.map(p => (
+        <PrefRow key={p.k} label={p.l} sub={p.desc}>
+          <div onClick={() => toggle(p.k)} style={{ cursor: "pointer" }}>
+            <Toggle on={!!state[p.k]} />
+          </div>
+        </PrefRow>
+      ))}
+    </div>
+  );
+}
+
+/* Apply theme/density/accent to the document root so changes are visible. */
+const ACCENT_TOKENS = {
+  moss:  "oklch(0.78 0.16 142)",
+  amber: "oklch(0.78 0.16 70)",
+  sky:   "oklch(0.78 0.16 235)",
+  rose:  "oklch(0.78 0.16 18)",
+};
+function applyAppearance({ theme, density, accent }) {
+  const root = document.documentElement;
+  if (theme) {
+    root.setAttribute("data-theme", theme);
+    // Flip background for light theme (subtle — the V3 token palette stays dark for now,
+    // but the body background follows the preference so the choice is visible.)
+    if (theme === "light") {
+      document.body.style.background = "oklch(0.97 0.005 270)";
+      document.body.style.color = "oklch(0.18 0.006 270)";
+    } else if (theme === "dark") {
+      document.body.style.background = "oklch(0.135 0.005 270)";
+      document.body.style.color = "#fff";
+    } else {
+      const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+      document.body.style.background = prefersDark ? "oklch(0.135 0.005 270)" : "oklch(0.97 0.005 270)";
+      document.body.style.color = prefersDark ? "#fff" : "oklch(0.18 0.006 270)";
+    }
+  }
+  if (density) {
+    root.setAttribute("data-density", density);
+    root.style.setProperty("--row-pad", density === "compact" ? "6px" : "12px");
+  }
+  if (accent && ACCENT_TOKENS[accent]) {
+    v3.active = ACCENT_TOKENS[accent];
+    root.style.setProperty("--accent", ACCENT_TOKENS[accent]);
+  }
+}
+
+function V3PrefAppearance() {
+  const [theme, setTheme]     = React.useState(PREFS.appearance.theme);
+  const [density, setDensity] = React.useState(PREFS.appearance.density);
+  const [accent, setAccent]   = React.useState(PREFS.appearance.accent);
+
+  // Apply immediately on mount so the saved prefs are reflected.
+  React.useEffect(() => { applyAppearance({ theme, density, accent }); }, []); // eslint-disable-line
+
+  const save = (updates) => {
+    if (window.api?.savePreferences) {
+      window.api.savePreferences(updates).catch(err => console.warn("[prefs] save appearance:", err.message));
+    }
+  };
+
+  const onTheme = (k) => {
+    setTheme(k); PREFS.appearance.theme = k;
+    applyAppearance({ theme: k });
+    save({ theme: k });
+  };
+  const onDensity = (k) => {
+    setDensity(k); PREFS.appearance.density = k;
+    applyAppearance({ density: k });
+    save({ density: k });
+  };
+  const onAccent = (k) => {
+    setAccent(k); PREFS.appearance.accent = k;
+    applyAppearance({ accent: k });
+    save({ accent: k });
+  };
+
+  return (
+    <div>
+      <SectionHeader title="Appearance" />
+      <PrefRow label="Theme">
+        <div style={{ display: "flex", gap: 6 }}>
+          {[{ k: "light", l: "Light" }, { k: "dark", l: "Dark" }, { k: "auto", l: "System" }].map(t => {
+            const on = t.k === theme;
+            return (
+              <button key={t.k} onClick={() => onTheme(t.k)} style={{
+                background: on ? v3.text : "transparent",
+                color: on ? v3.bg : v3.text,
+                border: `1px solid ${on ? v3.text : v3.borderSoft}`,
+                padding: "6px 14px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 12, fontWeight: 500,
+                cursor: "pointer",
+              }}>{t.l}</button>
+            );
+          })}
+        </div>
+      </PrefRow>
+      <PrefRow label="Density">
+        <div style={{ display: "flex", gap: 6 }}>
+          {[{ k: "comfortable" }, { k: "compact" }].map(d => {
+            const on = d.k === density;
+            return (
+              <button key={d.k} onClick={() => onDensity(d.k)} style={{
+                background: on ? v3.text : "transparent",
+                color: on ? v3.bg : v3.text,
+                border: `1px solid ${on ? v3.text : v3.borderSoft}`,
+                padding: "6px 14px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 12, fontWeight: 500,
+                cursor: "pointer", textTransform: "capitalize",
+              }}>{d.k}</button>
+            );
+          })}
+        </div>
+      </PrefRow>
+      <PrefRow label="Accent color" sub="Reserved for active-download states only.">
+        <div style={{ display: "flex", gap: 6 }}>
+          {[
+            { k: "moss",   c: ACCENT_TOKENS.moss  },
+            { k: "amber",  c: ACCENT_TOKENS.amber },
+            { k: "sky",    c: ACCENT_TOKENS.sky   },
+            { k: "rose",   c: ACCENT_TOKENS.rose  },
+          ].map(a => {
+            const on = a.k === accent;
+            return (
+              <button key={a.k} onClick={() => onAccent(a.k)} title={a.k} style={{
+                width: 28, height: 28, borderRadius: "50%", background: a.c,
+                border: on ? `2px solid ${v3.text}` : `2px solid transparent`,
+                outline: on ? `1px solid ${v3.text}` : "none",
+                outlineOffset: 2, cursor: "pointer",
+              }} />
+            );
+          })}
+        </div>
+      </PrefRow>
+    </div>
+  );
+}
+
+function V3PrefAbout() {
+  return (
+    <div>
+      <SectionHeader title="About" />
+      <PrefRow label="Version">
+        <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 12, color: v3.text }}>AnyLoader v0.9.4</span>
+      </PrefRow>
+      <PrefRow label="Modules loaded">
+        <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 12, color: v3.text }}>4 sites · 11 extractors</span>
+      </PrefRow>
+      <PrefRow label="Repository">
+        <a href="#" style={{ fontFamily: "'Geist Mono', monospace", fontSize: 12, color: v3.textDim }}>github.com/N30Z/AnyLoader ↗</a>
+      </PrefRow>
+    </div>
+  );
+}
+
+function SectionHeader({ title, subtitle }) {
+  return (
+    <div style={{ marginBottom: 8 }}>
+      <h2 style={{ fontFamily: "Geist, sans-serif", fontSize: 18, fontWeight: 600, letterSpacing: "-0.02em", margin: 0 }}>
+        {title}
+      </h2>
+      {subtitle && (
+        <div style={{ fontFamily: "Geist, sans-serif", fontSize: 12.5, color: v3.textDim, marginTop: 4, lineHeight: 1.5, maxWidth: 560 }}>
+          {subtitle}
+        </div>
+      )}
+    </div>
+  );
+}
+
+Object.assign(window, {
+  V3FileBrowser, V3Subscriptions, V3Preferences,
+  applyAppearance, ACCENT_TOKENS,
+  LIBRARY, SUBSCRIPTIONS, PREFS,
+});

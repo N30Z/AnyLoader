@@ -3,14 +3,19 @@
   "accent_color": "red",
   "custom_accent_hex": "",
   "download_dir": "C:\\Users\\buttl\\Downloads\\Anyloader",
-  "default_language": "German Dub",
+  "default_language": "de-dub",
   "preferred_hoster": "",
   "chunks": 10,
-  "animations_enabled": true,
+  "animations_enabled": false,
   "plex_enabled": false,
   "plex_token": "",
   "max_concurrent_downloads": 3,
   "provider_timeout": null,
   "default_provider": "",
-  "custom_color": null
+  "custom_color": null,
+  "accent": "rose",
+  "density": "comfortable",
+  "providers": {
+    "undefined": true
+  }
 }

@@ -1,0 +1,390 @@
+/* v3-live.jsx — wraps the V3 screen components with live API data.
+ *
+ * Strategy: each Live* wrapper fetches what its screen needs, normalises the
+ * payload to match the screen's mock-data shape, mutates the global mock
+ * objects in place, and bumps a `key` to force re-render. This keeps the
+ * screens themselves untouched and lets them fall back to mock data if the
+ * backend isn't reachable.
+ *
+ * Globals exposed:
+ *   LiveV3HomePage, LiveV3SearchResults, LiveV3FileBrowser,
+ *   LiveV3Subscriptions, LiveV3Preferences, LiveV3MobileHomePage, …
+ *
+ * Backend endpoints used: see api.jsx.
+ */
+
+/* ── normalisers: API → screen shape ─────────────────────────────── */
+
+// pick a stable colour hue from a string so each title looks different
+function _hueFromTitle(t) {
+  let h = 0;
+  const s = t || "";
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+  return h % 360;
+}
+
+function _toItem(raw, kind) {
+  if (!raw) return null;
+  return {
+    id:     raw.url || raw.id || raw.title,
+    title:  raw.title || "Untitled",
+    url:    raw.url || "",
+    site:   raw.site || "",
+    year:   raw.year || "",
+    cover:  raw.cover || "",
+    meta:   raw.year ? `${kind === "movie" ? "Film" : "TV"} · ${raw.year}` : (kind === "movie" ? "Film" : "TV"),
+    hue:    _hueFromTitle(raw.title),
+    kind,
+    langs:  raw.langs || raw.languages || ["de-dub", "en-sub", "de-sub"],
+    hosters: raw.hosters || [],
+    match:  raw.match ?? 1,
+  };
+}
+
+function _toContinueWatching(progressMap) {
+  // progressMap: { "/abs/path/file.mp4": { current_time, duration, percentage } }
+  if (!progressMap) return null;
+  return Object.entries(progressMap)
+    .filter(([, p]) => p.percentage > 1 && p.percentage < 95)
+    .slice(0, 4)
+    .map(([file, p]) => {
+      const name = file.split(/[\\/]/).pop().replace(/\.[a-z0-9]+$/i, "");
+      // Try to extract SxxExx
+      const m = name.match(/S(\d+)E(\d+)/i);
+      const left = Math.max(0, Math.round((p.duration - p.current_time) / 60));
+      const sub = m ? `S${+m[1]} · E${+m[2]} · ${left} min left` : `${left} min left`;
+      return {
+        id: file,
+        title: name.replace(/[._]/g, " ").trim(),
+        sub,
+        progress: p.percentage / 100,
+        kind: "series",
+        hue: _hueFromTitle(name),
+      };
+    });
+}
+
+/* ── shared loader hook ──────────────────────────────────────────── */
+
+function useLiveData(fetcher, applyToGlobals, deps = []) {
+  const [tick, setTick] = React.useState(0);
+  const [status, setStatus] = React.useState({ loading: true, error: null });
+
+  React.useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const data = await fetcher();
+        if (cancelled) return;
+        applyToGlobals(data);
+        setStatus({ loading: false, error: null });
+        setTick(t => t + 1);
+      } catch (err) {
+        if (cancelled) return;
+        console.warn("[live]", err.message);
+        setStatus({ loading: false, error: err.message });
+      }
+    })();
+    return () => { cancelled = true; };
+  }, deps); // eslint-disable-line
+
+  return { tick, ...status };
+}
+
+/* ── Shared data fetch + normalisation helpers ───────────────────── */
+
+function _fetchHomeData() {
+  return Promise.all([
+    api.popularAniworld().catch(() => ({ popular: [], new: [] })),
+    api.popularSto().catch(()      => ({ popular: [], new: [] })),
+    api.popularMovie4k().catch(()  => ({ popular: [], new: [] })),
+    api.files().catch(()           => ({ series: [], movies: [] })),
+    api.mediaStats().catch(()      => null),
+    api.watchProgress().catch(()   => ({})),
+  ]);
+}
+
+function _applyHomeData([aw, sto, m4k, files, stats, wp]) {
+  if (aw.popular?.length)  window.SAMPLE_TITLES.anime  = aw.popular.slice(0, 8).map(x => _toItem(x, "anime"));
+  if (sto.popular?.length) window.SAMPLE_TITLES.series = sto.popular.slice(0, 8).map(x => _toItem(x, "series"));
+  if (m4k.popular?.length) window.SAMPLE_TITLES.movies = m4k.popular.slice(0, 8).map(x => _toItem(x, "movie"));
+  if (files && (files.series?.length || files.movies?.length)) _applyFilesData(files);
+  if (stats) {
+    window.STATS.series   = stats.series   ?? window.STATS.series;
+    window.STATS.episodes = stats.episodes ?? window.STATS.episodes;
+    window.STATS.size     = stats.size     ?? window.STATS.size;
+  }
+  const cw = _toContinueWatching(wp);
+  if (cw && cw.length) window.SAMPLE_TITLES.continueWatching = cw;
+}
+
+function _applyFilesData(data) {
+  if (data.series?.length) {
+    window.LIBRARY.series = data.series.map((s, i) => ({
+      id: s.path || `live-s-${i}`,
+      title: s.name,
+      episodes: s.video_count || 0,
+      size: "—",
+      hue: _hueFromTitle(s.name),
+      kind: "series",
+      modified: "—",
+    }));
+  }
+  if (data.movies?.length) {
+    window.LIBRARY.movies = data.movies.map((m, i) => ({
+      id: m.path || `live-m-${i}`,
+      title: m.name.replace(/\.[a-z0-9]+$/i, ""),
+      size: m.size ? `${(m.size / 1e9).toFixed(1)} GB` : "—",
+      hue: _hueFromTitle(m.name),
+      duration: "—",
+      modified: "—",
+    }));
+  }
+}
+
+function _applySubsData(data) {
+  const subs = data.subscriptions || [];
+  if (subs.length) {
+    window.SUBSCRIPTIONS = subs.map(s => ({
+      id: s.id,
+      title: s.title,
+      site: s.site || "",
+      hue: _hueFromTitle(s.title),
+      kind: "series",
+      auto: !!s.auto_download,
+      notify: !!s.notify,
+      next: s.last_checked ? "—" : "—",
+      latest: `${s.last_episode_count || 0} eps tracked`,
+      missed: 0,
+    }));
+  }
+}
+
+function _applyPrefsData(p) {
+  if (!p) return;
+  window.PREFS.general.downloadPath      = p.download_dir      || window.PREFS.general.downloadPath;
+  window.PREFS.general.animations        = !!p.animations_enabled;
+  window.PREFS.downloads.chunks          = p.chunks            ?? window.PREFS.downloads.chunks;
+  window.PREFS.downloads.defaultLang     = p.default_language  || window.PREFS.downloads.defaultLang;
+  window.PREFS.downloads.preferredHoster = p.preferred_hoster  || window.PREFS.downloads.preferredHoster;
+  window.PREFS.appearance.theme          = p.theme             || window.PREFS.appearance.theme;
+}
+
+/* ── Desktop live wrappers ───────────────────────────────────────── */
+
+function LiveV3HomePage(props) {
+  const live = useLiveData(_fetchHomeData, _applyHomeData);
+  return (
+    <React.Fragment>
+      <V3HomePage key={live.tick} {...props} />
+      {live.loading && <LiveBadge label="Loading library…" />}
+      {live.error   && <LiveBadge label="Mock data (backend offline)" tone="warn" />}
+    </React.Fragment>
+  );
+}
+
+function LiveV3SearchResults({ query, ...props }) {
+  const [results, setResults] = React.useState(null);
+  const [status, setStatus] = React.useState({ loading: true, error: null });
+
+  React.useEffect(() => {
+    let cancelled = false;
+    setStatus({ loading: true, error: null });
+    api.search(query)
+      .then(rs => {
+        if (cancelled) return;
+        const items = (rs || []).map((r, i) => {
+          const item = _toItem(r, r.type || "series");
+          item.id = item.id || `live-${i}`;
+          if (r.sources && r.sources.length) {
+            item.site = r.sources.map(s => s.site).join(", ");
+          }
+          return item;
+        });
+        if (items.length) window.SEARCH_RESULTS = items;
+        setResults(items);
+        setStatus({ loading: false, error: null });
+      })
+      .catch(err => {
+        if (cancelled) return;
+        console.warn("[live] search:", err.message);
+        setStatus({ loading: false, error: err.message });
+      });
+    return () => { cancelled = true; };
+  }, [query]);
+
+  return (
+    <React.Fragment>
+      <V3SearchResults key={`${query}-${results ? "live" : "mock"}`} query={query} {...props} />
+      {status.loading && <LiveBadge label={`Searching "${query}"…`} />}
+      {status.error   && <LiveBadge label="Mock data (backend offline)" tone="warn" />}
+    </React.Fragment>
+  );
+}
+
+function LiveV3FileBrowser(props) {
+  const live = useLiveData(() => api.files(), _applyFilesData);
+  return (
+    <React.Fragment>
+      <V3FileBrowser key={live.tick} {...props} />
+      {live.loading && <LiveBadge label="Loading files…" />}
+      {live.error   && <LiveBadge label="Mock data (backend offline)" tone="warn" />}
+    </React.Fragment>
+  );
+}
+
+function LiveV3Subscriptions(props) {
+  const live = useLiveData(() => api.subscriptions(), _applySubsData);
+  return (
+    <React.Fragment>
+      <V3Subscriptions key={live.tick} {...props} />
+      {live.loading && <LiveBadge label="Loading subscriptions…" />}
+      {live.error   && <LiveBadge label="Mock data (backend offline)" tone="warn" />}
+    </React.Fragment>
+  );
+}
+
+function LiveV3Preferences(props) {
+  const live = useLiveData(() => api.getPreferences(), _applyPrefsData);
+  return (
+    <React.Fragment>
+      <V3Preferences key={live.tick} {...props} />
+      {live.loading && <LiveBadge label="Loading preferences…" />}
+      {live.error   && <LiveBadge label="Mock data (backend offline)" tone="warn" />}
+    </React.Fragment>
+  );
+}
+
+/* ── Mobile live wrappers — same data, mobile components ────────── */
+
+function LiveV3MobileHomePage(props) {
+  const live = useLiveData(_fetchHomeData, _applyHomeData);
+  return (
+    <React.Fragment>
+      <V3MobileHomePage key={live.tick} {...props} />
+      {live.loading && <LiveBadge label="Loading library…" />}
+      {live.error   && <LiveBadge label="Mock data (backend offline)" tone="warn" />}
+    </React.Fragment>
+  );
+}
+
+function LiveV3MobileLibrary(props) {
+  const live = useLiveData(() => api.files(), _applyFilesData);
+  return (
+    <React.Fragment>
+      <V3MobileLibrary key={live.tick} {...props} />
+      {live.loading && <LiveBadge label="Loading files…" />}
+      {live.error   && <LiveBadge label="Mock data (backend offline)" tone="warn" />}
+    </React.Fragment>
+  );
+}
+
+function LiveV3MobileSubs(props) {
+  const live = useLiveData(() => api.subscriptions(), _applySubsData);
+  return (
+    <React.Fragment>
+      <V3MobileSubs key={live.tick} {...props} />
+      {live.loading && <LiveBadge label="Loading subscriptions…" />}
+      {live.error   && <LiveBadge label="Mock data (backend offline)" tone="warn" />}
+    </React.Fragment>
+  );
+}
+
+function LiveV3MobilePrefs(props) {
+  const live = useLiveData(() => api.getPreferences(), _applyPrefsData);
+  return (
+    <React.Fragment>
+      <V3MobilePrefs key={live.tick} {...props} />
+      {live.loading && <LiveBadge label="Loading preferences…" />}
+      {live.error   && <LiveBadge label="Mock data (backend offline)" tone="warn" />}
+    </React.Fragment>
+  );
+}
+
+function LiveV3MobileSearch({ query, ...props }) {
+  const [tick, setTick] = React.useState(0);
+  const [status, setStatus] = React.useState({ loading: true, error: null });
+  React.useEffect(() => {
+    let cancelled = false;
+    api.search(query)
+      .then(rs => {
+        if (cancelled) return;
+        const items = (rs || []).map((r, i) => {
+          const it = _toItem(r, r.type || "series");
+          it.id = it.id || `live-${i}`;
+          return it;
+        });
+        if (items.length) window.SEARCH_RESULTS = items;
+        setStatus({ loading: false, error: null });
+        setTick(t => t + 1);
+      })
+      .catch(err => { if (!cancelled) setStatus({ loading: false, error: err.message }); });
+    return () => { cancelled = true; };
+  }, [query]);
+  return (
+    <React.Fragment>
+      <V3MobileSearch key={tick} query={query} {...props} />
+      {status.loading && <LiveBadge label={`Searching…`} />}
+      {status.error   && <LiveBadge label="Mock data" tone="warn" />}
+    </React.Fragment>
+  );
+}
+
+/* ── Tiny corner badge that appears while loading or on error ────── */
+function LiveBadge({ label, tone = "info" }) {
+  const tones = {
+    info: { bg: "rgba(20,20,20,0.7)",  fg: "rgba(255,255,255,0.7)", dot: "oklch(0.78 0.16 142)" },
+    warn: { bg: "rgba(80,40,20,0.7)",  fg: "rgba(255,200,120,0.8)", dot: "oklch(0.72 0.16 60)" },
+  };
+  const t = tones[tone] || tones.info;
+  return (
+    <div style={{
+      position: "absolute", bottom: 12, right: 12, zIndex: 200,
+      background: t.bg, border: `1px solid rgba(255,255,255,0.08)`,
+      borderRadius: 999, padding: "5px 12px 5px 10px",
+      fontFamily: "'Geist Mono', monospace", fontSize: 10, color: t.fg,
+      letterSpacing: "0.04em", textTransform: "uppercase",
+      display: "flex", alignItems: "center", gap: 8,
+      backdropFilter: "blur(10px)", pointerEvents: "none",
+    }}>
+      <span style={{
+        width: 6, height: 6, borderRadius: "50%", background: t.dot,
+        animation: tone === "info" ? "live-pulse 1.4s infinite" : "none",
+      }} />
+      {label}
+      <style>{`@keyframes live-pulse { 0%,100%{opacity:1} 50%{opacity:.4} }`}</style>
+    </div>
+  );
+}
+
+/* ── Imperative action helpers (real API writes) ─────────────────── */
+
+const liveActions = {
+  /** Kick off downloads. Pass episode list + title + lang. Returns ids[] */
+  async startDownload(episodes, animeTitle, language) {
+    return await api.download(episodes, animeTitle, language);
+  },
+  /** Add a subscription. Returns the created sub or throws. */
+  async subscribe(seriesUrl, title, opts = {}) {
+    return await api.addSubscription({
+      series_url: seriesUrl,
+      title,
+      notify: opts.notify ?? true,
+      auto_download: opts.auto_download ?? false,
+      language: opts.language || "German Sub",
+      cover: opts.cover || "",
+      site: opts.site || "",
+    });
+  },
+  async savePref(key, value) {
+    return await api.savePreferences({ [key]: value });
+  },
+  async cancelDownload(id)  { return await api.cancelDownload(id); },
+  async restartDownload(id) { return await api.restartDownload(id); },
+};
+
+Object.assign(window, {
+  LiveV3HomePage, LiveV3SearchResults, LiveV3FileBrowser, LiveV3Subscriptions, LiveV3Preferences,
+  LiveV3MobileHomePage, LiveV3MobileSearch, LiveV3MobileLibrary, LiveV3MobileSubs, LiveV3MobilePrefs,
+  LiveBadge, liveActions,
+});

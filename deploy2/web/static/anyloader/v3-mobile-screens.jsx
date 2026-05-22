@@ -1,0 +1,830 @@
+/* V3 mobile screens — Library / Subscriptions / Preferences / Search / Modal.
+   All 390 × 844. Designed for one-thumb use; full-screen sheets instead of dialogs.
+*/
+
+/* Shared mobile chrome --------------------------------------------- */
+function MobileBottomNav({ active = "home", onNavigate = () => {} }) {
+  const tabs = [
+    { i: "library",  l: "Home",    k: "home"  },
+    { i: "tv",       l: "Library", k: "files" },
+    { i: "star",     l: "Subs",    k: "subs"  },
+    { i: "settings", l: "Prefs",   k: "prefs" },
+  ];
+  return (
+    <div style={{
+      position: "absolute", left: 0, right: 0, bottom: 0,
+      background: v3.bg,
+    }}>
+      <div style={{ display: "flex", padding: "12px 0 0" }}>
+        {tabs.map(t => {
+          const a = t.k === active;
+          return (
+            <button key={t.k} onClick={() => onNavigate(t.k)} style={{
+              flex: 1, background: "none", border: "none", padding: 0, cursor: "pointer",
+              display: "flex", flexDirection: "column", alignItems: "center", gap: 4,
+              color: a ? v3.text : v3.textMute,
+            }}>
+              <Icon name={t.i} size={17} />
+              <span style={{ fontFamily: "Geist, sans-serif", fontSize: 10, fontWeight: a ? 600 : 400 }}>{t.l}</span>
+            </button>
+          );
+        })}
+      </div>
+      <HomeIndicator color="rgba(255,255,255,0.45)" />
+    </div>
+  );
+}
+
+function MobileHeader({ title, subtitle, onBack, right }) {
+  return (
+    <div style={{
+      padding: "4px 20px 14px", flexShrink: 0,
+      display: "flex", alignItems: "center", gap: 12,
+    }}>
+      {onBack && (
+        <button onClick={onBack} style={{
+          background: "transparent", border: "none", color: v3.textDim, padding: 4, marginLeft: -4,
+          cursor: "pointer", display: "flex", alignItems: "center",
+        }}>
+          <Icon name="chevron-right" size={18} style={{ transform: "rotate(180deg)" }} />
+        </button>
+      )}
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <h1 style={{
+          fontFamily: "Geist, sans-serif", fontSize: 22, fontWeight: 700,
+          letterSpacing: "-0.025em", margin: 0, color: v3.text,
+        }}>
+          {title}
+        </h1>
+        {subtitle && (
+          <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, color: v3.textMute, marginTop: 2, letterSpacing: "0.04em" }}>
+            {subtitle}
+          </div>
+        )}
+      </div>
+      {right}
+    </div>
+  );
+}
+
+function MobileQueuePill({ onClick }) {
+  return (
+    <div onClick={onClick} style={{
+      position: "absolute", left: 16, right: 16, bottom: 100,
+      background: v3.bgRaised, border: `1px solid ${v3.border}`,
+      borderRadius: 999, padding: "10px 12px",
+      display: "flex", alignItems: "center", gap: 10,
+      boxShadow: "0 10px 30px rgba(0,0,0,0.45)",
+      backdropFilter: "blur(20px)", cursor: "pointer",
+    }}>
+      <div style={{ position: "relative", width: 22, height: 22, flexShrink: 0 }}>
+        <svg width="22" height="22" viewBox="0 0 22 22">
+          <circle cx="11" cy="11" r="9" fill="none" stroke={v3.borderSoft} strokeWidth="2" />
+          <circle cx="11" cy="11" r="9" fill="none" stroke={v3.active} strokeWidth="2"
+            strokeDasharray={`${0.57 * 56.5} 56.5`} strokeLinecap="round"
+            transform="rotate(-90 11 11)" />
+        </svg>
+        <div style={{
+          position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center",
+          fontFamily: "'Geist Mono', monospace", fontSize: 8, fontWeight: 600, color: v3.text,
+        }}>57</div>
+      </div>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ fontFamily: "Geist, sans-serif", fontSize: 12.5, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: v3.text }}>
+          Downloading 2 · 2 queued
+        </div>
+        <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, color: v3.textDim, marginTop: 1 }}>
+          20.5 MB/s · ETA 04:18
+        </div>
+      </div>
+      <Icon name="chevron-up" size={14} style={{ color: v3.textDim }} />
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------- */
+/* Mobile Library                                                   */
+/* ---------------------------------------------------------------- */
+function V3MobileLibrary({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQueue = () => {} }) {
+  const [tab, setTab] = React.useState("series");
+
+  return (
+    <div style={{
+      width: "100%", height: "100%", background: v3.bg, color: v3.text,
+      fontFamily: "Geist, sans-serif", display: "flex", flexDirection: "column",
+      overflow: "hidden", position: "relative",
+    }}>
+      <StatusBar color={v3.text} />
+      <MobileHeader title="Library" subtitle={`${LIBRARY.series.length} series · ${LIBRARY.movies.length} films · ${STATS.size}`} />
+
+      {/* Tabs */}
+      <div style={{
+        padding: "0 20px", display: "flex", gap: 4, flexShrink: 0,
+        borderBottom: `1px solid ${v3.borderSoft}`,
+      }}>
+        {[
+          { l: "Series",   k: "series",   n: LIBRARY.series.length, icon: "tv"     },
+          { l: "Films",    k: "movies",   n: LIBRARY.movies.length, icon: "film"   },
+          { l: "Unsorted", k: "unsorted", n: 3,                     icon: "folder" },
+        ].map(t => {
+          const a = tab === t.k;
+          return (
+            <button key={t.k} onClick={() => setTab(t.k)} style={{
+              background: "transparent", border: "none", padding: "10px 4px",
+              fontFamily: "Geist, sans-serif", fontSize: 12.5, fontWeight: a ? 600 : 400,
+              color: a ? v3.text : v3.textDim, cursor: "pointer",
+              borderBottom: a ? `2px solid ${v3.text}` : "2px solid transparent",
+              marginBottom: -1, display: "flex", alignItems: "center", gap: 6,
+            }}>
+              <Icon name={t.icon} size={12} />
+              {t.l}
+              <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, color: v3.textMute, fontWeight: 400 }}>
+                {t.n}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Series list */}
+      <div style={{ flex: 1, overflow: "auto", padding: "12px 20px 180px" }}>
+        {(tab === "series" ? LIBRARY.series : tab === "movies" ? LIBRARY.movies : []).map(sr => (
+          <button key={sr.id} onClick={() => onOpenSeries({ ...sr, langs: ["de-dub","en-sub"] })} style={{
+            display: "flex", gap: 12, padding: "10px 0", width: "100%",
+            background: "transparent", border: "none", cursor: "pointer", textAlign: "left",
+            borderBottom: `1px solid ${v3.borderSoft}`, alignItems: "center",
+          }}>
+            <MediaCover title={sr.title} hue={sr.hue} kind={sr.kind || "movie"} width={48} />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontFamily: "Geist, sans-serif", fontSize: 13.5, fontWeight: 600, color: v3.text, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                {sr.title}
+              </div>
+              <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, color: v3.textMute, marginTop: 3 }}>
+                {sr.episodes ? `${sr.episodes} ep · ${sr.size}` : `${sr.duration} · ${sr.size}`}
+              </div>
+              <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 9.5, color: v3.textMute, marginTop: 2 }}>
+                {sr.modified}
+              </div>
+            </div>
+            <Icon name="chevron-right" size={14} style={{ color: v3.textMute }} />
+          </button>
+        ))}
+        {tab === "unsorted" && (
+          <div style={{ padding: "40px 0", textAlign: "center", color: v3.textMute, fontFamily: "Geist, sans-serif", fontSize: 13 }}>
+            <Icon name="folder" size={24} style={{ color: v3.textMute, marginBottom: 10 }} />
+            <div>3 files in unsorted</div>
+            <div style={{ fontSize: 11, marginTop: 4, color: v3.textMute }}>Use the desktop view to sort</div>
+          </div>
+        )}
+      </div>
+
+      <MobileQueuePill onClick={onOpenQueue} />
+      <MobileBottomNav active="files" onNavigate={onNavigate} />
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------- */
+/* Mobile Subscriptions                                             */
+/* ---------------------------------------------------------------- */
+function V3MobileSubs({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQueue = () => {} }) {
+  return (
+    <div style={{
+      width: "100%", height: "100%", background: v3.bg, color: v3.text,
+      fontFamily: "Geist, sans-serif", display: "flex", flexDirection: "column",
+      overflow: "hidden", position: "relative",
+    }}>
+      <StatusBar color={v3.text} />
+      <MobileHeader
+        title="Subscriptions"
+        subtitle={`${SUBSCRIPTIONS.length} active · checked every 6h`}
+        right={
+          <button style={{
+            background: "transparent", border: `1px solid ${v3.borderSoft}`, color: v3.textDim,
+            padding: "6px 10px", borderRadius: 999, fontFamily: "Geist, sans-serif", fontSize: 11,
+            cursor: "pointer", display: "flex", alignItems: "center", gap: 5,
+          }}>
+            <Icon name="bell" size={11} /> Check
+          </button>
+        }
+      />
+
+      <div style={{ flex: 1, overflow: "auto", padding: "0 20px 180px" }}>
+        {/* Stats strip */}
+        <div style={{
+          display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8, marginBottom: 16,
+        }}>
+          {[
+            { l: "Active", v: SUBSCRIPTIONS.length },
+            { l: "Auto-DL", v: SUBSCRIPTIONS.filter(s => s.auto).length, accent: true },
+            { l: "Missed", v: SUBSCRIPTIONS.reduce((a, s) => a + s.missed, 0) },
+          ].map(s => (
+            <div key={s.l} style={{
+              padding: "12px 14px",
+              background: v3.bgRaised, border: `1px solid ${v3.borderSoft}`, borderRadius: 8,
+            }}>
+              <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 9, color: v3.textMute, textTransform: "uppercase", letterSpacing: "0.1em" }}>
+                {s.l}
+              </div>
+              <div style={{
+                fontFamily: "Geist, sans-serif", fontSize: 22, fontWeight: 600,
+                letterSpacing: "-0.025em", marginTop: 4,
+                color: s.accent ? v3.active : v3.text,
+              }}>{s.v}</div>
+            </div>
+          ))}
+        </div>
+
+        {/* Sub list */}
+        {SUBSCRIPTIONS.map(s => (
+          <div key={s.id} onClick={() => onOpenSeries({
+            id: s.id, title: s.title, kind: s.kind || "series", site: s.site,
+            hue: s.hue, year: s.year || "", langs: s.langs || ["de-dub", "en-sub", "de-sub"],
+            hosters: s.hosters || ["VOE", "Vidoza"], match: 1,
+            url: s.series_url || s.url || "",
+          })} style={{
+            padding: "14px 0", borderBottom: `1px solid ${v3.borderSoft}`,
+            display: "flex", alignItems: "center", gap: 12, cursor: "pointer",
+          }}>
+            <MediaCover title={s.title} hue={s.hue} kind={s.kind} width={44} />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontFamily: "Geist, sans-serif", fontSize: 13, fontWeight: 600, color: v3.text }}>
+                {s.title}
+              </div>
+              <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, color: v3.textMute, marginTop: 2 }}>
+                {s.site} · next {s.next}
+              </div>
+              <div style={{ display: "flex", gap: 12, marginTop: 6, fontFamily: "Geist, sans-serif", fontSize: 10.5 }}>
+                <span style={{ display: "flex", alignItems: "center", gap: 4, color: s.auto ? v3.active : v3.textMute }}>
+                  <span style={{ width: 6, height: 6, borderRadius: "50%", background: s.auto ? v3.active : v3.borderSoft }}></span>
+                  Auto
+                </span>
+                <span style={{ display: "flex", alignItems: "center", gap: 4, color: s.notify ? v3.text : v3.textMute }}>
+                  <span style={{ width: 6, height: 6, borderRadius: "50%", background: s.notify ? v3.text : v3.borderSoft }}></span>
+                  Notify
+                </span>
+              </div>
+            </div>
+            <Icon name="chevron-right" size={14} style={{ color: v3.textMute }} />
+          </div>
+        ))}
+      </div>
+
+      <MobileQueuePill onClick={onOpenQueue} />
+      <MobileBottomNav active="subs" onNavigate={onNavigate} />
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------- */
+/* Mobile Preferences                                               */
+/* ---------------------------------------------------------------- */
+function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProviders = null }) {
+  // Stateful so changes are visible and can be persisted to the backend.
+  const [downloadPath, setDownloadPath] = React.useState(PREFS.general.downloadPath);
+  const [chunks, setChunks]   = React.useState(PREFS.downloads.chunks);
+  const [hoster, setHoster]   = React.useState(PREFS.downloads.preferredHoster);
+  const [retries, setRetries] = React.useState(PREFS.downloads.retries);
+  const [lang, setLang]       = React.useState(PREFS.downloads.defaultLang);
+  const [theme, setTheme]     = React.useState(PREFS.appearance.theme);
+  const [density, setDensity] = React.useState(PREFS.appearance.density);
+  const [accent, setAccent]   = React.useState(PREFS.appearance.accent);
+  const [providers, setProviders] = React.useState(() => {
+    const list = (liveProviders && liveProviders.length)
+      ? liveProviders.map(p => ({ k: p.key || p.name || p.label, l: p.label || p.name || p.key, on: p.enabled !== false }))
+      : [
+          { k: "aniworld",   l: "aniworld.to",   on: PREFS.providers.aniworld   ?? true },
+          { k: "sto",        l: "s.to",          on: PREFS.providers.sto        ?? true },
+          { k: "movie4k",    l: "movie4k.sx",    on: PREFS.providers.movie4k    ?? true },
+          { k: "filmpalast", l: "filmpalast.to", on: PREFS.providers.filmpalast ?? true },
+        ];
+    return list;
+  });
+  const [general, setGeneral] = React.useState({
+    autoStart: PREFS.general.autoStart ?? true,
+    animations: PREFS.general.animations ?? false,
+    autoMobile: true,
+  });
+
+  React.useEffect(() => {
+    if (!liveProviders) return;
+    setProviders(liveProviders.map(p => ({
+      k: p.key || p.name || p.label,
+      l: p.label || p.name || p.key,
+      on: p.enabled !== false,
+    })));
+  }, [liveProviders]);
+
+  // Apply appearance on mount + on any change
+  React.useEffect(() => {
+    if (typeof window.applyAppearance === "function") {
+      window.applyAppearance({ theme, density, accent });
+    }
+  }, [theme, density, accent]);
+
+  const save = (updates) => {
+    if (window.api?.savePreferences) {
+      window.api.savePreferences(updates).catch(err => console.warn("[prefs] save:", err.message));
+    }
+  };
+
+  const onBrowse = async () => {
+    try {
+      if (!window.api?.browseFolder) throw new Error("backend offline");
+      const res = await window.api.browseFolder(downloadPath);
+      const next = res?.path || res?.selected_path || res?.directory;
+      if (next) { setDownloadPath(next); PREFS.general.downloadPath = next; save({ download_dir: next }); }
+    } catch (err) {
+      const next = window.prompt("Download directory", downloadPath);
+      if (next) { setDownloadPath(next); PREFS.general.downloadPath = next; save({ download_dir: next }); }
+    }
+  };
+
+  return (
+    <div style={{
+      width: "100%", height: "100%", background: v3.bg, color: v3.text,
+      fontFamily: "Geist, sans-serif", display: "flex", flexDirection: "column",
+      overflow: "hidden", position: "relative",
+    }}>
+      <StatusBar color={v3.text} />
+      <MobileHeader title="Preferences" />
+
+      <div style={{ flex: 1, overflow: "auto", padding: "0 20px 180px" }}>
+        {/* Downloads group */}
+        <MobilePrefGroup label="Downloads">
+          <MobilePrefRow label="Download directory" value={downloadPath} mono action onClick={onBrowse} />
+          <MobilePrefRow label="Parallel chunks" value={String(chunks)} action
+            onClick={() => {
+              const v = +window.prompt("Parallel chunks (1–32)", String(chunks));
+              if (v >= 1 && v <= 32) { setChunks(v); PREFS.downloads.chunks = v; save({ chunks: v }); }
+            }} />
+          <MobilePrefRow label="Preferred hoster" value={hoster} action
+            onClick={() => {
+              const opts = ["VOE", "Vidoza", "Doodstream", "Streamtape", "Filemoon", "Vidmoly"];
+              const v = window.prompt(`Preferred hoster (${opts.join(", ")})`, hoster);
+              if (v && opts.includes(v)) { setHoster(v); PREFS.downloads.preferredHoster = v; save({ preferred_hoster: v }); }
+            }} />
+          <MobilePrefRow label="Retry on failure" value={String(retries)} action
+            onClick={() => {
+              const v = +window.prompt("Retries", String(retries));
+              if (v >= 0 && v <= 10) { setRetries(v); PREFS.downloads.retries = v; save({ retries: v }); }
+            }} />
+        </MobilePrefGroup>
+
+        <MobilePrefGroup label="Default language">
+          <div style={{ display: "flex", gap: 6, padding: "12px 14px", borderTop: `1px solid ${v3.borderSoft}`, background: v3.bgRaised, borderRadius: "0 0 10px 10px" }}>
+            {["de-dub", "en-sub", "de-sub"].map(l => {
+              const on = l === lang;
+              return (
+                <button key={l} onClick={() => { setLang(l); PREFS.downloads.defaultLang = l; save({ default_language: l }); }} style={{
+                  flex: 1,
+                  background: on ? v3.text : "transparent",
+                  color: on ? v3.bg : v3.text,
+                  border: `1px solid ${on ? v3.text : v3.borderSoft}`,
+                  padding: "8px 0", borderRadius: 5,
+                  fontFamily: "'Geist Mono', monospace", fontSize: 11, fontWeight: 600,
+                  letterSpacing: "0.06em", textTransform: "uppercase", cursor: "pointer",
+                }}>{l}</button>
+              );
+            })}
+          </div>
+        </MobilePrefGroup>
+
+        <MobilePrefGroup label="Appearance">
+          <MobilePrefRowSegmented label="Theme" value={theme} options={[
+            { k: "light", l: "Light" }, { k: "dark", l: "Dark" }, { k: "auto", l: "Auto" }
+          ]} onChange={k => { setTheme(k); PREFS.appearance.theme = k; save({ theme: k }); }} />
+          <MobilePrefRowSegmented label="Density" value={density} options={[
+            { k: "comfortable", l: "Comfort." }, { k: "compact", l: "Compact" }
+          ]} onChange={k => { setDensity(k); PREFS.appearance.density = k; save({ density: k }); }} />
+          <MobilePrefRowSwatches label="Accent" value={accent} onChange={k => { setAccent(k); PREFS.appearance.accent = k; save({ accent: k }); }} />
+        </MobilePrefGroup>
+
+        <MobilePrefGroup label="General">
+          <MobilePrefRowToggle label="Auto-start downloads" on={general.autoStart}
+            onChange={v => { setGeneral(g => ({ ...g, autoStart: v })); save({ auto_start: v }); }} />
+          <MobilePrefRowToggle label="Background animations" on={general.animations}
+            onChange={v => { setGeneral(g => ({ ...g, animations: v })); save({ animations_enabled: v }); }} />
+          <MobilePrefRowToggle label="Auto-redirect mobile" on={general.autoMobile}
+            onChange={v => setGeneral(g => ({ ...g, autoMobile: v }))} />
+        </MobilePrefGroup>
+
+        <MobilePrefGroup label={liveProviders ? `Providers · ${providers.length} loaded` : "Providers"}>
+          {providers.length === 0 && (
+            <div style={{ padding: "16px 14px", fontFamily: "Geist, sans-serif", fontSize: 12.5, color: v3.textMute, borderTop: `1px solid ${v3.borderSoft}` }}>
+              No provider modules detected.
+            </div>
+          )}
+          {providers.map(p => (
+            <MobilePrefRowToggle key={p.k} label={p.l} on={p.on} onChange={v => {
+              const next = providers.map(x => x.k === p.k ? { ...x, on: v } : x);
+              setProviders(next);
+              const obj = {};
+              next.forEach(x => obj[x.k] = x.on);
+              PREFS.providers = { ...PREFS.providers, ...obj };
+              save({ providers: obj });
+            }} />
+          ))}
+        </MobilePrefGroup>
+
+        <MobilePrefGroup label="About">
+          <MobilePrefRow label="Version" value="v0.9.4" mono />
+          <MobilePrefRow label="Modules" value={`${providers.length} sites · ${liveProviders ? "live" : "—"}`} mono />
+        </MobilePrefGroup>
+      </div>
+
+      <MobileQueuePill onClick={onOpenQueue} />
+      <MobileBottomNav active="prefs" onNavigate={onNavigate} />
+    </div>
+  );
+}
+
+function MobilePrefGroup({ label, children }) {
+  return (
+    <div style={{ marginBottom: 22 }}>
+      <div style={{
+        fontFamily: "'Geist Mono', monospace", fontSize: 9.5, color: v3.textMute,
+        textTransform: "uppercase", letterSpacing: "0.1em",
+        padding: "16px 4px 8px",
+      }}>
+        {label}
+      </div>
+      <div style={{
+        background: v3.bgRaised, border: `1px solid ${v3.borderSoft}`,
+        borderRadius: 10, overflow: "hidden",
+      }}>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function MobilePrefRow({ label, value, mono, action, onClick }) {
+  return (
+    <div onClick={onClick} style={{
+      display: "flex", alignItems: "center", padding: "13px 14px",
+      borderTop: `1px solid ${v3.borderSoft}`, cursor: onClick ? "pointer" : "default",
+    }}>
+      <span style={{ flex: 1, fontFamily: "Geist, sans-serif", fontSize: 13, color: v3.text }}>
+        {label}
+      </span>
+      <span style={{
+        fontFamily: mono ? "'Geist Mono', monospace" : "Geist, sans-serif",
+        fontSize: mono ? 11 : 12.5, color: v3.textDim,
+        marginRight: action ? 6 : 0,
+        maxWidth: 180, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+      }}>
+        {value}
+      </span>
+      {action && <Icon name="chevron-right" size={12} style={{ color: v3.textMute }} />}
+    </div>
+  );
+}
+
+function MobilePrefRowToggle({ label, on, onChange }) {
+  return (
+    <div style={{
+      display: "flex", alignItems: "center", padding: "13px 14px",
+      borderTop: `1px solid ${v3.borderSoft}`,
+    }}>
+      <span style={{ flex: 1, fontFamily: "Geist, sans-serif", fontSize: 13, color: v3.text }}>
+        {label}
+      </span>
+      <div onClick={() => onChange && onChange(!on)} style={{
+        width: 38, height: 22, borderRadius: 14, background: on ? v3.active : v3.borderSoft,
+        position: "relative", cursor: "pointer",
+      }}>
+        <div style={{
+          position: "absolute", top: 2, left: on ? 18 : 2, width: 18, height: 18,
+          borderRadius: "50%", background: "#fff", transition: "left 0.15s",
+          boxShadow: "0 1px 3px rgba(0,0,0,0.3)",
+        }}></div>
+      </div>
+    </div>
+  );
+}
+
+function MobilePrefRowSegmented({ label, value, options, onChange }) {
+  return (
+    <div style={{
+      display: "flex", alignItems: "center", padding: "10px 14px",
+      borderTop: `1px solid ${v3.borderSoft}`, gap: 12,
+    }}>
+      <span style={{ flex: 1, fontFamily: "Geist, sans-serif", fontSize: 13, color: v3.text }}>
+        {label}
+      </span>
+      <div style={{ display: "flex", gap: 4, padding: 2, background: v3.bgInset, borderRadius: 6 }}>
+        {options.map(o => {
+          const on = o.k === value;
+          return (
+            <button key={o.k} onClick={() => onChange && onChange(o.k)} style={{
+              background: on ? v3.text : "transparent",
+              color: on ? v3.bg : v3.text,
+              border: "none", padding: "5px 10px", borderRadius: 4,
+              fontFamily: "Geist, sans-serif", fontSize: 11, fontWeight: 500, cursor: "pointer",
+            }}>{o.l || o.k}</button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function MobilePrefRowSwatches({ label, value, onChange }) {
+  const colors = [
+    { k: "moss",  c: "oklch(0.78 0.16 142)" },
+    { k: "amber", c: "oklch(0.78 0.16 70)"  },
+    { k: "sky",   c: "oklch(0.78 0.16 235)" },
+    { k: "rose",  c: "oklch(0.78 0.16 18)"  },
+  ];
+  return (
+    <div style={{
+      display: "flex", alignItems: "center", padding: "13px 14px",
+      borderTop: `1px solid ${v3.borderSoft}`,
+    }}>
+      <span style={{ flex: 1, fontFamily: "Geist, sans-serif", fontSize: 13, color: v3.text }}>
+        {label}
+      </span>
+      <div style={{ display: "flex", gap: 6 }}>
+        {colors.map(c => {
+          const active = c.k === value;
+          return (
+            <div key={c.k} onClick={() => onChange && onChange(c.k)} style={{
+              width: 22, height: 22, borderRadius: "50%", background: c.c,
+              border: active ? `2px solid ${v3.text}` : "2px solid transparent",
+              outline: active ? `1px solid ${v3.text}` : "none",
+              outlineOffset: 2, cursor: "pointer",
+            }} />
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------- */
+/* Mobile Search                                                    */
+/* ---------------------------------------------------------------- */
+function V3MobileSearch({ query = "frieren", onNavigate = () => {}, onOpenSeries = () => {} }) {
+  return (
+    <div style={{
+      width: "100%", height: "100%", background: v3.bg, color: v3.text,
+      fontFamily: "Geist, sans-serif", display: "flex", flexDirection: "column",
+      overflow: "hidden", position: "relative",
+    }}>
+      <StatusBar color={v3.text} />
+
+      {/* Search header */}
+      <div style={{ padding: "4px 12px 12px", flexShrink: 0, display: "flex", alignItems: "center", gap: 8 }}>
+        <button onClick={() => onNavigate("home")} style={{
+          background: "transparent", border: "none", color: v3.textDim, padding: 6, cursor: "pointer",
+        }}>
+          <Icon name="chevron-right" size={18} style={{ transform: "rotate(180deg)" }} />
+        </button>
+        <div style={{
+          flex: 1, display: "flex", alignItems: "center", gap: 9,
+          background: v3.bgRaised, border: `1px solid ${v3.border}`, borderRadius: 10, padding: "9px 12px",
+        }}>
+          <Icon name="search" size={14} style={{ color: v3.textMute }} />
+          <input
+            defaultValue={query}
+            autoFocus
+            placeholder="Search or paste URL…"
+            style={{ flex: 1, background: "transparent", border: "none", outline: "none", color: v3.text, fontFamily: "Geist, sans-serif", fontSize: 14 }}
+          />
+        </div>
+      </div>
+
+      {/* Filters */}
+      <div style={{ padding: "0 16px 12px", display: "flex", gap: 6, overflowX: "auto", flexShrink: 0 }}>
+        {[
+          { l: "All",    n: 12, active: true },
+          { l: "Anime",  n: 9  },
+          { l: "Series", n: 2  },
+          { l: "Movies", n: 2  },
+        ].map(c => (
+          <button key={c.l} style={{
+            flexShrink: 0,
+            background: c.active ? v3.text : "transparent",
+            color: c.active ? v3.bg : v3.text,
+            border: `1px solid ${c.active ? v3.text : v3.borderSoft}`,
+            padding: "5px 12px", borderRadius: 999, fontFamily: "Geist, sans-serif", fontSize: 11.5, fontWeight: 500,
+            display: "flex", alignItems: "center", gap: 5, cursor: "pointer",
+          }}>
+            {c.l} <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 9.5, opacity: 0.7 }}>{c.n}</span>
+          </button>
+        ))}
+      </div>
+
+      <div style={{ padding: "0 20px 10px", fontFamily: "'Geist Mono', monospace", fontSize: 9.5, color: v3.textMute, textTransform: "uppercase", letterSpacing: "0.1em", flexShrink: 0 }}>
+        {SEARCH_RESULTS.length} matches · 4 providers
+      </div>
+
+      {/* Grid */}
+      <div style={{ flex: 1, overflow: "auto", padding: "0 20px 130px" }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "14px 10px" }}>
+          {SEARCH_RESULTS.map(it => (
+            <div key={it.id} onClick={() => onOpenSeries(it)} style={{ cursor: "pointer" }}>
+              <div style={{ position: "relative" }}>
+                <MediaCover title={it.title} hue={it.hue} kind={it.kind} />
+                <div style={{
+                  position: "absolute", left: 6, right: 6, bottom: 6, height: 2,
+                  background: "rgba(0,0,0,0.4)", borderRadius: 1, overflow: "hidden",
+                }}>
+                  <div style={{ width: `${it.match * 100}%`, height: "100%", background: v3.text }}></div>
+                </div>
+              </div>
+              <div style={{
+                fontFamily: "Geist, sans-serif", fontWeight: 500, fontSize: 11.5, color: v3.text,
+                marginTop: 6, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+              }}>{it.title}</div>
+              <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 9, color: v3.textMute, marginTop: 1 }}>
+                {it.site}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <MobileBottomNav active="home" onNavigate={onNavigate} />
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------- */
+/* Mobile Download Sheet (full-screen, not a centered dialog)      */
+/* ---------------------------------------------------------------- */
+function V3MobileDownloadSheet({ series, onClose = () => {} }) {
+  const s = series || SEARCH_RESULTS[0];
+  const [lang, setLang] = React.useState(s.langs ? s.langs[0] : "de-dub");
+  const [sel, setSel]   = React.useState({ "1-3": true, "1-4": true, "1-5": true, "2-1": true });
+  const [openSeasons, setOpenSeasons] = React.useState({ 1: true, 2: false });
+  const total = Object.values(sel).filter(Boolean).length;
+  const langs = s.langs || ["de-dub", "en-sub"];
+
+  return (
+    <div style={{
+      position: "absolute", inset: 0, background: v3.bg, color: v3.text,
+      fontFamily: "Geist, sans-serif", display: "flex", flexDirection: "column",
+      overflow: "hidden", zIndex: 50,
+    }}>
+      <StatusBar color={v3.text} />
+
+      {/* Header */}
+      <div style={{
+        padding: "4px 20px 16px", flexShrink: 0, display: "flex", gap: 12, alignItems: "flex-start",
+        borderBottom: `1px solid ${v3.borderSoft}`,
+      }}>
+        <MediaCover title={s.title} hue={s.hue} kind={s.kind} width={80} />
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 9, letterSpacing: "0.14em", textTransform: "uppercase", color: v3.textMute, marginBottom: 6 }}>
+            {s.kind} · {s.site || "aniworld.to"} · {s.year || "2024"}
+          </div>
+          <div style={{ fontFamily: "Geist, sans-serif", fontSize: 18, fontWeight: 600, letterSpacing: "-0.02em", lineHeight: 1.15, marginBottom: 10 }}>
+            {s.title}
+          </div>
+          <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, color: v3.textDim }}>
+            {(s.hosters || ["VOE","Vidoza"]).length} hosters · {langs.length} languages
+          </div>
+        </div>
+        <button onClick={onClose} style={{
+          background: "transparent", border: "none", color: v3.textDim, padding: 4, marginTop: -4, marginRight: -4, cursor: "pointer",
+        }}>
+          <Icon name="close" size={20} />
+        </button>
+      </div>
+
+      {/* Language toggle */}
+      <div style={{ padding: "12px 20px", display: "flex", gap: 6, flexShrink: 0, borderBottom: `1px solid ${v3.borderSoft}` }}>
+        {["de-dub", "en-sub", "de-sub"].map(l => {
+          const enabled = langs.includes(l);
+          const active = lang === l;
+          return (
+            <button key={l} disabled={!enabled} onClick={() => enabled && setLang(l)} style={{
+              flex: 1,
+              background: active ? v3.text : "transparent",
+              color: active ? v3.bg : (enabled ? v3.text : v3.textMute),
+              border: `1px solid ${active ? v3.text : v3.borderSoft}`,
+              padding: "8px 0", borderRadius: 5,
+              fontFamily: "'Geist Mono', monospace", fontSize: 11, fontWeight: 600,
+              letterSpacing: "0.06em", textTransform: "uppercase",
+              opacity: enabled ? 1 : 0.4, cursor: enabled ? "pointer" : "not-allowed",
+            }}>{l}</button>
+          );
+        })}
+      </div>
+
+      {/* Quick select */}
+      <div style={{
+        padding: "10px 20px", display: "flex", gap: 6, overflowX: "auto", flexShrink: 0,
+        borderBottom: `1px solid ${v3.borderSoft}`,
+      }}>
+        {["All", "Unwatched", "Latest 5", "Season 1", "Season 2", "Clear"].map(l => (
+          <button key={l} style={{
+            flexShrink: 0,
+            background: "transparent", border: `1px solid ${v3.borderSoft}`,
+            padding: "5px 12px", borderRadius: 999, fontFamily: "Geist, sans-serif", fontSize: 11.5, color: v3.textDim,
+            cursor: "pointer",
+          }}>{l}</button>
+        ))}
+      </div>
+
+      {/* Episode tree */}
+      <div style={{ flex: 1, overflow: "auto", padding: "8px 0 110px" }}>
+        {SAMPLE_SEASONS.map(season => (
+          <div key={season.n}>
+            <button onClick={() => setOpenSeasons(o => ({ ...o, [season.n]: !o[season.n] }))} style={{
+              width: "100%", display: "flex", alignItems: "center", gap: 10,
+              padding: "12px 20px", background: "transparent", border: "none", cursor: "pointer",
+              color: v3.text, fontFamily: "Geist, sans-serif", fontSize: 13, fontWeight: 600,
+              textAlign: "left",
+            }}>
+              <Icon name={openSeasons[season.n] ? "chevron-down" : "chevron-right"} size={12} style={{ color: v3.textDim }} />
+              Season {season.n}
+              <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, color: v3.textMute, fontWeight: 400 }}>
+                {season.episodes.length} eps
+              </span>
+              <div style={{ flex: 1 }}></div>
+              <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, color: v3.textDim, fontWeight: 400 }}>
+                {season.episodes.filter(e => sel[`${season.n}-${e.n}`]).length} sel
+              </span>
+            </button>
+
+            {openSeasons[season.n] && season.episodes.map(ep => {
+              const key = `${season.n}-${ep.n}`;
+              const checked = !!sel[key];
+              return (
+                <label key={key} onClick={(e) => {
+                  e.preventDefault();
+                  setSel(s => ({ ...s, [key]: !s[key] }));
+                }} style={{
+                  display: "flex", alignItems: "center", gap: 12, padding: "10px 20px 10px 42px",
+                  cursor: "pointer",
+                  background: checked ? `${v3.text}05` : "transparent",
+                }}>
+                  <div style={{
+                    width: 18, height: 18, borderRadius: 4,
+                    border: `1.5px solid ${checked ? v3.text : v3.borderSoft}`,
+                    background: checked ? v3.text : "transparent",
+                    display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0,
+                  }}>
+                    {checked && <Icon name="check" size={12} style={{ color: v3.bg }} />}
+                  </div>
+                  <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, color: v3.textMute, width: 28 }}>
+                    E{String(ep.n).padStart(2, "0")}
+                  </span>
+                  <span style={{ flex: 1, fontFamily: "Geist, sans-serif", fontSize: 12.5, color: v3.text, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    {ep.title}
+                  </span>
+                  {ep.dl && (
+                    <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 9, color: v3.active, letterSpacing: "0.08em" }}>
+                      ✓
+                    </span>
+                  )}
+                </label>
+              );
+            })}
+          </div>
+        ))}
+      </div>
+
+      {/* Bottom action bar */}
+      <div style={{
+        position: "absolute", left: 0, right: 0, bottom: 0,
+        background: v3.bgRaised, borderTop: `1px solid ${v3.border}`,
+        padding: "12px 20px 6px",
+      }}>
+        <div style={{ display: "flex", alignItems: "center", marginBottom: 10 }}>
+          <div style={{ flex: 1 }}>
+            <div style={{ fontFamily: "Geist, sans-serif", fontSize: 13, fontWeight: 600, color: v3.text }}>
+              {total} episodes
+            </div>
+            <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, color: v3.textMute, marginTop: 1 }}>
+              ≈ {(total * 0.45).toFixed(1)} GB · ~{Math.max(1, Math.round(total * 1.8))} min
+            </div>
+          </div>
+          <button style={{
+            background: "transparent", border: `1px solid ${v3.borderSoft}`, color: v3.textDim,
+            padding: "8px 12px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 12,
+            cursor: "pointer", display: "flex", alignItems: "center", gap: 5,
+          }}>
+            <Icon name="star" size={11} /> Subscribe
+          </button>
+        </div>
+        <button style={{
+          width: "100%", background: v3.text, color: v3.bg, border: "none",
+          padding: "13px 0", borderRadius: 6, fontFamily: "Geist, sans-serif", fontSize: 13.5, fontWeight: 600,
+          cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
+        }}>
+          <Icon name="download" size={13} /> Start download · {total}
+        </button>
+        <HomeIndicator color="rgba(255,255,255,0.45)" />
+      </div>
+    </div>
+  );
+}
+
+Object.assign(window, {
+  V3MobileLibrary, V3MobileSubs, V3MobilePrefs, V3MobileSearch, V3MobileDownloadSheet,
+  MobileBottomNav, MobileHeader, MobileQueuePill,
+});

@@ -1,5 +1,11 @@
 // AnyLoader Web Interface JavaScript
 
+function escapeHtml(text) {
+    const div = document.createElement('div');
+    div.textContent = text ?? '';
+    return div.innerHTML;
+}
+
 document.addEventListener('DOMContentLoaded', function() {
     console.log('AnyLoader Web Interface loaded');
 
@@ -642,9 +648,21 @@ return response.json();
         // Populate modal
         document.getElementById('download-anime-title').textContent = animeTitle;
 
-        // Cover suppressed on mobile_v2 — hide unconditionally
+        // Show cover when available (hide only on narrow/mobile view)
         const coverContainer = document.getElementById('download-cover');
-        if (coverContainer) coverContainer.style.display = 'none';
+        const coverImg = document.getElementById('download-cover-img');
+        if (coverContainer && coverImg) {
+            if (window.innerWidth < 480 || !coverUrl) {
+                coverContainer.style.display = 'none';
+            } else {
+                // ensure full URL if a relative cover path was provided
+                let resolved = coverUrl || '';
+                try { resolved = new URL(resolved, window.location.origin).href; } catch (_) {}
+                coverImg.src = resolved;
+                coverImg.alt = animeTitle || 'Cover';
+                coverContainer.style.display = 'block';
+            }
+        }
 
         // Reset language buttons
         if (languageSelect) {
@@ -1830,12 +1848,6 @@ return response.json();
         emptyState.style.display = 'none';
         localFiles.style.display = 'none';
         if (subscriptionsPanel) subscriptionsPanel.style.display = 'block';
-    }
-
-    function escapeHtml(text) {
-        const div = document.createElement('div');
-        div.textContent = text;
-        return div.innerHTML;
     }
 
     function formatEpisodeTitle(title) {

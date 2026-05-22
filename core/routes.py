@@ -396,13 +396,19 @@ def register_routes(app) -> None:
     # ── template routes ───────────────────────────────────────────────────────
 
     @app.route("/")
+    @app.route("/v3")
     def index():
+        # Pass a dynamic static_version to force-cache-bust frontend bundles during development
+        return render_template("anyloader.html", preferences=_load_prefs(), static_version=int(time.time()))
+
+    @app.route("/legacy")
+    def legacy():
         return render_template("index.html", preferences=_load_prefs())
 
     @app.route("/mobile")
     def mobile():
         return render_template("mobile.html", preferences=_load_prefs())
-    
+
     @app.route("/mobile_v2")
     def mobile_v2():
         return render_template("mobile_v2.html", preferences=_load_prefs())
