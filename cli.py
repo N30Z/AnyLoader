@@ -2,11 +2,12 @@
 AnyLoader testing CLI
 
 Commands:
-  search   <query> [--site NAME]              Search site modules, print results
-  links    <url>                              Get hoster links from a content page
-  extract  <url>                             Resolve a hoster URL to a direct media URL
-  pipe     <url>                             Full pipeline: links → extract (no download)
-  download <url> [--lang LANG] [--dir DIR]   Full pipeline + download with progress
+  search    <query> [--site NAME]              Search site modules, print results
+  links     <url>                              Get hoster links from a content page
+  extract   <url>                              Resolve a hoster URL to a direct media URL
+  pipe      <url>                              Full pipeline: links → extract (no download)
+  download  <url> [--lang LANG] [--dir DIR]   Full pipeline + download with progress
+  test-site <query> [--site NAME] [--limit N]  Test search + hoster extraction for one or all sites
 
 Examples:
   python cli.py search "avatar"
@@ -16,10 +17,15 @@ Examples:
   python cli.py pipe "https://filmpalast.to/stream/avatar-fire-and-ash"
   python cli.py download "https://filmpalast.to/stream/avatar-fire-and-ash"
   python cli.py download "https://filmpalast.to/stream/avatar-fire-and-ash" --lang de-dub --dir ~/Downloads
+  python cli.py test-site "avatar" --site filmpalast
+  python cli.py test-site "attack on titan"
 """
 
 import argparse
+import re
 import sys
+import concurrent.futures
+from urllib.parse import urlparse
 
 import urllib3
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
@@ -290,6 +296,208 @@ def cmd_download(url: str, language: str | None, download_dir: str, chunks: int)
         sys.exit(1)
 
 
+def cmd_test_site(query: str, site: str | None, limit: int):
+    from core.module_loader import get_all_site_modules, get_extractor_for_url
+
+    modules = get_all_site_modules()
+    if not modules:
+        print("[!] Keine Site-Module geladen. .py-Dateien in sites/ ablegen.")
+        sys.exit(1)
+
+    if site:
+        test_modules = [m for m in modules if site.lower() in m.NAME.lower()]
+        if not test_modules:
+            available = ", ".join(m.NAME for m in modules)
+            print(f"[!] Kein Modul für '{site}' gefunden.")
+            print(f"    Verfügbar: {available}")
+            sys.exit(1)
+    else:
+        test_modules = modules
+
+    if len(test_modules) > 1:
+        names = ", ".join(m.NAME for m in test_modules)
+        print(f"[*] Teste {len(test_modules)} Sites gleichzeitig: {names}")
+        print()
+
+    def _get_first_ep_url(module, result):
+        """For series: try to resolve the S01E01 URL. For movies: return url unchanged."""
+        if result.get("type") != "series":
+            return result["url"], ""
+        url = result["url"]
+        path = urlparse(url).path
+        # URL already points to a specific episode
+        if re.search(r's\d+e\d+', path, re.IGNORECASE):
+            return url, ""
+        if re.search(r'/staffel-\d+/episode-\d+', path):
+            return url, ""
+        if re.search(r'/filme/film-\d+', path):
+            return url, "Film 1"
+        # Navigate via get_episodes() to find S01E01
+        if hasattr(module, "get_episodes"):
+            try:
+                ep_data = module.get_episodes(url)
+                episodes = ep_data.get("episodes", {})
+                if episodes:
+                    try:
+                        first_key = str(min(int(k) for k in episodes.keys()))
+                    except (ValueError, TypeError):
+                        first_key = sorted(episodes.keys())[0]
+                    season = episodes[first_key]
+                    if season:
+                        ep = season[0]
+                        s_n = ep.get("season", first_key)
+                        e_n = ep.get("episode", 1)
+                        return ep["url"], f"S{int(s_n):02d}E{int(e_n):02d}"
+                movies = ep_data.get("movies", [])
+                if movies:
+                    return movies[0]["url"], "Film 1"
+            except Exception as e:
+                return url, f"(get_episodes fehlgeschlagen: {e})"
+        return url, ""
+
+    def _connectivity_check(base_url):
+        """Returns an error string if the site is unreachable, else None."""
+        import requests as _req
+        _UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+        try:
+            r = _req.get(base_url, timeout=10, headers={"User-Agent": _UA}, allow_redirects=True)
+            r.raise_for_status()
+            return None
+        except _req.exceptions.Timeout:
+            return "Timeout (>10s)"
+        except _req.exceptions.ConnectionError as e:
+            msg = str(e)
+            return f"Verbindungsfehler: {msg[:100]}"
+        except _req.exceptions.HTTPError as e:
+            return f"HTTP-Fehler: {e}"
+        except Exception as e:
+            return f"{type(e).__name__}: {str(e)[:100]}"
+
+    def _test_one(module):
+        name = module.NAME
+        base_url = getattr(module, "BASE_URL", "")
+
+        search_error = None
+        results = []
+        try:
+            results = module.search(query)
+        except Exception as e:
+            search_error = f"{type(e).__name__}: {e}"
+
+        if not results and not search_error:
+            conn_err = _connectivity_check(base_url)
+            search_error = conn_err if conn_err else "Keine Ergebnisse gefunden"
+
+        tested = []
+        for r in results[:limit]:
+            ep_url, ep_label = _get_first_ep_url(module, r)
+            links_error = None
+            links = []
+            try:
+                raw = module.get_links(ep_url)
+                for lk in raw:
+                    ext = get_extractor_for_url(lk["url"])
+                    links.append({**lk, "known": ext is not None})
+            except Exception as e:
+                links_error = f"{type(e).__name__}: {e}"
+            if not links and not links_error:
+                links_error = "Keine Hoster-Links gefunden"
+
+            tested.append({
+                "title":         r.get("title", "?"),
+                "type":          r.get("type", "movie"),
+                "year":          r.get("year"),
+                "url":           r["url"],
+                "episode_url":   ep_url,
+                "episode_label": ep_label,
+                "links":         links,
+                "links_error":   links_error,
+                "known":         sum(1 for l in links if l["known"]),
+                "unknown":       sum(1 for l in links if not l["known"]),
+            })
+
+        return {
+            "site":            name,
+            "query":           query,
+            "search_error":    search_error,
+            "results":         tested,
+            "titles_tested":   len(tested),
+            "total_hosters":   sum(len(t["links"]) for t in tested),
+            "known_hosters":   sum(t["known"] for t in tested),
+            "unknown_hosters": sum(t["unknown"] for t in tested),
+        }
+
+    # Run tests — parallel when multiple sites
+    if len(test_modules) == 1:
+        all_results = [_test_one(test_modules[0])]
+    else:
+        workers = min(len(test_modules), 8)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
+            futs = [ex.submit(_test_one, m) for m in test_modules]
+            all_results = [f.result() for f in concurrent.futures.as_completed(futs)]
+        all_results.sort(key=lambda x: x["site"])
+
+    W = 68
+    total_titles = total_hosters = total_known = total_unknown = 0
+
+    for sr in all_results:
+        _hr("─", W)
+        print(f"  {sr['site']}  ›  \"{sr['query']}\"")
+        _hr("─", W)
+
+        if sr["search_error"]:
+            print(f"  [!] Suche fehlgeschlagen: {sr['search_error']}")
+            print()
+            continue
+
+        if not sr["results"]:
+            print("  Keine Ergebnisse zum Testen.")
+            print()
+            continue
+
+        for i, r in enumerate(sr["results"], 1):
+            type_tag = "[Film]" if r["type"] == "movie" else "[Serie]"
+            year     = f" ({r['year']})" if r.get("year") else ""
+            ep_note  = f"  →  {r['episode_label']}" if r.get("episode_label") else ""
+            print(f"  {i}. {type_tag} {r['title']}{year}{ep_note}")
+            print(f"     {r['episode_url']}")
+
+            if r["links_error"]:
+                print(f"     [!] {r['links_error']}")
+            else:
+                kn  = r["known"]
+                un  = r["unknown"]
+                tot = kn + un
+                print(f"     Hoster: {tot} gefunden  ({kn} bekannt / {un} unbekannt)")
+                for lk in r["links"]:
+                    mark   = "✓" if lk["known"] else "✗"
+                    lang   = lk.get("language") or "?"
+                    hoster = lk.get("hoster") or urlparse(lk.get("url", "")).netloc
+                    suffix = "  [unbekannt]" if not lk["known"] else ""
+                    print(f"       {mark}  {hoster:<30} [{lang}]{suffix}")
+            print()
+
+        kn  = sr["known_hosters"]
+        un  = sr["unknown_hosters"]
+        tot = kn + un
+        print(f"  Ergebnis: {sr['titles_tested']} Titel | {tot} Hoster ({kn} bekannt / {un} unbekannt)")
+        print()
+
+        total_titles   += sr["titles_tested"]
+        total_hosters  += sr["total_hosters"]
+        total_known    += sr["known_hosters"]
+        total_unknown  += sr["unknown_hosters"]
+
+    if len(all_results) > 1:
+        _hr("═", W)
+        tot = total_known + total_unknown
+        print(
+            f"  GESAMT  {len(all_results)} Sites | {total_titles} Titel | "
+            f"{tot} Hoster ({total_known} bekannt / {total_unknown} unbekannt)"
+        )
+        _hr("═", W)
+
+
 # ── entry point ───────────────────────────────────────────────────────────────
 
 def main():
@@ -324,6 +532,15 @@ def main():
     p_dl.add_argument("--chunks", metavar="N", type=int, default=10,
                       help="Number of parallel chunks for direct file downloads (default: 10)")
 
+    p_test = sub.add_parser("test-site",
+                             help="Test search + hoster extraction for one or all sites")
+    p_test.add_argument("query", help="Search query")
+    p_test.add_argument("--site", metavar="NAME", default=None,
+                        help="Restrict to a specific site (partial match, e.g. filmpalast). "
+                             "Omit to test all sites in parallel.")
+    p_test.add_argument("--limit", metavar="N", type=int, default=3,
+                        help="Max results to test per site (default: 3)")
+
     args = parser.parse_args()
 
     if args.command == "search":
@@ -336,6 +553,8 @@ def main():
         cmd_pipe(args.url)
     elif args.command == "download":
         cmd_download(args.url, args.lang, args.dir, args.chunks)
+    elif args.command == "test-site":
+        cmd_test_site(args.query, args.site, args.limit)
 
 
 if __name__ == "__main__":
