@@ -40,7 +40,8 @@ A self-hosted download manager and streaming aggregator for anime, series, and m
 ## Requirements
 
 - Python 3.11+
-- `yt-dlp` and/or `ffmpeg` on `PATH` for HLS streams (optional but recommended)
+- `ffmpeg` on `PATH` for HLS streams (optional but recommended)
+- All Python dependencies (including `yt-dlp`) are installed via `requirements.txt`
 
 ---
 
@@ -269,8 +270,10 @@ All settings are stored in `data/preferences.json` and editable via the UI.
 | `chunks` | `10` | Parallel download chunks (HTTP range requests) |
 | `theme` | `"dark"` | `"dark"` or `"light"` |
 | `accent_color` | `"purple"` | One of: purple, blue, green, orange, red, pink, cyan, custom |
+| `custom_accent_hex` | `""` | Hex color used when `accent_color` is `"custom"` (e.g. `#ff6a00`) |
 | `animations_enabled` | `true` | Background particle animations |
 | `plex_enabled` | `false` | Show Plex watchlist button |
+| `plex_token` | `""` | Plex auth token (set automatically via OAuth PIN flow) |
 
 ---
 
