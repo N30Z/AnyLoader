@@ -84,9 +84,17 @@ def search(query: str) -> list[dict]:
         results = []
         seen: set[str] = set()
 
-        for a in soup.find_all("a", href=re.compile(r"/stream/\d+-.*\.html")):
+        # Restrict to the main content area — sidebars contain unrelated latest/popular links
+        container = (
+            soup.find("div", id="dle-content")
+            or soup.find("div", class_=re.compile(r"^(content|search.result)"))
+            or soup
+        )
+
+        for a in container.find_all("a", href=re.compile(r"/stream/\d+-.*\.html")):
             href = a.get("href", "")
-            if not href or href in seen:
+            # Skip comment anchors and fragment-only links
+            if not href or "#" in href or href in seen:
                 continue
             seen.add(href)
             if not href.startswith("http"):

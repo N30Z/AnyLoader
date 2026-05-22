@@ -100,44 +100,67 @@ def search(query: str) -> list[dict]:
 
 
 def get_links(url: str) -> list[dict]:
-    """
-    url must be a moflix episode API URL:
-      https://moflix-stream.xyz/api/v1/titles/{id}/seasons/{s}/episodes/{e}
-    Returns hoster links from episode.videos.
-    """
     try:
-        # Ensure it's the API form; convert SPA form if needed
         if "/api/v1/" not in url:
-            url = _spa_to_api(url)
-        if not url:
-            return []
+            api_url = _spa_to_api(url)
+            if not api_url:
+                # Movie title URL — no season/episode in path
+                title_id = _extract_title_id(url)
+                return _get_movie_links(title_id) if title_id else []
+        else:
+            api_url = url
 
         resp = requests.get(
-            url + "?loader=episodePage",
+            api_url + "?loader=episodePage",
+            headers=_HEADERS,
+            timeout=15,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        return _videos_to_links(data.get("episode", {}).get("videos", []))
+    except Exception:
+        return []
+
+
+def _get_movie_links(title_id: int) -> list[dict]:
+    try:
+        resp = requests.get(
+            f"{_API}/titles/{title_id}?loader=titlePage",
             headers=_HEADERS,
             timeout=15,
         )
         resp.raise_for_status()
         data = resp.json()
 
-        episode = data.get("episode", {})
-        videos = episode.get("videos", [])
+        # Videos live at title.videos.data or title.videos (list)
+        raw = data.get("title", {}).get("videos", {})
+        if isinstance(raw, dict):
+            videos = raw.get("data", [])
+        elif isinstance(raw, list):
+            videos = raw
+        else:
+            # Fallback: top-level "videos" key
+            raw = data.get("videos", {})
+            videos = raw.get("data", []) if isinstance(raw, dict) else (raw if isinstance(raw, list) else [])
 
-        links = []
-        seen: set[str] = set()
-        for v in videos:
-            src = v.get("src", "").strip()
-            if not src or src in seen:
-                continue
-            seen.add(src)
-            lang_raw = v.get("language", "de")
-            language = _LANG_MAP.get(lang_raw, "de-dub")
-            domain = urlparse(src).netloc.lstrip("www.")
-            links.append({"hoster": domain, "url": src, "language": language})
-
-        return links
+        return _videos_to_links(videos)
     except Exception:
         return []
+
+
+def _videos_to_links(videos: list) -> list[dict]:
+    links = []
+    seen: set[str] = set()
+    for v in videos:
+        src = v.get("src", "").strip()
+        if not src or src in seen:
+            continue
+        seen.add(src)
+        lang_raw = v.get("language", "de")
+        language = _LANG_MAP.get(lang_raw, "de-dub")
+        domain = urlparse(src).netloc.lstrip("www.")
+        links.append({"hoster": domain, "url": src, "language": language})
+    return links
 
 
 def get_episodes(series_url: str) -> dict:

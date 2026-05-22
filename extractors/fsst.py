@@ -17,7 +17,7 @@ import re
 import requests
 from urllib.parse import urlparse
 
-DOMAINS = ["fsst.online", "incvideo1.online"]
+DOMAINS = ["fsst.online", "incvideo1.online", "moflix.rpmplay.xyz", "moflix.upns.xyz"]
 
 _HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
@@ -35,9 +35,15 @@ _QUALITY_RE = re.compile(r'\[([^\]]+)\]\s*(https?://[^\s,\[\'\"]+)')
 
 def extract(url: str) -> str | None:
     try:
+        domain = urlparse(url).netloc
+        referer = (
+            "https://moflix-stream.xyz/"
+            if "moflix" in domain
+            else "https://kinoger.com/"
+        )
         resp = requests.get(
             url,
-            headers={**_HEADERS, "Referer": "https://kinoger.com/"},
+            headers={**_HEADERS, "Referer": referer},
             allow_redirects=True,
             timeout=15,
         )

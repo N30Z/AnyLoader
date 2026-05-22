@@ -186,7 +186,8 @@ def get_popular() -> dict:
 
 ## Step 3 — Implementation rules
 
-- Use `requests` + `BeautifulSoup` for all HTML parsing.
+- Use `requests` for all HTTP calls. Add `BeautifulSoup` only when the site serves HTML.
+  For JSON-API-based sites, parse `resp.json()` directly — no BeautifulSoup needed.
 - Pass a realistic `User-Agent` header to every request:
   `"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"`
 - All URLs in return values must be **absolute**. Prepend `BASE_URL` for relative hrefs.
@@ -195,6 +196,11 @@ def get_popular() -> dict:
 - If movie vs. series cannot be determined with certainty, default to `"series"`.
 - `get_links()` must return links from **all** languages found on the page, not just one.
   The download manager applies the language filter.
+- If the site uses TMDB for metadata, reuse the project-wide API key instead of hardcoding a new one:
+  ```python
+  import os
+  _API_KEY = os.environ.get("TMDB_API_KEY", "382956036af4dcc39ae06e5c1a6083d9")
+  ```
 
 ---
 
