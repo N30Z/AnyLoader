@@ -275,6 +275,76 @@ document.addEventListener('DOMContentLoaded', function() {
         // Provider is now auto-detected on backend - no UI needed
     }
 
+    // ── site filter checkboxes ────────────────────────────────────────────────
+
+    const SITE_LABELS = {
+        'aniworld.to':       'Anime',
+        's.to':              'Serien',
+        'movie4k.sx':        'Movies',
+        'filmpalast.to':     'Filmpalast',
+        'kinoger.com':       'Kinoger',
+        'megakino4.org':     'MegaKino',
+        'moflix-stream.xyz': 'Moflix',
+    };
+    const SITE_FILTER_KEY = 'selectedSiteFilters';
+
+    function initSiteFilters() {
+        const container = document.getElementById('nav-search-filters');
+        if (!container) return;
+
+        fetch('/api/providers')
+            .then(r => r.json())
+            .then(data => {
+                const providers = (data.providers || []);
+                const saved = _loadSavedSites(providers);
+
+                container.innerHTML = '';
+                providers.forEach(name => {
+                    const label = document.createElement('label');
+                    label.className = 'site-option';
+
+                    const cb = document.createElement('input');
+                    cb.type = 'checkbox';
+                    cb.name = 'site';
+                    cb.value = name;
+                    cb.id = 'site-' + name.replace(/[^a-z0-9]/gi, '-');
+                    cb.checked = saved.includes(name);
+                    cb.addEventListener('change', _saveSiteSelection);
+
+                    const span = document.createElement('span');
+                    span.className = 'checkbox-label';
+                    span.textContent = SITE_LABELS[name] || name.split('.')[0];
+
+                    label.appendChild(cb);
+                    label.appendChild(span);
+                    container.appendChild(label);
+                });
+            })
+            .catch(() => {});
+    }
+
+    function _loadSavedSites(available) {
+        try {
+            const raw = localStorage.getItem(SITE_FILTER_KEY);
+            if (raw) {
+                const parsed = JSON.parse(raw);
+                if (Array.isArray(parsed) && parsed.length > 0) {
+                    return parsed.filter(s => available.includes(s));
+                }
+            }
+        } catch (_) {}
+        return available.slice(); // default: all checked
+    }
+
+    function _saveSiteSelection() {
+        const checked = Array.from(
+            document.querySelectorAll('input[name="site"]:checked')
+        ).map(cb => cb.value);
+        try { localStorage.setItem(SITE_FILTER_KEY, JSON.stringify(checked)); } catch (_) {}
+    }
+
+    initSiteFilters();
+
     function populateLanguageDropdown(site, languages) {
         if (!languageSelect) {
             console.error('Language select element not found!');
