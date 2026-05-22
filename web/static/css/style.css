@@ -2180,6 +2180,17 @@ body[data-theme="dark"] .episode-progress-text {
     opacity: 0.8;
 }
 
+/* Animation keyframes needed by modal overlays */
+@keyframes fadeIn {
+    from { opacity: 0; }
+    to   { opacity: 1; }
+}
+
+@keyframes scaleIn {
+    from { transform: scale(0.92); opacity: 0; }
+    to   { transform: scale(1);    opacity: 1; }
+}
+
 /* Modal Styles */
 .modal-overlay {
     position: fixed;
@@ -2213,8 +2224,7 @@ body[data-theme="dark"] .episode-progress-text {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    padding-top: 1.5rem;
-    padding-left: 1.5rem;
+    padding: 1rem 1.5rem;
     border-bottom: 1px solid var(--border-color);
     transition: border-color 0.3s ease;
 }
@@ -2266,6 +2276,29 @@ body[data-theme="dark"] .episode-progress-text {
     color: var(--text-secondary);
     font-size: 30px;
     transition: color 0.3s ease;
+}
+
+.modal-type-badge {
+    display: inline-block;
+    font-size: 0.65rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    padding: 2px 8px;
+    border-radius: 20px;
+    vertical-align: middle;
+    margin-left: 0.5rem;
+    background: var(--accent-primary);
+    color: #fff;
+    opacity: 0.85;
+}
+
+.modal-type-badge[data-type="movie"] {
+    background: linear-gradient(135deg, #f59e0b, #d97706);
+}
+
+.modal-type-badge[data-type="series"] {
+    background: linear-gradient(135deg, var(--accent-primary), var(--accent-secondary));
 }
 
 .path-info-icon {
@@ -2695,6 +2728,35 @@ body[data-theme="dark"] .episode-progress-text {
     border-radius: 6px;
     background: var(--tree-bg);
     transition: background 0.3s ease, border-color 0.3s ease;
+}
+
+.episode-empty-state {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.75rem;
+    padding: 2rem 1.5rem;
+    color: var(--text-tertiary);
+    text-align: center;
+}
+
+.episode-empty-state i {
+    font-size: 2rem;
+    color: var(--accent-primary);
+    opacity: 0.6;
+}
+
+.episode-empty-state p {
+    margin: 0;
+    font-size: 0.9rem;
+    line-height: 1.5;
+}
+
+.episode-empty-state small {
+    font-size: 0.78rem;
+    color: var(--text-tertiary);
+    opacity: 0.8;
 }
 
 .season-container {

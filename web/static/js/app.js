@@ -643,21 +643,42 @@ return response.json();
         selectedEpisodes.clear();
         selectionMode = null;
         availableEpisodes = {};
+        availableMovies = [];
         currentDescription = '';
 
         // Populate modal
-        document.getElementById('download-anime-title').textContent = animeTitle;
+        const titleEl = document.getElementById('download-anime-title');
+        titleEl.textContent = animeTitle;
+        // Show a type badge next to the title
+        const MOVIE_SITES_DETECT = ['movie4k.sx', 'filmpalast.to', 'kinoger.com', 'megakino4.org', 'moflix-stream.xyz'];
+        const isMovieSite = MOVIE_SITES_DETECT.includes(detectedSite);
+        let typeBadge = titleEl.parentNode.querySelector('.modal-type-badge');
+        if (!typeBadge) {
+            typeBadge = document.createElement('span');
+            typeBadge.className = 'modal-type-badge';
+            titleEl.after(typeBadge);
+        }
+        typeBadge.textContent = isMovieSite ? 'Movie' : 'Series';
+        typeBadge.dataset.type = isMovieSite ? 'movie' : 'series';
 
-        // Show cover when available (hide only on narrow/mobile view)
+        // Show cover when available
         const coverContainer = document.getElementById('download-cover');
         const coverImg = document.getElementById('download-cover-img');
         if (coverContainer && coverImg) {
-            if (window.innerWidth < 480 || !coverUrl) {
+            if (!coverUrl) {
                 coverContainer.style.display = 'none';
             } else {
-                // ensure full URL if a relative cover path was provided
-                let resolved = coverUrl || '';
-                try { resolved = new URL(resolved, window.location.origin).href; } catch (_) {}
+                // Normalize relative / protocol-relative cover URLs (same as home cards)
+                let resolved = coverUrl;
+                if (!resolved.startsWith('data:') && !resolved.startsWith('http')) {
+                    if (resolved.startsWith('//')) {
+                        resolved = 'https:' + resolved;
+                    } else if (resolved.startsWith('/')) {
+                        const siteBase = { 'aniworld.to': 'https://aniworld.to', 's.to': 'https://s.to', 'movie4k.sx': 'https://movie4k.sx' };
+                        const site = currentDownloadData.site || detectedSite;
+                        resolved = (siteBase[site] || 'https://aniworld.to') + resolved;
+                    }
+                }
                 coverImg.src = resolved;
                 coverImg.alt = animeTitle || 'Cover';
                 coverContainer.style.display = 'block';
@@ -680,6 +701,12 @@ return response.json();
 
         // Reset episode selection visibility
         if (episodeSelection) episodeSelection.style.display = '';
+
+        // Reset movie-specific footer buttons
+        const moviePlayBtn = document.getElementById('movie-play-btn');
+        const movieCastBtn = document.getElementById('movie-cast-btn');
+        if (moviePlayBtn) moviePlayBtn.style.display = 'none';
+        if (movieCastBtn) movieCastBtn.style.display = 'none';
 
         // Reset action button
         confirmDownload.textContent = 'Start Download';
@@ -796,13 +823,16 @@ return response.json();
                     }
                 }
             } else {
-                showNotification(data.error || 'Failed to load episodes', 'error');
+                const errMsg = data.error || 'Failed to load episodes';
+                showNotification(errMsg, 'error');
+                episodeTree.innerHTML = `<div class="episode-empty-state"><i class="fas fa-exclamation-circle"></i><p>${escapeHtml(errMsg)}</p></div>`;
                 populateLanguageDropdown(currentDownloadData.site);
             }
         })
         .catch(error => {
             console.error('Failed to fetch episodes:', error);
             showNotification('Failed to load episodes', 'error');
+            episodeTree.innerHTML = '<div class="episode-empty-state"><i class="fas fa-exclamation-circle"></i><p>Failed to load episodes. Check your connection.</p></div>';
             populateLanguageDropdown(currentDownloadData.site);
         })
         .finally(() => {
@@ -831,7 +861,8 @@ return response.json();
         // Show subscribe button for series (not for single movies), and check subscription status
         const subscribeBtn = document.getElementById('subscribe-btn');
         const subscriptionOptions = document.getElementById('subscription-options');
-        const isMovie = currentDownloadData.site === 'movie4k.sx';
+        const MOVIE_SITES = ['movie4k.sx', 'filmpalast.to', 'kinoger.com', 'megakino4.org', 'moflix-stream.xyz'];
+        const isMovie = MOVIE_SITES.includes(currentDownloadData.site);
 
         if (subscribeBtn && !isMovie && currentDownloadData.url) {
             subscribeBtn.style.display = 'inline-flex';
@@ -1113,6 +1144,16 @@ return response.json();
             }
 
             episodeTree.appendChild(seasonNav);
+        }
+
+        // No episodes and no movies → show empty state
+        if (seasonNums.length === 0 && (!availableMovies || availableMovies.length === 0)) {
+            const emptyEl = document.createElement('div');
+            emptyEl.className = 'episode-empty-state';
+            emptyEl.innerHTML = '<i class="fas fa-exclamation-circle"></i><p>No episodes found for this series.<br><small>The site may be blocking requests (Cloudflare) or the URL is unsupported.</small></p>';
+            episodeTree.appendChild(emptyEl);
+            updateSelectedCount();
+            return;
         }
 
         // Episode table container
