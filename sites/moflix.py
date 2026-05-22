@@ -62,6 +62,12 @@ def search(query: str) -> list[dict]:
             title_id = item.get("id")
             if not title_id or title_id in seen:
                 continue
+            # Skip person/cast results — their frontend URLs are /people/* not /titles/*
+            model_type = str(item.get("model_type") or item.get("type") or "").lower()
+            if "person" in model_type or "people" in model_type:
+                continue
+            if item.get("is_series") is None and not item.get("poster") and not item.get("backdrop"):
+                continue
             seen.add(title_id)
 
             name = item.get("name", "")
