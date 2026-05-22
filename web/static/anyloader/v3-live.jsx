@@ -424,6 +424,55 @@ function LiveV3MobilePrefs(props) {
   );
 }
 
+/* ── Live queue wrappers ─────────────────────────────────────────── */
+
+function _normalizeQueueItem(item) {
+  return {
+    id:     item.id || item.task_id || String(Date.now() + Math.random()),
+    title:  item.title || item.anime_title || "Unknown",
+    ep:     item.episode ? `S${String(item.season || 1).padStart(2,"0")}E${String(item.episode).padStart(2,"0")}` : "—",
+    kind:   item.kind || (item.episode ? "series" : "movie"),
+    status: item.status || "queued",
+    pct:    item.progress || item.pct || 0,
+    speed:  item.speed ? `${item.speed} MB/s` : "—",
+    eta:    item.eta || "—",
+    size:   item.size || "—",
+    error:  item.error || "",
+    hue:    _hueFromTitle(item.title || item.anime_title || ""),
+  };
+}
+
+function _startQueuePoll(setItems) {
+  let cancelled = false;
+  const poll = async () => {
+    try {
+      const data = await api.queueStatus();
+      if (cancelled) return;
+      const raw = Array.isArray(data) ? data : (data && typeof data === "object" ? Object.values(data) : []);
+      const normalized = raw.map(_normalizeQueueItem);
+      window.SAMPLE_QUEUE = normalized;
+      setItems(normalized);
+    } catch (err) {
+      if (!cancelled) console.warn("[live] queue:", err.message);
+    }
+  };
+  poll();
+  const id = setInterval(poll, 2000);
+  return () => { cancelled = true; clearInterval(id); };
+}
+
+function LiveV3Queue({ onClose = () => {} }) {
+  const [items, setItems] = React.useState(window.SAMPLE_QUEUE || []);
+  React.useEffect(() => _startQueuePoll(setItems), []);
+  return <V3QueueModal onClose={onClose} items={items} />;
+}
+
+function LiveV3MobileQueue({ onClose = () => {} }) {
+  const [items, setItems] = React.useState(window.SAMPLE_QUEUE || []);
+  React.useEffect(() => _startQueuePoll(setItems), []);
+  return <V3MobileQueueSheet onClose={onClose} items={items} />;
+}
+
 /* ── Tiny corner badge that appears while loading or on error ────── */
 function LiveBadge({ label, tone = "info" }) {
   const tones = {
@@ -480,5 +529,6 @@ const liveActions = {
 Object.assign(window, {
   LiveV3HomePage, LiveV3SearchResults, LiveV3FileBrowser, LiveV3Subscriptions, LiveV3Preferences,
   LiveV3MobileHomePage, LiveV3MobileSearch, LiveV3MobileLibrary, LiveV3MobileSubs, LiveV3MobilePrefs,
+  LiveV3Queue, LiveV3MobileQueue,
   LiveBadge, liveActions,
 });

@@ -68,6 +68,35 @@ function MobileHeader({ title, subtitle, onBack, right }) {
 }
 
 function MobileQueuePill({ onClick }) {
+  const [queue, setQueue] = React.useState(window.SAMPLE_QUEUE || []);
+  React.useEffect(() => {
+    const id = setInterval(() => setQueue([...(window.SAMPLE_QUEUE || [])]), 1500);
+    return () => clearInterval(id);
+  }, []);
+
+  const active = queue.filter(q => q.status === "downloading");
+  const queued = queue.filter(q => q.status === "queued");
+  const totalPct = active.length ? Math.round(active.reduce((a, q) => a + (q.pct || 0), 0) / active.length) : 0;
+  const totalSpeed = active.reduce((a, q) => {
+    const m = String(q.speed || "").match(/([\d.]+)/);
+    return a + (m ? parseFloat(m[1]) : 0);
+  }, 0);
+
+  if (queue.length === 0) return (
+    <div onClick={onClick} style={{
+      position: "absolute", left: 16, right: 16, bottom: 100,
+      background: v3.bgRaised, border: `1px solid ${v3.border}`,
+      borderRadius: 999, padding: "12px 16px",
+      display: "flex", alignItems: "center", gap: 10,
+      boxShadow: "0 10px 30px rgba(0,0,0,0.45)",
+      backdropFilter: "blur(20px)", cursor: "pointer",
+    }}>
+      <Icon name="download" size={14} style={{ color: v3.textDim }} />
+      <span style={{ flex: 1, fontFamily: "Geist, sans-serif", fontSize: 12.5, color: v3.textDim }}>Open queue</span>
+      <Icon name="chevron-up" size={14} style={{ color: v3.textMute }} />
+    </div>
+  );
+
   return (
     <div onClick={onClick} style={{
       position: "absolute", left: 16, right: 16, bottom: 100,
@@ -81,20 +110,20 @@ function MobileQueuePill({ onClick }) {
         <svg width="22" height="22" viewBox="0 0 22 22">
           <circle cx="11" cy="11" r="9" fill="none" stroke={v3.borderSoft} strokeWidth="2" />
           <circle cx="11" cy="11" r="9" fill="none" stroke={v3.active} strokeWidth="2"
-            strokeDasharray={`${0.57 * 56.5} 56.5`} strokeLinecap="round"
+            strokeDasharray={`${(totalPct/100) * 56.5} 56.5`} strokeLinecap="round"
             transform="rotate(-90 11 11)" />
         </svg>
         <div style={{
           position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center",
           fontFamily: "'Geist Mono', monospace", fontSize: 8, fontWeight: 600, color: v3.text,
-        }}>57</div>
+        }}>{totalPct}</div>
       </div>
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ fontFamily: "Geist, sans-serif", fontSize: 12.5, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: v3.text }}>
-          Downloading 2 · 2 queued
+          {active.length > 0 ? `Downloading ${active.length}` : `${queued.length} queued`}{queued.length > 0 && active.length > 0 ? ` · ${queued.length} queued` : ""}
         </div>
         <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, color: v3.textDim, marginTop: 1 }}>
-          20.5 MB/s · ETA 04:18
+          {totalSpeed > 0 ? `${totalSpeed.toFixed(1)} MB/s` : "idle"}
         </div>
       </div>
       <Icon name="chevron-up" size={14} style={{ color: v3.textDim }} />
@@ -655,12 +684,66 @@ function V3MobileSearch({ query = "frieren", onNavigate = () => {}, onOpenSeries
 /* Mobile Download Sheet (full-screen, not a centered dialog)      */
 /* ---------------------------------------------------------------- */
 function V3MobileDownloadSheet({ series, onClose = () => {} }) {
-  const s = series || SEARCH_RESULTS[0];
-  const [lang, setLang] = React.useState(s.langs ? s.langs[0] : "de-dub");
-  const [sel, setSel]   = React.useState({ "1-3": true, "1-4": true, "1-5": true, "2-1": true });
-  const [openSeasons, setOpenSeasons] = React.useState({ 1: true, 2: false });
+  const s = series || SEARCH_RESULTS[0] || {};
+  const langs = s.langs && s.langs.length ? s.langs : ["de-dub", "en-sub", "de-sub"];
+  const [lang, setLang] = React.useState(langs[0]);
+  const [sel, setSel]   = React.useState({});
+  const [openSeasons, setOpenSeasons] = React.useState({});
   const total = Object.values(sel).filter(Boolean).length;
-  const langs = s.langs || ["de-dub", "en-sub"];
+
+  // Live episode fetch — same pattern as V3DownloadModal (desktop)
+  const [liveSeasons, setLiveSeasons] = React.useState(null);
+  const [epStatus,    setEpStatus]    = React.useState({ loading: false, error: null });
+  const url = s.url || s.series_url;
+  React.useEffect(() => {
+    if (!url || !window.api?.episodes) return;
+    let cancelled = false;
+    setEpStatus({ loading: true, error: null });
+    window.api.episodes(url)
+      .then(data => {
+        if (cancelled) return;
+        let parsed = [];
+        if (Array.isArray(data?.seasons)) {
+          parsed = data.seasons.map(sea => ({
+            n: sea.n || sea.season || 1,
+            year: sea.year || "",
+            episodes: (sea.episodes || []).map(ep => ({
+              n: ep.n || ep.episode || ep.number || 0,
+              title: ep.title || ep.name || "—",
+              runtime: ep.runtime || ep.duration || "",
+              dl: !!(ep.downloaded || ep.on_disk),
+            })),
+          }));
+        } else if (Array.isArray(data?.episodes)) {
+          const by = {};
+          data.episodes.forEach(ep => {
+            const sn = ep.season || ep.s || 1;
+            (by[sn] = by[sn] || { n: sn, year: "", episodes: [] }).episodes.push({
+              n: ep.episode || ep.n || ep.number || 0,
+              title: ep.title || ep.name || "—",
+              runtime: ep.runtime || ep.duration || "",
+              dl: !!(ep.downloaded || ep.on_disk),
+            });
+          });
+          parsed = Object.values(by);
+        }
+        if (parsed.length) {
+          setOpenSeasons({ [parsed[0].n]: true });
+        }
+        setLiveSeasons(parsed);
+        setEpStatus({ loading: false, error: null });
+      })
+      .catch(err => {
+        if (cancelled) return;
+        console.warn("[mobile-sheet] episodes:", err.message);
+        setEpStatus({ loading: false, error: err.message });
+      });
+    return () => { cancelled = true; };
+  }, [url]);
+
+  const seasons = (liveSeasons && liveSeasons.length)
+    ? liveSeasons
+    : (SAMPLE_SEASONS && SAMPLE_SEASONS.length ? SAMPLE_SEASONS : []);
 
   return (
     <div style={{
@@ -731,7 +814,17 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
 
       {/* Episode tree */}
       <div style={{ flex: 1, overflow: "auto", padding: "8px 0 110px" }}>
-        {SAMPLE_SEASONS.map(season => (
+        {seasons.length === 0 ? (
+          <div style={{ padding: "48px 20px", textAlign: "center", fontFamily: "Geist, sans-serif", fontSize: 13, color: v3.textMute, lineHeight: 1.6 }}>
+            {epStatus.loading
+              ? "Fetching episodes…"
+              : epStatus.error
+                ? `Couldn't load episodes (${epStatus.error}).`
+                : url
+                  ? "No episodes found."
+                  : "Episode list will appear once resolved."}
+          </div>
+        ) : seasons.map(season => (
           <div key={season.n}>
             <button onClick={() => setOpenSeasons(o => ({ ...o, [season.n]: !o[season.n] }))} style={{
               width: "100%", display: "flex", alignItems: "center", gap: 10,

@@ -13,9 +13,9 @@ const SAMPLE_SUBS = [];
 const STATS = { series: 0, episodes: 0, movies: 0, size: "—" };
 
 /* ------------------------------------------------------------------ */
-/* MediaCover — placeholder cover with title typed on it.
-   Two-tone diagonal field + provider-color hue. Never hand-drawn art. */
-function MediaCover({ title, hue = 220, kind = "series", width = "100%", aspect = "2 / 3", style = {} }) {
+/* MediaCover — shows real cover art when available, gradient placeholder otherwise.
+   Pass `cover` (URL string) to render the actual image; gradient shows on load/error. */
+function MediaCover({ title, cover, hue = 220, kind = "series", width = "100%", aspect = "2 / 3", style = {} }) {
   const bg1 = `oklch(0.32 0.06 ${hue})`;
   const bg2 = `oklch(0.18 0.04 ${hue})`;
   const accent = `oklch(0.78 0.12 ${hue})`;
@@ -25,7 +25,7 @@ function MediaCover({ title, hue = 220, kind = "series", width = "100%", aspect 
       position: "relative", background: `linear-gradient(135deg, ${bg1} 0%, ${bg2} 100%)`,
       ...style,
     }}>
-      {/* subtle stripe field */}
+      {/* subtle stripe field — visible when no cover or while image loads */}
       <div style={{
         position: "absolute", inset: 0,
         backgroundImage: `repeating-linear-gradient(135deg, transparent 0, transparent 14px, ${accent}10 14px, ${accent}10 15px)`,
@@ -37,12 +37,18 @@ function MediaCover({ title, hue = 220, kind = "series", width = "100%", aspect 
         fontFamily: "'Geist Mono', monospace", fontSize: 9, letterSpacing: "0.08em",
         textTransform: "uppercase", color: accent, opacity: 0.9,
       }}>{kind}</div>
-      {/* title baked in — looks intentional, not placeholder-y */}
+      {/* title — shown when no cover image */}
       <div style={{
         position: "absolute", left: 10, right: 10, bottom: 10,
         fontFamily: "Geist, sans-serif", fontWeight: 600, fontSize: 14,
         lineHeight: 1.2, color: "#fff", textShadow: "0 1px 4px rgba(0,0,0,0.4)",
       }}>{title}</div>
+      {/* Real cover image — overlays gradient; hides itself on error */}
+      {cover && (
+        <img src={cover} alt={title} style={{
+          position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover",
+        }} onError={e => { e.target.style.display = "none"; }} />
+      )}
     </div>
   );
 }

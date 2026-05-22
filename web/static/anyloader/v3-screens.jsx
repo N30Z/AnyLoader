@@ -73,10 +73,37 @@ function V3Nav({ active = "home", query = "", onNavigate = () => {}, onSearch = 
   );
 }
 
-/* Subtle reusable bottom queue pill — same as home's */
+/* Subtle reusable bottom queue pill — polls SAMPLE_QUEUE for live counts */
 function V3QueuePillFloating({ onClick }) {
-  const active = SAMPLE_QUEUE.filter(q => q.status === "downloading");
-  const totalPct = Math.round(active.reduce((a, q) => a + q.pct, 0) / Math.max(active.length, 1));
+  const [queue, setQueue] = React.useState(window.SAMPLE_QUEUE || []);
+  React.useEffect(() => {
+    const id = setInterval(() => setQueue([...(window.SAMPLE_QUEUE || [])]), 1500);
+    return () => clearInterval(id);
+  }, []);
+
+  const active = queue.filter(q => q.status === "downloading");
+  const queued = queue.filter(q => q.status === "queued");
+  const totalPct = active.length ? Math.round(active.reduce((a, q) => a + (q.pct || 0), 0) / active.length) : 0;
+  const totalSpeed = active.reduce((a, q) => {
+    const m = String(q.speed || "").match(/([\d.]+)/);
+    return a + (m ? parseFloat(m[1]) : 0);
+  }, 0);
+
+  if (queue.length === 0) return (
+    <div onClick={onClick} style={{
+      position: "absolute", left: "50%", bottom: 28, transform: "translateX(-50%)",
+      background: v3.bgRaised, border: `1px solid ${v3.border}`,
+      borderRadius: 999, padding: "10px 18px",
+      display: "flex", alignItems: "center", gap: 10,
+      boxShadow: "0 12px 40px rgba(0,0,0,0.4)",
+      backdropFilter: "blur(20px)", zIndex: 10, cursor: "pointer",
+    }}>
+      <Icon name="download" size={13} style={{ color: v3.textDim }} />
+      <span style={{ fontFamily: "Geist, sans-serif", fontSize: 13, color: v3.textDim }}>Open queue</span>
+      <Icon name="chevron-up" size={11} style={{ color: v3.textMute }} />
+    </div>
+  );
+
   return (
     <div onClick={onClick} style={{
       position: "absolute", left: "50%", bottom: 28, transform: "translateX(-50%)",
@@ -101,16 +128,15 @@ function V3QueuePillFloating({ onClick }) {
       </div>
       <div style={{ display: "flex", alignItems: "baseline", gap: 8, flex: 1 }}>
         <span style={{ fontFamily: "Geist, sans-serif", fontSize: 13, fontWeight: 600, color: v3.text }}>
-          Downloading 2 episodes
+          {active.length > 0 ? `Downloading ${active.length} episode${active.length !== 1 ? "s" : ""}` : `${queued.length} queued`}
         </span>
-        <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 11, color: v3.textDim }}>
-          · 2 queued · 20.5 MB/s
-        </span>
+        {active.length > 0 && (
+          <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 11, color: v3.textDim }}>
+            · {queued.length} queued{totalSpeed > 0 ? ` · ${totalSpeed.toFixed(1)} MB/s` : ""}
+          </span>
+        )}
       </div>
       <div style={{ display: "flex", gap: 4 }}>
-        <button style={{ background: "transparent", border: "none", color: v3.textDim, width: 30, height: 30, borderRadius: "50%", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
-          <Icon name="pause" size={13} />
-        </button>
         <button style={{ background: v3.text, color: v3.bg, border: "none", padding: "0 14px", height: 30, borderRadius: 999, cursor: "pointer", fontFamily: "Geist, sans-serif", fontSize: 12, fontWeight: 600, display: "flex", alignItems: "center", gap: 5 }}>
           Open queue <Icon name="chevron-up" size={11} />
         </button>
@@ -474,10 +500,10 @@ function V3DownloadModal({ series, onClose = () => {} }) {
         }}>
           <div>
             <div style={{ fontFamily: "Geist, sans-serif", fontSize: 13, fontWeight: 600, color: v3.text }}>
-              {total} of 14 episodes
+              {total} episode{total !== 1 ? "s" : ""} selected
             </div>
             <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10.5, color: v3.textMute, marginTop: 2 }}>
-              ≈ {(total * 0.45).toFixed(1)} GB · ~{Math.max(1, Math.round(total * 1.8))} min via VOE
+              {epStatus.loading ? "Loading episodes…" : epStatus.error ? "Could not load episodes" : `≈ ${(total * 0.45).toFixed(1)} GB · ~${Math.max(1, Math.round(total * 1.8))} min`}
             </div>
           </div>
           <div style={{ flex: 1 }}></div>
