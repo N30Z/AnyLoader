@@ -18,6 +18,8 @@ from urllib.parse import quote
 
 import requests
 
+from core.log_levels import TMDB, COVER
+
 logger = logging.getLogger(__name__)
 
 _API_KEY = os.environ.get("TMDB_API_KEY", "382956036af4dcc39ae06e5c1a6083d9")
@@ -42,7 +44,7 @@ def _tmdb_search(title: str, year: int | str | None, endpoint: str) -> list[dict
     if year:
         year_key = "primary_release_year" if "movie" in endpoint else "first_air_date_year"
         params[year_key] = str(year)
-    logger.debug("TMDB search: endpoint=%s title=%r year=%s", endpoint, title, year)
+    logger.log(TMDB, "TMDB search: endpoint=%s title=%r year=%s", endpoint, title, year)
     try:
         resp = requests.get(
             f"{_TMDB_BASE}/{endpoint}",
@@ -52,10 +54,10 @@ def _tmdb_search(title: str, year: int | str | None, endpoint: str) -> list[dict
         )
         resp.raise_for_status()
         results = resp.json().get("results", [])
-        logger.debug("TMDB search returned %d result(s) for %r", len(results), title)
+        logger.log(TMDB, "TMDB search returned %d result(s) for %r", len(results), title)
         return results
     except Exception as exc:
-        logger.debug("TMDB search failed for %r via %s: %s", title, endpoint, exc)
+        logger.log(TMDB, "TMDB search failed for %r via %s: %s", title, endpoint, exc)
         return []
 
 
@@ -64,10 +66,11 @@ def _best_result(results: list[dict], title: str, name_field: str) -> dict | Non
     candidates = [(r, _similarity(title, r.get(name_field) or ""))
                   for r in results if r.get("poster_path")]
     if not candidates:
-        logger.debug("No TMDB candidates with poster for %r", title)
+        logger.log(TMDB, "No TMDB candidates with poster for %r", title)
         return None
     best, score = max(candidates, key=lambda x: x[1])
-    logger.debug(
+    logger.log(
+        TMDB,
         "Best TMDB match for %r: %r (score=%.2f, id=%s)",
         title, best.get(name_field) or best.get("title"), score, best.get("id"),
     )
@@ -134,13 +137,13 @@ def get_cover_url(
     if best:
         url = _poster_url(best, size)
         if url:
-            logger.debug("Cover resolved via TMDB for %r: %s", title, url)
+            logger.log(COVER, "Cover resolved via TMDB for %r: %s", title, url)
             return url
 
     if fallback_url:
-        logger.debug("Cover falling back to source URL for %r: %s", title, fallback_url)
+        logger.log(COVER, "Cover falling back to source URL for %r: %s", title, fallback_url)
     else:
-        logger.debug("No cover found for %r", title)
+        logger.log(COVER, "No cover found for %r", title)
     return fallback_url
 
 
@@ -189,12 +192,12 @@ def download_cover(
     url = get_cover_url(title, year=year, media_type=media_type,
                         fallback_url=fallback_url, size=size)
     if not url:
-        logger.debug("download_cover: no URL resolved for %r, skipping download", title)
+        logger.log(COVER, "download_cover: no URL resolved for %r, skipping download", title)
         return None
 
     dest = Path(dest_path)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    logger.debug("download_cover: fetching %s -> %s", url, dest)
+    logger.log(COVER, "download_cover: fetching %s -> %s", url, dest)
 
     try:
         resp = requests.get(url, headers=_HEADERS, timeout=15, stream=True)
@@ -203,8 +206,8 @@ def download_cover(
             for chunk in resp.iter_content(chunk_size=65536):
                 if chunk:
                     f.write(chunk)
-        logger.debug("download_cover: saved %s (%d bytes)", dest, dest.stat().st_size)
+        logger.log(COVER, "download_cover: saved %s (%d bytes)", dest, dest.stat().st_size)
         return str(dest)
     except Exception as exc:
-        logger.debug("download_cover: failed for %r: %s", title, exc)
+        logger.log(COVER, "download_cover: failed for %r: %s", title, exc)
         return None

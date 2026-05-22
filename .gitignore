@@ -1,4 +1,5 @@
 __pycache__/
 *.py[cod]data/watch_progress.json
 old_sites/*
-core/__pycache__/download_manager.cpython-313.pyc
+core/__pycache__/*
+sites/__pycache__/*

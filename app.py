@@ -6,10 +6,14 @@ All route handlers live in core/routes.py.
 """
 
 import logging
+import os
 import time
 
 from flask import Flask, g, request
 
+# register custom levels before any module-level loggers are created
+import core.log_levels as _ll  # noqa: F401 — side-effect import
+from core.log_levels import TMDB, COVER, SEARCH, EXTRACT
 from core.routes import register_routes, start_subscription_checker
 
 # ── logging setup ─────────────────────────────────────────────────────────────
@@ -19,6 +23,10 @@ class _ColourFormatter(logging.Formatter):
     _GREY = "\033[90m"
     _LEVEL_COLOURS = {
         logging.DEBUG:    "\033[90m",    # dark grey
+        TMDB:             "\033[36m",    # cyan
+        COVER:            "\033[35m",    # magenta
+        SEARCH:           "\033[34m",    # blue
+        EXTRACT:          "\033[93m",    # bright yellow
         logging.INFO:     "\033[32m",    # green
         logging.WARNING:  "\033[33m",    # yellow
         logging.ERROR:    "\033[31m",    # red
@@ -40,7 +48,12 @@ def _setup_logging() -> None:
         datefmt="%H:%M:%S",
     ))
     root = logging.getLogger()
-    root.setLevel(logging.DEBUG)
+    # LOG_LEVEL env var accepts any level name: DEBUG, TMDB, COVER, SEARCH, EXTRACT, INFO, …
+    level_name = os.environ.get("LOG_LEVEL", "DEBUG").upper()
+    level = logging.getLevelName(level_name)
+    if not isinstance(level, int):
+        level = logging.DEBUG
+    root.setLevel(level)
     root.handlers.clear()
     root.addHandler(handler)
     logging.getLogger("urllib3").setLevel(logging.WARNING)

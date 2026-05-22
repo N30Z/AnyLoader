@@ -16,11 +16,15 @@ to the first (primary) source.
 The "sites" filter is optional — if omitted or empty, all modules are queried.
 """
 
+import logging
 import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from core.module_loader import get_all_site_modules, get_site_module
 from core.cover_downloader import enrich_results
+from core.log_levels import SEARCH
+
+logger = logging.getLogger(__name__)
 
 
 def search(query: str, sites: list[str] | None = None) -> list[dict]:
@@ -46,20 +50,28 @@ def search(query: str, sites: list[str] | None = None) -> list[dict]:
     if not modules:
         return []
 
+    logger.log(SEARCH, "Searching %d module(s) for %r", len(modules), query)
     raw: list[dict] = []
     with ThreadPoolExecutor(max_workers=len(modules)) as executor:
         futures = {executor.submit(_safe_search, mod, query): mod for mod in modules}
         for future in as_completed(futures):
             raw.extend(future.result())
 
+    logger.log(SEARCH, "Raw results: %d  →  merging by title", len(raw))
     merged = _merge_by_title(raw)
-    return enrich_results(merged)
+    logger.log(SEARCH, "Merged to %d unique title(s)  →  enriching covers", len(merged))
+    result = enrich_results(merged)
+    logger.log(SEARCH, "Search complete: returning %d result(s)", len(result))
+    return result
 
 
 def _safe_search(module, query: str) -> list[dict]:
     try:
-        return module.search(query) or []
-    except Exception:
+        results = module.search(query) or []
+        logger.log(SEARCH, "%s returned %d result(s)", getattr(module, "NAME", module), len(results))
+        return results
+    except Exception as exc:
+        logger.log(SEARCH, "%s search failed: %s", getattr(module, "NAME", module), exc)
         return []
 
 
