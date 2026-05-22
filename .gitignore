@@ -3,3 +3,4 @@ __pycache__/
 old_sites/*
 core/__pycache__/*
 sites/__pycache__/*
+*.pyc
