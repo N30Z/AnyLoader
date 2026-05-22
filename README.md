@@ -66,6 +66,7 @@ Then open [http://localhost:5000](http://localhost:5000) in your browser.
 
 ```
 app.py                   # Flask entry point — logging, app creation
+cli.py                   # Command-line tool for testing site modules and extractors
 requirements.txt
 
 core/
@@ -112,6 +113,7 @@ web/
 │       ├── v3-screens.jsx         # Main screen views
 │       ├── v3-screens-2.jsx       # Additional screen views
 │       ├── v3-live.jsx            # Live/real-time update wrapper
+│       ├── v3-queue.jsx           # Download queue panel
 │       ├── v-mobile.jsx           # Mobile layout components
 │       └── v3-mobile-screens.jsx  # Mobile-specific screens
 └── templates/
@@ -165,6 +167,36 @@ data/                    # Created at runtime
 | POST | `/api/debug/links` | Debug: extract raw hoster links for a URL |
 
 Popular/new endpoints accept `?force=true` to bypass the cache.
+
+---
+
+## CLI
+
+`cli.py` is a command-line testing tool for site modules and extractors — useful during development without starting the Flask server.
+
+```bash
+# Search across all site modules
+python cli.py search "avatar"
+
+# Search a specific site
+python cli.py search "attack on titan" --site filmpalast.to
+
+# Get hoster links from a content page
+python cli.py links "https://filmpalast.to/stream/avatar-fire-and-ash"
+
+# Resolve a hoster URL to a direct media URL
+python cli.py extract "https://voe.sx/xk1zpje8qrnc"
+
+# Full pipeline: links → extract (no download)
+python cli.py pipe "https://filmpalast.to/stream/avatar-fire-and-ash"
+
+# Full pipeline + download with progress
+python cli.py download "https://filmpalast.to/stream/avatar-fire-and-ash" --lang de-dub --dir ~/Downloads
+
+# Test search + hoster extraction for one or all sites
+python cli.py test-site "avatar" --site filmpalast
+python cli.py test-site "attack on titan"
+```
 
 ---
 
