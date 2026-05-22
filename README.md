@@ -69,7 +69,7 @@ pip install -r requirements.txt
 python app.py
 ```
 
-Then open [http://localhost:5000](http://localhost:5000) in your browser.
+The server starts on `0.0.0.0:5000` (accessible from other devices on your network) with Flask's debug mode enabled. Open [http://localhost:5000](http://localhost:5000) in your browser.
 
 | URL | Interface |
 |-----|-----------|
@@ -272,17 +272,21 @@ All settings are stored in `data/preferences.json` and editable via the UI.
 | `accent_color` | `"purple"` | One of: purple, blue, green, orange, red, pink, cyan, custom |
 | `custom_accent_hex` | `""` | Hex color used when `accent_color` is `"custom"` (e.g. `#ff6a00`) |
 | `animations_enabled` | `true` | Background particle animations |
-| `plex_enabled` | `false` | Show Plex watchlist button |
-| `plex_token` | `""` | Plex auth token (set automatically via OAuth PIN flow) |
+| `plex_enabled` | `false` | Reserved for planned Plex integration — shows Plex watchlist button when implemented |
+| `plex_token` | `""` | Reserved for planned Plex integration — Plex auth token (OAuth PIN flow) |
 
 ---
 
 ## Logging
 
-Set the `LOG_LEVEL` environment variable to control verbosity:
+Set the `LOG_LEVEL` environment variable to control verbosity. Default is `DEBUG`.
 
 ```bash
+# Quieter output — only info and above
 LOG_LEVEL=INFO python app.py
+
+# Full verbosity (default)
+LOG_LEVEL=DEBUG python app.py
 ```
 
-Available levels beyond the standard ones: `TMDB`, `COVER`, `SEARCH`, `EXTRACT`.
+Available levels beyond the standard Python ones: `TMDB`, `COVER`, `SEARCH`, `EXTRACT`.
