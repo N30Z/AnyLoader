@@ -2398,6 +2398,49 @@ body[data-theme="dark"] .episode-progress-text {
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
 }
 
+/* ── Movie-mode: simplified download modal ───────────────────────── */
+/* Applied to #download-modal (.modal-overlay) when a movie site opens */
+
+.modal-overlay.movie-mode .modal-content {
+    max-width: 500px;
+}
+
+/* Hide everything that's only relevant to episode selection */
+.modal-overlay.movie-mode .episode-selection,
+.modal-overlay.movie-mode .selected-count,
+.modal-overlay.movie-mode .subscription-options,
+.modal-overlay.movie-mode #subscribe-btn {
+    display: none !important;
+}
+
+/* Cover is the centrepiece — stack vertically, cover on top */
+.modal-overlay.movie-mode .download-info-row {
+    flex-direction: column;
+    align-items: center;
+    gap: 1rem;
+}
+
+.modal-overlay.movie-mode .download-cover {
+    display: block !important;
+    width: 140px;
+    flex-shrink: 0;
+}
+
+.modal-overlay.movie-mode .download-settings {
+    width: 100%;
+}
+
+/* Description shown as plain block, no toggle button needed */
+.modal-overlay.movie-mode .description-toggle {
+    display: none;
+}
+
+.modal-overlay.movie-mode .description-content {
+    display: block !important;
+    max-height: 120px;
+    overflow-y: auto;
+}
+
 /* Download Settings Styles */
 .download-settings {
     /* margin: 1.5rem 0; 

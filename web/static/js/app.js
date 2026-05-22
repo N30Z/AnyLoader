@@ -628,6 +628,12 @@ return response.json();
             detectedSite = 's.to';
         }
 
+        const MOVIE_SITES = ['movie4k.sx', 'filmpalast.to', 'kinoger.com', 'megakino4.org', 'moflix-stream.xyz'];
+        const isMovieSite = MOVIE_SITES.includes(detectedSite);
+
+        // Apply simplified movie-mode layout immediately (hides episode tree via CSS)
+        downloadModal.classList.toggle('movie-mode', isMovieSite);
+
         currentDownloadData = {
             anime: animeTitle,
             episode: episodeTitle,
@@ -650,8 +656,6 @@ return response.json();
         const titleEl = document.getElementById('download-anime-title');
         titleEl.textContent = animeTitle;
         // Show a type badge next to the title
-        const MOVIE_SITES_DETECT = ['movie4k.sx', 'filmpalast.to', 'kinoger.com', 'megakino4.org', 'moflix-stream.xyz'];
-        const isMovieSite = MOVIE_SITES_DETECT.includes(detectedSite);
         let typeBadge = titleEl.parentNode.querySelector('.modal-type-badge');
         if (!typeBadge) {
             typeBadge = document.createElement('span');
@@ -699,8 +703,8 @@ return response.json();
             if (icon) icon.className = 'fas fa-chevron-down';
         }
 
-        // Reset episode selection visibility
-        if (episodeSelection) episodeSelection.style.display = '';
+        // For movies the episode section is hidden by .movie-mode CSS; for series reset it
+        if (!isMovieSite && episodeSelection) episodeSelection.style.display = '';
 
         // Reset movie-specific footer buttons
         const moviePlayBtn = document.getElementById('movie-play-btn');
@@ -713,8 +717,8 @@ return response.json();
         confirmDownload.className = 'primary-btn';
         confirmDownload.disabled = true;
 
-        // Show loading state for episodes
-        episodeTreeLoading.style.display = 'flex';
+        // Show loading state for episodes (hidden for movies — no tree needed)
+        episodeTreeLoading.style.display = isMovieSite ? 'none' : 'flex';
         episodeTree.style.display = 'none';
         updateSelectedCount();
 
@@ -861,8 +865,7 @@ return response.json();
         // Show subscribe button for series (not for single movies), and check subscription status
         const subscribeBtn = document.getElementById('subscribe-btn');
         const subscriptionOptions = document.getElementById('subscription-options');
-        const MOVIE_SITES = ['movie4k.sx', 'filmpalast.to', 'kinoger.com', 'megakino4.org', 'moflix-stream.xyz'];
-        const isMovie = MOVIE_SITES.includes(currentDownloadData.site);
+        const isMovie = isMovieSite;
 
         if (subscribeBtn && !isMovie && currentDownloadData.url) {
             subscribeBtn.style.display = 'inline-flex';
