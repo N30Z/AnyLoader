@@ -137,7 +137,7 @@ function V1MobileHomePage() {
             <div style={{ display: "flex", gap: 10, overflowX: "auto", padding: "0 20px" }}>
               {rail.items.slice(0, 6).map(it => (
                 <div key={it.id} style={{ flexShrink: 0, width: 118 }}>
-                  <MediaCover title={it.title} hue={it.hue} kind={rail.kind} />
+                  <MediaCover title={it.title} cover={it.cover} hue={it.hue} kind={rail.kind} />
                   <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 9.5, color: v1.textMute, marginTop: 5, letterSpacing: "0.04em" }}>
                     {it.meta}
                   </div>
@@ -364,7 +364,7 @@ function V3MobileHomePage({ onNavigate = () => {}, onOpenSeries = () => {} }) {
 
   return (
     <div style={{
-      width: 390, height: 844, background: v3.bg, color: v3.text,
+      width: "100%", height: "100%", background: v3.bg, color: v3.text,
       fontFamily: "Geist, sans-serif", display: "flex", flexDirection: "column",
       overflow: "hidden", position: "relative",
     }}>
@@ -388,8 +388,8 @@ function V3MobileHomePage({ onNavigate = () => {}, onOpenSeries = () => {} }) {
         </div>
       </div>
 
-      {/* Scrollable */}
-      <div style={{ flex: 1, overflow: "auto", paddingBottom: 130 }}>
+      {/* Scrollable content */}
+      <div style={{ flex: 1, overflow: "auto", paddingBottom: 180 }}>
         {/* Hero */}
         <div style={{ padding: "0 24px 22px" }}>
           <div style={{
@@ -437,8 +437,7 @@ function V3MobileHomePage({ onNavigate = () => {}, onOpenSeries = () => {} }) {
         {/* Stats strip */}
         <div style={{
           margin: "0 24px 24px", display: "grid", gridTemplateColumns: "repeat(3, 1fr)",
-          gap: 0, borderTop: `1px solid ${v3.borderSoft}`, borderBottom: `1px solid ${v3.borderSoft}`,
-          padding: "16px 0",
+          gap: 0, padding: "16px 0",
         }}>
           {[
             { l: "Library",    v: `${STATS.series}` },
@@ -474,7 +473,7 @@ function V3MobileHomePage({ onNavigate = () => {}, onOpenSeries = () => {} }) {
             <div key={it.id} onClick={() => onOpenSeries(it)} style={{
               display: "flex", gap: 12, padding: "10px 0", borderBottom: `1px solid ${v3.borderSoft}`, cursor: "pointer",
             }}>
-              <MediaCover title={it.title} hue={it.hue} kind={it.kind} width={48} />
+              <MediaCover title={it.title} hue={it.hue} kind={it.kind} width={48} aspect="16/9" />
               <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
                 <div style={{ fontFamily: "Geist, sans-serif", fontWeight: 600, fontSize: 13, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                   {it.title}
@@ -496,7 +495,7 @@ function V3MobileHomePage({ onNavigate = () => {}, onOpenSeries = () => {} }) {
           ))}
         </div>
 
-        {/* One row */}
+        {/* Carousel row — consistent sizing */}
         <div style={{ padding: "0 0 24px" }}>
           <div style={{ display: "flex", alignItems: "baseline", marginBottom: 12, gap: 10, padding: "0 24px" }}>
             <h3 style={{ fontFamily: "Geist, sans-serif", fontSize: 16, fontWeight: 600, margin: 0, letterSpacing: "-0.02em" }}>
@@ -505,11 +504,11 @@ function V3MobileHomePage({ onNavigate = () => {}, onOpenSeries = () => {} }) {
             <div style={{ flex: 1, height: 1, background: v3.borderSoft, marginLeft: 4 }}></div>
             <span style={{ fontFamily: "Geist, sans-serif", fontSize: 11.5, color: v3.textDim }}>All</span>
           </div>
-          <div style={{ display: "flex", gap: 10, overflowX: "auto", padding: "0 24px" }}>
+          <div style={{ display: "flex", gap: 10, overflowX: "auto", padding: "0 24px", WebkitOverflowScrolling: "touch" }}>
             {SAMPLE_TITLES.anime.slice(0, 6).map(it => (
-              <div key={it.id} onClick={() => onOpenSeries({ ...it, kind: "anime" })} style={{ flexShrink: 0, width: 120, cursor: "pointer" }}>
-                <MediaCover title={it.title} hue={it.hue} kind="anime" />
-                <div style={{ fontFamily: "Geist, sans-serif", fontSize: 11.5, fontWeight: 500, marginTop: 6, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              <div key={it.id} onClick={() => onOpenSeries({ ...it, kind: "anime" })} style={{ flexShrink: 0, width: 100, cursor: "pointer" }}>
+                <MediaCover title={it.title} hue={it.hue} kind="anime" width="100%" aspect="2/3" />
+                <div style={{ fontFamily: "Geist, sans-serif", fontSize: 11, fontWeight: 500, marginTop: 6, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                   {it.title}
                 </div>
               </div>
@@ -518,62 +517,11 @@ function V3MobileHomePage({ onNavigate = () => {}, onOpenSeries = () => {} }) {
         </div>
       </div>
 
-      {/* Floating queue pill */}
-      <div style={{
-        position: "absolute", left: 16, right: 16, bottom: 100,
-        background: v3.bgRaised, border: `1px solid ${v3.border}`,
-        borderRadius: 999, padding: "10px 12px",
-        display: "flex", alignItems: "center", gap: 10,
-        boxShadow: "0 10px 30px rgba(0,0,0,0.45)",
-        backdropFilter: "blur(20px)",
-      }}>
-        <div style={{ position: "relative", width: 22, height: 22, flexShrink: 0 }}>
-          <svg width="22" height="22" viewBox="0 0 22 22">
-            <circle cx="11" cy="11" r="9" fill="none" stroke={v3.borderSoft} strokeWidth="2" />
-            <circle cx="11" cy="11" r="9" fill="none" stroke={v3.active} strokeWidth="2"
-              strokeDasharray={`${0.57 * 56.5} 56.5`} strokeLinecap="round"
-              transform="rotate(-90 11 11)" />
-          </svg>
-          <div style={{
-            position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center",
-            fontFamily: "'Geist Mono', monospace", fontSize: 8, fontWeight: 600,
-          }}>57</div>
-        </div>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontFamily: "Geist, sans-serif", fontSize: 12.5, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-            Downloading 2 · 2 queued
-          </div>
-          <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, color: v3.textDim, marginTop: 1 }}>
-            20.5 MB/s · ETA 04:18
-          </div>
-        </div>
-        <Icon name="chevron-up" size={14} style={{ color: v3.textDim }} />
-      </div>
+      {/* Queue pill */}
+      <MobileQueuePill onClick={() => onNavigate("queue")} />
 
-      {/* Bottom nav — minimal */}
-      <div style={{
-        position: "absolute", left: 0, right: 0, bottom: 0,
-        background: v3.bg,
-      }}>
-        <div style={{ display: "flex", padding: "12px 0 0" }}>
-          {[
-            { i: "library",  l: "Home",    k: "home",  active: true },
-            { i: "tv",       l: "Library", k: "files" },
-            { i: "star",     l: "Subs",    k: "subs"  },
-            { i: "settings", l: "Prefs",   k: "prefs" },
-          ].map(t => (
-            <button key={t.l} onClick={() => onNavigate(t.k)} style={{
-              flex: 1, background: "none", border: "none", padding: 0, cursor: "pointer",
-              display: "flex", flexDirection: "column", alignItems: "center", gap: 4,
-              color: t.active ? v3.text : v3.textMute,
-            }}>
-              <Icon name={t.i} size={17} />
-              <span style={{ fontFamily: "Geist, sans-serif", fontSize: 10, fontWeight: t.active ? 600 : 400 }}>{t.l}</span>
-            </button>
-          ))}
-        </div>
-        <HomeIndicator color="rgba(255,255,255,0.45)" />
-      </div>
+      {/* Bottom nav */}
+      <MobileBottomNav active="home" onNavigate={onNavigate} />
     </div>
   );
 }

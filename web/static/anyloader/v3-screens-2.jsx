@@ -19,8 +19,49 @@ const PREFS = {
 /* ---------------------------------------------------------------- */
 function V3FileBrowser({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQueue = () => {} }) {
   const [tab, setTab]            = React.useState("series");
-  const [activeSeries, setActive] = React.useState("ls1");
-  const series = LIBRARY.series.find(s => s.id === activeSeries) || LIBRARY.series[0];
+  const [activeSeries, setActive] = React.useState(null);
+  const [episodes, setEpisodes]  = React.useState([]);
+  const series = activeSeries 
+    ? LIBRARY.series.find(s => s.id === activeSeries)
+    : LIBRARY.series[0];
+
+  // Set initial active series when LIBRARY.series is populated
+  React.useEffect(() => {
+    if (!activeSeries && LIBRARY.series.length > 0) {
+      setActive(LIBRARY.series[0].id);
+    }
+  }, [LIBRARY.series.length]);
+
+  // Fetch episodes for the selected series when it changes
+  React.useEffect(() => {
+    if (tab !== "series" || !series || !series.path) {
+      setEpisodes([]);
+      LIBRARY.episodes = [];
+      return;
+    }
+    
+    let cancelled = false;
+    api.filesIn(series.path)
+      .then(data => {
+        if (cancelled) return;
+        const files = data.files || [];
+        // Convert file entries to episode objects
+        const eps = files.map((f, i) => ({
+          n: i + 1,
+          title: f.name.replace(/\.[a-z0-9]+$/i, ""),
+          runtime: "—",
+          size: f.size ? `${(f.size / 1e9).toFixed(1)} GB` : "—",
+          modified: f.modified || "—",
+          watched: false,
+          path: f.path,
+        }));
+        LIBRARY.episodes = eps;
+        setEpisodes(eps);
+      })
+      .catch(err => console.warn("[library] episodes:", err.message));
+    
+    return () => { cancelled = true; };
+  }, [tab, series]);
 
   return (
     <div style={{
@@ -207,7 +248,7 @@ function V3FileBrowser({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQ
               <span>Modified</span>
               <span style={{ textAlign: "right" }}>Actions</span>
             </div>
-            {LIBRARY.episodes.map(ep => (
+            {episodes.map(ep => (
               <div key={ep.n} style={{
                 display: "grid", gridTemplateColumns: "48px 1fr 90px 90px 130px 80px",
                 alignItems: "center", padding: "10px 16px",

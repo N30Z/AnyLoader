@@ -152,7 +152,7 @@ function V3SearchResultCard({ item, onOpen }) {
   return (
     <div onClick={() => onOpen && onOpen(item)} style={{ cursor: "pointer" }}>
       <div style={{ position: "relative" }}>
-        <MediaCover title={item.title} hue={item.hue} kind={item.kind} />
+        <MediaCover title={item.title} cover={item.cover} hue={item.hue} kind={item.kind} />
         {/* match-strength bar */}
         <div style={{
           position: "absolute", left: 6, right: 6, bottom: 6, height: 2,
@@ -264,10 +264,27 @@ function V3DownloadModal({ series, onClose = () => {} }) {
   const kind    = s.kind || "series";
   const match   = s.match ?? 1;
 
-  const [lang, setLang] = React.useState(langs[0]);
-  const [sel, setSel]   = React.useState({ "1-3": true, "1-4": true, "1-5": true, "2-1": true, "2-2": true });
+  const [lang, setLang]           = React.useState(langs[0]);
+  const [sel, setSel]             = React.useState({});
   const [openSeasons, setOpenSeasons] = React.useState({ 1: true, 2: true });
+  const [downloading, setDl]      = React.useState(false);
   const total = Object.values(sel).filter(Boolean).length;
+
+  const onStartDownload = async () => {
+    const eps = [];
+    seasons.forEach(sea => sea.episodes.forEach(ep => {
+      if (sel[`${sea.n}-${ep.n}`]) eps.push({ episode: ep.n, season: sea.n, url: ep.url, title: ep.title });
+    }));
+    if (!eps.length) return;
+    setDl(true);
+    try {
+      await window.liveActions.startDownload(eps, s.title, lang);
+      onClose();
+    } catch (err) {
+      console.warn("[modal] download:", err.message);
+      setDl(false);
+    }
+  };
 
   // Live episode fetch — populates from /api/episodes when the modal has a URL.
   const [liveSeasons, setLiveSeasons] = React.useState(null);
@@ -282,29 +299,34 @@ function V3DownloadModal({ series, onClose = () => {} }) {
         if (cancelled) return;
         // Normalise the backend's shape into [{n, year, episodes:[{n,title,runtime,…}]}]
         let parsed = [];
+        const _mapEp = ep => ({
+          n: ep.episode || ep.n || ep.number || 0,
+          title: ep.title || ep.name || "—",
+          runtime: ep.runtime || ep.duration || "",
+          dl: !!(ep.downloaded || ep.on_disk || ep.local),
+          watched: !!ep.watched,
+          url: ep.url || ep.link || "",
+        });
         if (Array.isArray(data?.seasons)) {
           parsed = data.seasons.map(sea => ({
             n: sea.n || sea.season || 1,
             year: sea.year || "",
-            episodes: (sea.episodes || []).map(ep => ({
-              n: ep.n || ep.episode || ep.number || 0,
-              title: ep.title || ep.name || "—",
-              runtime: ep.runtime || ep.duration || "",
-              dl: !!(ep.downloaded || ep.on_disk),
-              watched: !!ep.watched,
-            })),
+            episodes: (sea.episodes || []).map(_mapEp),
           }));
+        } else if (data?.episodes && !Array.isArray(data.episodes) && typeof data.episodes === "object") {
+          // Shape: { "1": [{episode, season, title, …}], "2": […] }
+          parsed = Object.entries(data.episodes)
+            .map(([sKey, eps]) => ({
+              n: parseInt(sKey, 10),
+              year: "",
+              episodes: (eps || []).map(_mapEp),
+            }))
+            .sort((a, b) => a.n - b.n);
         } else if (Array.isArray(data?.episodes)) {
           const by = {};
           data.episodes.forEach(ep => {
             const sn = ep.season || ep.s || 1;
-            (by[sn] = by[sn] || { n: sn, year: ep.year || "", episodes: [] }).episodes.push({
-              n: ep.episode || ep.n || ep.number || 0,
-              title: ep.title || ep.name || "—",
-              runtime: ep.runtime || ep.duration || "",
-              dl: !!(ep.downloaded || ep.on_disk),
-              watched: !!ep.watched,
-            });
+            (by[sn] = by[sn] || { n: sn, year: ep.year || "", episodes: [] }).episodes.push(_mapEp(ep));
           });
           parsed = Object.values(by);
         }
@@ -382,7 +404,7 @@ function V3DownloadModal({ series, onClose = () => {} }) {
           </div>
 
           {/* Cover */}
-          <MediaCover title={s.title} hue={s.hue} kind={kind} width={120} />
+          <MediaCover title={s.title} cover={s.cover} hue={s.hue} kind={kind} width={120} />
 
           {/* Close */}
           <button onClick={onClose} style={{
@@ -520,12 +542,14 @@ function V3DownloadModal({ series, onClose = () => {} }) {
           }}>
             Cancel
           </button>
-          <button style={{
+          <button onClick={onStartDownload} disabled={downloading || total === 0} style={{
             background: v3.text, color: v3.bg, border: "none",
             padding: "8px 22px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 12.5, fontWeight: 600,
-            cursor: "pointer", display: "flex", alignItems: "center", gap: 6,
+            cursor: downloading || total === 0 ? "not-allowed" : "pointer",
+            opacity: total === 0 ? 0.5 : 1,
+            display: "flex", alignItems: "center", gap: 6,
           }}>
-            <Icon name="download" size={13} /> Start download
+            <Icon name="download" size={13} /> {downloading ? "Queuing…" : "Start download"}
           </button>
         </div>
       </div>

@@ -322,12 +322,20 @@ function V3MovieModal({ series, onClose = () => {} }) {
   const langs = m.langs && m.langs.length ? m.langs : ["de-dub", "en-sub"];
   const hosters = m.hosters && m.hosters.length ? m.hosters : ["VOE"];
 
-  const [lang, setLang]       = React.useState(langs[0]);
-  const [quality, setQuality] = React.useState("1080p");
-  const [hoster, setHoster]   = React.useState(hosters[0]);
+  const [lang, setLang]         = React.useState(langs[0]);
+  const [hoster, setHoster]     = React.useState(hosters[0]);
+  const [downloading, setDl]    = React.useState(false);
 
-  const sizeFor = q => ({ "1080p": 4.6, "720p": 2.8, "480p": 1.4 })[q] || 4.6;
-  const size = sizeFor(quality);
+  const onStartDownload = async () => {
+    setDl(true);
+    try {
+      await window.liveActions.startDownload([{ url: m.url || "", title: m.title, kind: "movie" }], m.title, lang);
+      onClose();
+    } catch (err) {
+      console.warn("[movie modal] download:", err.message);
+      setDl(false);
+    }
+  };
 
   return (
     <div onClick={onClose} style={{
@@ -346,7 +354,7 @@ function V3MovieModal({ series, onClose = () => {} }) {
           padding: "26px 28px 22px", borderBottom: `1px solid ${v3.borderSoft}`,
           display: "flex", gap: 22, alignItems: "flex-start",
         }}>
-          <MediaCover title={m.title || "Untitled"} hue={m.hue ?? _qHueFor(m.title)} kind="movie" width={112} />
+          <MediaCover title={m.title || "Untitled"} cover={m.cover} hue={m.hue ?? _qHueFor(m.title)} kind="movie" width={112} />
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, letterSpacing: "0.14em", textTransform: "uppercase", color: v3.textMute, marginBottom: 10 }}>
               Film · {m.site || "—"} · {m.year || "—"}
@@ -396,35 +404,6 @@ function V3MovieModal({ series, onClose = () => {} }) {
             </div>
           </div>
 
-          {/* Quality */}
-          <div>
-            <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, letterSpacing: "0.1em", textTransform: "uppercase", color: v3.textMute, marginBottom: 8 }}>
-              Quality
-            </div>
-            <div style={{ display: "flex", gap: 6 }}>
-              {["1080p", "720p", "480p"].map(q => {
-                const on = quality === q;
-                return (
-                  <button key={q} onClick={() => setQuality(q)} style={{
-                    flex: 1,
-                    background: on ? v3.text : "transparent",
-                    color: on ? v3.bg : v3.text,
-                    border: `1px solid ${on ? v3.text : v3.borderSoft}`,
-                    padding: "10px 14px", borderRadius: 5,
-                    fontFamily: "Geist, sans-serif", fontSize: 12.5, fontWeight: 600,
-                    display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 2,
-                    cursor: "pointer",
-                  }}>
-                    <span>{q}</span>
-                    <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, opacity: 0.7, fontWeight: 400 }}>
-                      ≈ {sizeFor(q).toFixed(1)} GB
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
           {/* Hoster */}
           <div>
             <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, letterSpacing: "0.1em", textTransform: "uppercase", color: v3.textMute, marginBottom: 8 }}>
@@ -463,7 +442,7 @@ function V3MovieModal({ series, onClose = () => {} }) {
               One file
             </div>
             <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10.5, color: v3.textMute, marginTop: 2 }}>
-              ≈ {size.toFixed(1)} GB · {quality} · {lang} · via {hoster}
+              {lang} · via {hoster}
             </div>
           </div>
           <div style={{ flex: 1 }} />
@@ -473,12 +452,13 @@ function V3MovieModal({ series, onClose = () => {} }) {
           }}>
             Cancel
           </button>
-          <button style={{
+          <button onClick={onStartDownload} disabled={downloading} style={{
             background: v3.text, color: v3.bg, border: "none",
             padding: "8px 22px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 12.5, fontWeight: 600,
-            cursor: "pointer", display: "flex", alignItems: "center", gap: 6,
+            cursor: downloading ? "not-allowed" : "pointer",
+            display: "flex", alignItems: "center", gap: 6,
           }}>
-            <Icon name="download" size={13} /> Start download
+            <Icon name="download" size={13} /> {downloading ? "Queuing…" : "Start download"}
           </button>
         </div>
       </div>
@@ -558,11 +538,20 @@ function V3MobileMovieSheet({ series, onClose = () => {} }) {
   const m = series || {};
   const langs = m.langs && m.langs.length ? m.langs : ["de-dub", "en-sub"];
   const hosters = m.hosters && m.hosters.length ? m.hosters : ["VOE"];
-  const [lang, setLang]       = React.useState(langs[0]);
-  const [quality, setQuality] = React.useState("1080p");
-  const [hoster, setHoster]   = React.useState(hosters[0]);
+  const [lang, setLang]      = React.useState(langs[0]);
+  const [hoster, setHoster]  = React.useState(hosters[0]);
+  const [downloading, setDl] = React.useState(false);
 
-  const sizeFor = q => ({ "1080p": 4.6, "720p": 2.8, "480p": 1.4 })[q] || 4.6;
+  const onStartDownload = async () => {
+    setDl(true);
+    try {
+      await window.liveActions.startDownload([{ url: m.url || "", title: m.title, kind: "movie" }], m.title, lang);
+      onClose();
+    } catch (err) {
+      console.warn("[mobile movie sheet] download:", err.message);
+      setDl(false);
+    }
+  };
 
   return (
     <div onClick={onClose} style={{
@@ -581,7 +570,7 @@ function V3MobileMovieSheet({ series, onClose = () => {} }) {
         </div>
 
         <div style={{ padding: "8px 20px 16px", display: "flex", gap: 14, borderBottom: `1px solid ${v3.borderSoft}` }}>
-          <MediaCover title={m.title || "Untitled"} hue={m.hue ?? _qHueFor(m.title)} kind="movie" width={70} />
+          <MediaCover title={m.title || "Untitled"} cover={m.cover} hue={m.hue ?? _qHueFor(m.title)} kind="movie" width={70} />
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 9, letterSpacing: "0.12em", textTransform: "uppercase", color: v3.textMute, marginBottom: 6 }}>
               Film · {m.site || "—"} · {m.year || "—"}
@@ -616,30 +605,6 @@ function V3MobileMovieSheet({ series, onClose = () => {} }) {
 
           <div>
             <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 9.5, letterSpacing: "0.1em", textTransform: "uppercase", color: v3.textMute, marginBottom: 8 }}>
-              Quality
-            </div>
-            <div style={{ display: "flex", gap: 6 }}>
-              {["1080p", "720p", "480p"].map(q => {
-                const on = quality === q;
-                return (
-                  <button key={q} onClick={() => setQuality(q)} style={{
-                    flex: 1,
-                    background: on ? v3.text : "transparent", color: on ? v3.bg : v3.text,
-                    border: `1px solid ${on ? v3.text : v3.borderSoft}`,
-                    padding: "10px 8px", borderRadius: 5,
-                    fontFamily: "Geist, sans-serif", fontSize: 12.5, fontWeight: 600,
-                    display: "flex", flexDirection: "column", alignItems: "center", gap: 2, cursor: "pointer",
-                  }}>
-                    <span>{q}</span>
-                    <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 9.5, opacity: 0.7, fontWeight: 400 }}>{sizeFor(q).toFixed(1)} GB</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div>
-            <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 9.5, letterSpacing: "0.1em", textTransform: "uppercase", color: v3.textMute, marginBottom: 8 }}>
               Hoster
             </div>
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
@@ -661,14 +626,15 @@ function V3MobileMovieSheet({ series, onClose = () => {} }) {
 
         <div style={{ padding: "14px 20px", borderTop: `1px solid ${v3.borderSoft}`, display: "flex", flexDirection: "column", gap: 8 }}>
           <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10.5, color: v3.textMute, textAlign: "center" }}>
-            ≈ {sizeFor(quality).toFixed(1)} GB · {quality} · {lang} · via {hoster}
+            {lang} · via {hoster}
           </div>
-          <button style={{
+          <button onClick={onStartDownload} disabled={downloading} style={{
             width: "100%", background: v3.text, color: v3.bg, border: "none",
-            padding: "14px 22px", borderRadius: 10, fontFamily: "Geist, sans-serif", fontSize: 14, fontWeight: 600, cursor: "pointer",
+            padding: "14px 22px", borderRadius: 10, fontFamily: "Geist, sans-serif", fontSize: 14, fontWeight: 600,
+            cursor: downloading ? "not-allowed" : "pointer",
             display: "flex", alignItems: "center", justifyContent: "center", gap: 8,
           }}>
-            <Icon name="download" size={14} /> Start download
+            <Icon name="download" size={14} /> {downloading ? "Queuing…" : "Start download"}
           </button>
         </div>
       </div>

@@ -655,7 +655,7 @@ function V3MobileSearch({ query = "frieren", onNavigate = () => {}, onOpenSeries
           {SEARCH_RESULTS.map(it => (
             <div key={it.id} onClick={() => onOpenSeries(it)} style={{ cursor: "pointer" }}>
               <div style={{ position: "relative" }}>
-                <MediaCover title={it.title} hue={it.hue} kind={it.kind} />
+                <MediaCover title={it.title} cover={it.cover} hue={it.hue} kind={it.kind} />
                 <div style={{
                   position: "absolute", left: 6, right: 6, bottom: 6, height: 2,
                   background: "rgba(0,0,0,0.4)", borderRadius: 1, overflow: "hidden",

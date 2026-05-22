@@ -105,7 +105,7 @@ function V3Row({ title, kind, items, accent, onOpen = () => {} }) {
       <div style={{ display: "grid", gridTemplateColumns: "repeat(6, 1fr)", gap: 16 }}>
         {items.slice(0, 6).map(it => (
           <div key={it.id} onClick={() => onOpen({ ...it, kind })} style={{ cursor: "pointer" }}>
-            <MediaCover title={it.title} hue={it.hue} kind={kind} />
+            <MediaCover title={it.title} cover={it.cover} hue={it.hue} kind={kind} />
             <div style={{ fontFamily: "Geist, sans-serif", fontSize: 12.5, fontWeight: 500, color: v3.text, marginTop: 8, lineHeight: 1.25, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
               {it.title}
             </div>
@@ -120,8 +120,35 @@ function V3Row({ title, kind, items, accent, onOpen = () => {} }) {
 }
 
 function V3QueuePill({ onOpenQueue = () => {} }) {
-  const active = SAMPLE_QUEUE.filter(q => q.status === "downloading");
-  const totalPct = Math.round(active.reduce((a, q) => a + q.pct, 0) / Math.max(active.length, 1));
+  const [queue, setQueue] = React.useState(window.SAMPLE_QUEUE || []);
+  React.useEffect(() => {
+    const id = setInterval(() => setQueue([...(window.SAMPLE_QUEUE || [])]), 1500);
+    return () => clearInterval(id);
+  }, []);
+
+  const active = queue.filter(q => q.status === "downloading");
+  const queued = queue.filter(q => q.status === "queued");
+  const totalPct = active.length ? Math.round(active.reduce((a, q) => a + (q.pct || 0), 0) / active.length) : 0;
+  const totalSpeed = active.reduce((a, q) => {
+    const m = String(q.speed || "").match(/([\d.]+)/);
+    return a + (m ? parseFloat(m[1]) : 0);
+  }, 0);
+
+  if (queue.length === 0) return (
+    <div onClick={onOpenQueue} style={{
+      position: "absolute", left: "50%", bottom: 28, transform: "translateX(-50%)",
+      background: v3.bgRaised, border: `1px solid ${v3.border}`,
+      borderRadius: 999, padding: "10px 18px",
+      display: "flex", alignItems: "center", gap: 10,
+      boxShadow: "0 12px 40px rgba(0,0,0,0.4)",
+      backdropFilter: "blur(20px)", zIndex: 10, cursor: "pointer",
+    }}>
+      <Icon name="download" size={13} style={{ color: v3.textDim }} />
+      <span style={{ fontFamily: "Geist, sans-serif", fontSize: 13, color: v3.textDim }}>Open queue</span>
+      <Icon name="chevron-up" size={11} style={{ color: v3.textMute }} />
+    </div>
+  );
+
   return (
     <div onClick={onOpenQueue} style={{
       position: "absolute", left: "50%", bottom: 28, transform: "translateX(-50%)",
@@ -133,7 +160,6 @@ function V3QueuePill({ onOpenQueue = () => {} }) {
       minWidth: 460, zIndex: 10, cursor: "pointer",
     }}>
       <div style={{ position: "relative", width: 22, height: 22 }}>
-        {/* circular progress */}
         <svg width="22" height="22" viewBox="0 0 22 22">
           <circle cx="11" cy="11" r="9" fill="none" stroke={v3.borderSoft} strokeWidth="2" />
           <circle cx="11" cy="11" r="9" fill="none" stroke={v3.active} strokeWidth="2"
@@ -147,11 +173,13 @@ function V3QueuePill({ onOpenQueue = () => {} }) {
       </div>
       <div style={{ display: "flex", alignItems: "baseline", gap: 8, flex: 1 }}>
         <span style={{ fontFamily: "Geist, sans-serif", fontSize: 13, fontWeight: 600, color: v3.text }}>
-          Downloading 2 episodes
+          {active.length > 0 ? `Downloading ${active.length} episode${active.length !== 1 ? "s" : ""}` : `${queued.length} queued`}
         </span>
-        <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 11, color: v3.textDim }}>
-          · 2 queued · 20.5 MB/s
-        </span>
+        {active.length > 0 && (
+          <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 11, color: v3.textDim }}>
+            · {queued.length} queued{totalSpeed > 0 ? ` · ${totalSpeed.toFixed(1)} MB/s` : ""}
+          </span>
+        )}
       </div>
       <div style={{ display: "flex", gap: 4 }}>
         <button onClick={e => e.stopPropagation()} style={{ background: "transparent", border: "none", color: v3.textDim, width: 30, height: 30, borderRadius: "50%", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
@@ -167,6 +195,15 @@ function V3QueuePill({ onOpenQueue = () => {} }) {
 
 function V3HomePage({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQueue = () => {} }) {
   const featured = SAMPLE_TITLES.anime[0];
+  const [queue, setQueue] = React.useState(window.SAMPLE_QUEUE || []);
+  const [subs, setSubs]   = React.useState(window.SUBSCRIPTIONS || []);
+  React.useEffect(() => {
+    const id = setInterval(() => {
+      setQueue([...(window.SAMPLE_QUEUE || [])]);
+      setSubs([...(window.SUBSCRIPTIONS || [])]);
+    }, 2000);
+    return () => clearInterval(id);
+  }, []);
 
   return (
     <div style={{
@@ -244,8 +281,8 @@ function V3HomePage({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQueu
             { l: "Episodes",  v: STATS.episodes },
             { l: "Films",     v: STATS.movies },
             { l: "On disk",   v: STATS.size },
-            { l: "Active",    v: "2", accent: true },
-            { l: "Subscribed", v: "3" },
+            { l: "Active",    v: queue.filter(q => q.status === "downloading").length, accent: true },
+            { l: "Subscribed", v: subs.length },
           ].map((s, i) => (
             <div key={s.l} style={{
               flex: 1,

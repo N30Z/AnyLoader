@@ -25,13 +25,18 @@ function _hueFromTitle(t) {
 
 function _toItem(raw, kind) {
   if (!raw) return null;
+  let cover = raw.cover || "";
+  // Upgrade low-res TMDB thumbnails (w92) to a display-quality size (w500)
+  if (cover && cover.includes("image.tmdb.org")) {
+    cover = cover.replace(/\/w\d+\//, "/w500/");
+  }
   return {
     id:     raw.url || raw.id || raw.title,
     title:  raw.title || "Untitled",
     url:    raw.url || "",
     site:   raw.site || "",
     year:   raw.year || "",
-    cover:  raw.cover || "",
+    cover,
     meta:   raw.year ? `${kind === "movie" ? "Film" : "TV"} · ${raw.year}` : (kind === "movie" ? "Film" : "TV"),
     hue:    _hueFromTitle(raw.title),
     kind,
@@ -175,6 +180,7 @@ function LiveV3FileBrowser(props) {
       if (data.series?.length) {
         window.LIBRARY.series = data.series.map((s, i) => ({
           id: s.path || `live-s-${i}`,
+          path: s.path,
           title: s.name,
           episodes: s.video_count || 0,
           size: "—",
@@ -321,6 +327,7 @@ function LiveV3MobileLibrary(props) {
       if (data.series?.length) {
         window.LIBRARY.series = data.series.map((s, i) => ({
           id: s.path || `live-s-${i}`,
+          path: s.path,
           title: s.name,
           episodes: s.video_count || 0,
           size: s.size ? `${(s.size / 1e9).toFixed(1)} GB` : "—",
@@ -448,7 +455,13 @@ function _startQueuePoll(setItems) {
     try {
       const data = await api.queueStatus();
       if (cancelled) return;
-      const raw = Array.isArray(data) ? data : (data && typeof data === "object" ? Object.values(data) : []);
+      // Backend returns { active: [...], completed: [...] } — combine both
+      let raw = [];
+      if (Array.isArray(data)) {
+        raw = data;
+      } else if (data && typeof data === "object") {
+        raw = [...(data.active || []), ...(data.completed || [])];
+      }
       const normalized = raw.map(_normalizeQueueItem);
       window.SAMPLE_QUEUE = normalized;
       setItems(normalized);
