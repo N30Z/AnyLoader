@@ -97,6 +97,100 @@ def search(query: str) -> list[dict]:
         return []
 
 
+def get_popular() -> dict:
+    """Trending movies (popular) and now-playing movies (new) from TMDB."""
+    popular: list = []
+    new: list = []
+    try:
+        resp = requests.get(
+            f"{_TMDB_BASE}/trending/movie/week",
+            params={"api_key": _API_KEY, "language": "de-DE"},
+            headers=_HEADERS, timeout=10,
+        )
+        resp.raise_for_status()
+        for item in resp.json().get("results", []):
+            title = item.get("title", "")
+            if not title:
+                continue
+            poster = item.get("poster_path")
+            popular.append({
+                "title": title,
+                "cover": f"https://image.tmdb.org/t/p/w342{poster}" if poster else None,
+                "url": f"{BASE_URL}/movie/{item['id']}",
+                "site": NAME,
+            })
+    except Exception:
+        pass
+    try:
+        resp = requests.get(
+            f"{_TMDB_BASE}/movie/now_playing",
+            params={"api_key": _API_KEY, "language": "de-DE", "region": "DE"},
+            headers=_HEADERS, timeout=10,
+        )
+        resp.raise_for_status()
+        for item in resp.json().get("results", []):
+            title = item.get("title", "")
+            if not title:
+                continue
+            poster = item.get("poster_path")
+            new.append({
+                "title": title,
+                "cover": f"https://image.tmdb.org/t/p/w342{poster}" if poster else None,
+                "url": f"{BASE_URL}/movie/{item['id']}",
+                "site": NAME,
+            })
+    except Exception:
+        pass
+    return {"popular": popular, "new": new}
+
+
+def get_popular_series() -> dict:
+    """Trending TV shows (popular) and currently airing shows (new) from TMDB."""
+    popular: list = []
+    new: list = []
+    try:
+        resp = requests.get(
+            f"{_TMDB_BASE}/trending/tv/week",
+            params={"api_key": _API_KEY, "language": "de-DE"},
+            headers=_HEADERS, timeout=10,
+        )
+        resp.raise_for_status()
+        for item in resp.json().get("results", []):
+            title = item.get("name", "")
+            if not title:
+                continue
+            poster = item.get("poster_path")
+            popular.append({
+                "title": title,
+                "cover": f"https://image.tmdb.org/t/p/w342{poster}" if poster else None,
+                "url": f"{BASE_URL}/tv/{item['id']}",
+                "site": NAME,
+            })
+    except Exception:
+        pass
+    try:
+        resp = requests.get(
+            f"{_TMDB_BASE}/tv/on_the_air",
+            params={"api_key": _API_KEY, "language": "de-DE"},
+            headers=_HEADERS, timeout=10,
+        )
+        resp.raise_for_status()
+        for item in resp.json().get("results", []):
+            title = item.get("name", "")
+            if not title:
+                continue
+            poster = item.get("poster_path")
+            new.append({
+                "title": title,
+                "cover": f"https://image.tmdb.org/t/p/w342{poster}" if poster else None,
+                "url": f"{BASE_URL}/tv/{item['id']}",
+                "site": NAME,
+            })
+    except Exception:
+        pass
+    return {"popular": popular, "new": new}
+
+
 def get_links(url: str) -> list[dict]:
     """
     url: https://aether.mom/tv/{tmdb_id}/{season}/{episode}

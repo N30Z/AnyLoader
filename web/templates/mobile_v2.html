@@ -2229,14 +2229,15 @@
             var prefsModal = document.getElementById('preferences-modal-overlay');
             if (prefsModal) {
                 prefsModal.style.display = 'flex';
-                /* Inject "Desktop view" link into prefs modal footer if not already there */
+                /* Inject "Desktop view" link at bottom of modal-body if not already there */
                 if (!prefsModal.querySelector('.v2-desktop-opt-out')) {
                     var btn = document.createElement('a');
                     btn.href = '/?desktop=1';
                     btn.className = 'v2-desktop-opt-out';
                     btn.style.cssText = 'display:block;text-align:center;padding:0.75rem;font-size:0.8rem;color:var(--text-tertiary);text-decoration:none;';
                     btn.textContent = '🖥 Switch to Desktop view';
-                    prefsModal.appendChild(btn);
+                    var modalBody = prefsModal.querySelector('.modal-body');
+                    (modalBody || prefsModal).appendChild(btn);
                 }
             } else {
                 var themeToggle = document.getElementById('theme-toggle');

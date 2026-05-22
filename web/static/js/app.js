@@ -2363,6 +2363,19 @@ return response.json();
         loadProviderMovie4k();
     }
 
+    function _mergeProviderResults(primary, secondary, limit) {
+        const seen = new Set(primary.map(x => (x.title || '').toLowerCase()));
+        const merged = [...primary];
+        for (const item of secondary) {
+            const key = (item.title || '').toLowerCase();
+            if (key && !seen.has(key)) {
+                merged.push(item);
+                seen.add(key);
+            }
+        }
+        return merged.slice(0, limit);
+    }
+
     function _providerFetch(apiUrl, popularGrid, newGrid, loadingEl, contentEl, btnId, force) {
         const cacheKey = btnId.replace('refresh-', '');
         const isSto = btnId === 'refresh-sto';
@@ -2413,7 +2426,7 @@ return response.json();
             .catch(error => { console.error('Error loading', apiUrl, error); showProviderError(); })
             .finally(() => {
                 if (loadingEl) loadingEl.style.display = 'none';
-                if (contentEl && contentEl.innerHTML === '') contentEl.style.display = 'block';
+                if (contentEl) contentEl.style.display = 'block';
                 if (btn) { btn.disabled = false; btn.querySelector('i').classList.remove('fa-spin'); }
             });
     }
@@ -2424,8 +2437,56 @@ return response.json();
     }
 
     function loadProviderSto(force) {
-        _providerFetch('/api/popular-new-sto', popularStoGrid, newStoGrid,
-            stoLoading, stoContent, 'refresh-sto', force);
+        const cacheKey = 'sto';
+        if (!force) {
+            const cached = _cacheGet(cacheKey);
+            if (cached) {
+                displayProviderContent(cached.popular || [], cached.new || [], popularStoGrid, newStoGrid);
+                if (stoLoading) stoLoading.style.display = 'none';
+                if (stoContent) stoContent.style.display = 'block';
+                return;
+            }
+        }
+        const qs = force ? '?force=true' : '';
+        if (stoLoading) stoLoading.style.display = 'flex';
+        if (stoContent) stoContent.style.display = 'none';
+        const btn = document.getElementById('refresh-sto');
+        if (btn) { btn.disabled = true; btn.querySelector('i').classList.add('fa-spin'); }
+        Promise.all([
+            fetch('/api/popular-new-sto' + qs).then(r => r.json()).catch(() => null),
+            fetch('/api/popular-new-aether-series' + qs).then(r => r.json()).catch(() => null),
+        ])
+            .then(([stoData, aetherData]) => {
+                const stoPopular = (stoData && stoData.success) ? (stoData.popular || []) : [];
+                const stoNew = (stoData && stoData.success) ? (stoData.new || []) : [];
+                const aetherPopular = (aetherData && aetherData.success) ? (aetherData.popular || []) : [];
+                const aetherNew = (aetherData && aetherData.success) ? (aetherData.new || []) : [];
+                const popular = _mergeProviderResults(stoPopular, aetherPopular, 8);
+                const newItems = _mergeProviderResults(stoNew, aetherNew, 8);
+                if (popular.length === 0 && newItems.length === 0 && stoData && !stoData.success) {
+                    if (stoContent) {
+                        stoContent.innerHTML = `<div class="provider-error-state">
+                            <i class="fas fa-shield-alt"></i>
+                            <p>s.to could not be loaded.<br>
+                               A <strong>Cloudflare challenge</strong> may be blocking requests.
+                            </p>
+                            <a href="https://s.to" target="_blank" rel="noopener" class="provider-error-link">
+                                <i class="fas fa-external-link-alt"></i> Open s.to to solve it
+                            </a>
+                        </div>`;
+                        stoContent.style.display = 'block';
+                        return;
+                    }
+                }
+                _cacheSet(cacheKey, { popular, new: newItems });
+                displayProviderContent(popular, newItems, popularStoGrid, newStoGrid);
+            })
+            .catch(error => console.error('Error loading Series column', error))
+            .finally(() => {
+                if (stoLoading) stoLoading.style.display = 'none';
+                if (stoContent) stoContent.style.display = 'block';
+                if (btn) { btn.disabled = false; btn.querySelector('i').classList.remove('fa-spin'); }
+            });
     }
 
     function loadProviderMovie4k(force) {
@@ -2448,12 +2509,17 @@ return response.json();
         const btn = document.getElementById('refresh-movie4k');
         if (btn) { btn.disabled = true; btn.querySelector('i').classList.add('fa-spin'); }
         Promise.all([
-            fetch('/api/popular-new-movie4k' + qs).then(r => r.json()),
-            fetch('/api/popular-new-filmpalast' + qs).then(r => r.json()),
+            fetch('/api/popular-new-movie4k' + qs).then(r => r.json()).catch(() => null),
+            fetch('/api/popular-new-filmpalast' + qs).then(r => r.json()).catch(() => null),
+            fetch('/api/popular-new-aether' + qs).then(r => r.json()).catch(() => null),
         ])
-            .then(([movie4kData, filmpalastData]) => {
-                const popular = (movie4kData && movie4kData.success) ? (movie4kData.popular || []) : [];
-                const newItems = (filmpalastData && filmpalastData.success) ? (filmpalastData.new || []) : [];
+            .then(([movie4kData, filmpalastData, aetherData]) => {
+                const m4kPopular = (movie4kData && movie4kData.success) ? (movie4kData.popular || []) : [];
+                const fpNew = (filmpalastData && filmpalastData.success) ? (filmpalastData.new || []) : [];
+                const aetherPopular = (aetherData && aetherData.success) ? (aetherData.popular || []) : [];
+                const aetherNew = (aetherData && aetherData.success) ? (aetherData.new || []) : [];
+                const popular = _mergeProviderResults(m4kPopular, aetherPopular, 8);
+                const newItems = _mergeProviderResults(fpNew, aetherNew, 8);
                 _cacheSet(cacheKey, { popular, new: newItems });
                 displayProviderContent(popular, newItems, popularMovie4kGrid, newMovie4kGrid);
             })
@@ -2490,6 +2556,8 @@ return response.json();
         let coverUrl = anime.cover || defaultCover;
         if (coverUrl.includes('_150x225.png')) {
             coverUrl = coverUrl.replace('_150x225.png', '_220x330.png');
+        } else if (coverUrl.includes('_150x225.jpg')) {
+            coverUrl = coverUrl.replace('_150x225.jpg', '_220x330.jpg');
         }
         // Normalize relative/protocol-relative URLs (same as download modal)
         if (coverUrl && !coverUrl.startsWith('data:') && !coverUrl.startsWith('http') && !coverUrl.startsWith('/api/')) {
@@ -2521,7 +2589,7 @@ return response.json();
 
         card.addEventListener('click', () => {
             if (anime.url) {
-                const isMovie = anime.url.includes('movie4k');
+                const isMovie = anime.url.includes('movie4k') || anime.url.includes('/movie/');
                 const episodeLabel = isMovie ? 'Movie' : 'Series';
                 showDownloadModal(anime.title, episodeLabel, anime.url, anime.cover);
             } else {
@@ -4048,7 +4116,7 @@ document.head.appendChild(style);
         dirBrowserTargetInput = inputEl;
         const startPath = inputEl ? inputEl.value : '';
         overlay.style.display = 'flex';
-        dirBrowserLoad(startPath || '/');
+        dirBrowserLoad(startPath || '');
     }
 
     // Open dir browser on Browse button click

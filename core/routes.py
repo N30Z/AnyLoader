@@ -38,6 +38,10 @@ try:
     import sites.moflix as _site_moflix
 except ImportError:
     _site_moflix = None
+try:
+    import sites.aether as _site_aether
+except ImportError:
+    _site_aether = None
 
 logger = logging.getLogger(__name__)
 
@@ -592,11 +596,19 @@ def register_routes(app) -> None:
     @app.route("/api/browse-folder", methods=["POST"])
     def api_browse_folder():
         body = request.get_json(force=True, silent=True) or {}
-        path_str = body.get("path", "")
+        path_str = body.get("path", "").strip()
         target = Path(path_str) if path_str else None
 
         if not target or not target.is_dir():
-            target = _APP_ROOT
+            # Walk up to the nearest existing ancestor
+            candidate = target
+            while candidate and candidate != candidate.parent:
+                candidate = candidate.parent
+                if candidate.is_dir():
+                    target = candidate
+                    break
+            else:
+                target = Path.home()
 
         try:
             entries = list(target.iterdir())
@@ -782,6 +794,22 @@ def register_routes(app) -> None:
     def api_popular_new_filmpalast():
         force = request.args.get("force") == "true"
         data = _cached("filmpalast", _site_filmpalast.get_popular, force)
+        return jsonify({"success": True, **data})
+
+    @app.route("/api/popular-new-aether")
+    def api_popular_new_aether():
+        if not _site_aether:
+            return jsonify({"success": False, "popular": [], "new": []})
+        force = request.args.get("force") == "true"
+        data = _cached("aether", _site_aether.get_popular, force)
+        return jsonify({"success": True, **data})
+
+    @app.route("/api/popular-new-aether-series")
+    def api_popular_new_aether_series():
+        if not _site_aether:
+            return jsonify({"success": False, "popular": [], "new": []})
+        force = request.args.get("force") == "true"
+        data = _cached("aether-series", _site_aether.get_popular_series, force)
         return jsonify({"success": True, **data})
 
     # ── API: media stats ──────────────────────────────────────────────────────
