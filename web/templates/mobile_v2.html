@@ -1358,7 +1358,8 @@
 
         .queued-downloads h4,
         .active-downloads h4,
-        .completed-downloads h4 {
+        .completed-downloads h4,
+        .failed-downloads h4 {
             font-size: 0.875rem;
             font-weight: 800;
             color: var(--text-primary);
@@ -1647,6 +1648,10 @@
                         <div class="completed-downloads" id="completed-downloads" style="display:none;">
                             <h4><i class="fas fa-check-circle"></i> Completed</h4>
                             <div class="queue-list" id="completed-queue-list"></div>
+                        </div>
+                        <div class="failed-downloads" id="failed-downloads" style="display:none;">
+                            <h4><i class="fas fa-exclamation-circle"></i> Failed</h4>
+                            <div class="queue-list" id="failed-queue-list"></div>
                         </div>
                     </div>
                 </div>

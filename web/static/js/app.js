@@ -61,9 +61,11 @@ document.addEventListener('DOMContentLoaded', function() {
     const queuedDownloads = document.getElementById('queued-downloads');
     const activeDownloads = document.getElementById('active-downloads');
     const completedDownloads = document.getElementById('completed-downloads');
+    const failedDownloads = document.getElementById('failed-downloads');
     const queuedQueueList = document.getElementById('queued-queue-list');
     const activeQueueList = document.getElementById('active-queue-list');
     const completedQueueList = document.getElementById('completed-queue-list');
+    const failedQueueList = document.getElementById('failed-queue-list');
 
     // Current download data
     let currentDownloadData = null;
@@ -1933,7 +1935,7 @@ return response.json();
     function computeGroupStats(groupItems) {
         const totalEpisodes = groupItems.length;
         const completedEpisodes = groupItems.filter(i => i.status === 'completed').length;
-        const failedEpisodes = groupItems.filter(i => i.status === 'failed' || i.status === 'cancelled').length;
+        const failedEpisodes = groupItems.filter(i => i.status === 'failed' || i.status === 'error' || i.status === 'cancelled').length;
         const downloadingItems = groupItems.filter(i => i.status === 'downloading');
         const queuedItems = groupItems.filter(i => i.status === 'queued');
 
@@ -1997,8 +1999,10 @@ return response.json();
                     const activeItems = data.queue.active || [];
                     const completedItems = data.queue.completed || [];
                     const { queued, active } = splitQueueItems(activeItems);
+                    const successItems = completedItems.filter(i => i.status === 'completed');
+                    const failedItems = completedItems.filter(i => i.status === 'error' || i.status === 'failed' || i.status === 'cancelled');
                     const pendingCount = queued.length + active.length;
-                    const hasContent = queued.length > 0 || active.length > 0 || completedItems.length > 0;
+                    const hasContent = queued.length > 0 || active.length > 0 || successItems.length > 0 || failedItems.length > 0;
 
                     // Update modal content
                     if (hasContent) {
@@ -2018,17 +2022,25 @@ return response.json();
                             activeDownloads.style.display = 'none';
                         }
 
-                        if (completedItems.length > 0) {
+                        if (successItems.length > 0) {
                             completedDownloads.style.display = 'block';
-                            updateQueueList(completedQueueList, completedItems, 'completed');
+                            updateQueueList(completedQueueList, successItems, 'completed');
                         } else {
                             completedDownloads.style.display = 'none';
+                        }
+
+                        if (failedItems.length > 0 && failedDownloads) {
+                            failedDownloads.style.display = 'block';
+                            updateQueueList(failedQueueList, failedItems, 'completed');
+                        } else if (failedDownloads) {
+                            failedDownloads.style.display = 'none';
                         }
                     } else {
                         queueModalEmpty.style.display = 'block';
                         queuedDownloads.style.display = 'none';
                         activeDownloads.style.display = 'none';
                         completedDownloads.style.display = 'none';
+                        if (failedDownloads) failedDownloads.style.display = 'none';
 
                         if (progressInterval) {
                             clearInterval(progressInterval);
@@ -2037,13 +2049,14 @@ return response.json();
                     }
 
                     // Update navbar button badge and animation
-                    updateDownloadBadge(pendingCount, active.length, completedItems);
+                    updateDownloadBadge(pendingCount, active.length, successItems, failedItems);
 
                     // Clean up expandedGroups for titles no longer in the queue
                     const currentTitles = new Set([
                         ...queued.map(i => i.anime_title),
                         ...active.map(i => i.anime_title),
-                        ...completedItems.map(i => i.anime_title)
+                        ...successItems.map(i => i.anime_title),
+                        ...failedItems.map(i => i.anime_title)
                     ]);
                     expandedGroups.forEach(title => {
                         if (!currentTitles.has(title)) {
@@ -2057,8 +2070,9 @@ return response.json();
             });
     }
 
-    function updateDownloadBadge(pendingCount, activeCount, completedItems) {
-        const hasCompleted = completedItems.length > 0;
+    function updateDownloadBadge(pendingCount, activeCount, successItems, failedItems) {
+        const hasCompleted = successItems.length > 0;
+        const hasFailed = failedItems.length > 0;
 
         if (pendingCount > 0) {
             downloadBadge.textContent = pendingCount;
@@ -2069,9 +2083,16 @@ return response.json();
             } else {
                 downloadQueueBtn.classList.remove('downloading');
             }
+        } else if (hasFailed && !hasCompleted) {
+            downloadBadge.innerHTML = '<i class="fas fa-exclamation" style="font-size: 0.55rem;"></i>';
+            downloadBadge.className = 'download-badge failed';
+            downloadBadge.style.display = 'block';
+            downloadQueueBtn.classList.remove('downloading');
         } else if (hasCompleted) {
-            downloadBadge.innerHTML = '<i class="fas fa-check" style="font-size: 0.55rem;"></i>';
-            downloadBadge.className = 'download-badge completed';
+            downloadBadge.innerHTML = hasFailed
+                ? '<i class="fas fa-exclamation" style="font-size: 0.55rem;"></i>'
+                : '<i class="fas fa-check" style="font-size: 0.55rem;"></i>';
+            downloadBadge.className = hasFailed ? 'download-badge failed' : 'download-badge completed';
             downloadBadge.style.display = 'block';
             downloadQueueBtn.classList.remove('downloading');
         } else {
