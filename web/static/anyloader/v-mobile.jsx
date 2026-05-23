@@ -360,7 +360,7 @@ function V2MobileHomePage() {
 /* V3 mobile — Editorial Hero / near-mono / floating pill    */
 /* ======================================================== */
 function V3MobileHomePage({ onNavigate = () => {}, onOpenSeries = () => {} }) {
-  const featured = SAMPLE_TITLES.anime[0];
+  const featured = SAMPLE_TITLES.anime[0] || null;
 
   return (
     <div style={{
@@ -392,6 +392,17 @@ function V3MobileHomePage({ onNavigate = () => {}, onOpenSeries = () => {} }) {
       <div style={{ flex: 1, overflow: "auto", paddingBottom: 180 }}>
         {/* Hero */}
         <div style={{ padding: "0 24px 22px" }}>
+          {!featured ? (
+            <div style={{
+              position: "relative", height: 380, borderRadius: 12, overflow: "hidden",
+              background: v3.bgRaised, border: `1px solid ${v3.border}`,
+              display: "flex", alignItems: "center", justifyContent: "center",
+            }}>
+              <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 11, color: v3.textMute, letterSpacing: "0.08em" }}>
+                LOADING…
+              </span>
+            </div>
+          ) : (
           <div style={{
             position: "relative", height: 380, borderRadius: 12, overflow: "hidden",
             background: `linear-gradient(135deg, oklch(0.35 0.07 ${featured.hue}) 0%, oklch(0.16 0.04 ${featured.hue}) 100%)`,
@@ -432,6 +443,7 @@ function V3MobileHomePage({ onNavigate = () => {}, onOpenSeries = () => {} }) {
               </div>
             </div>
           </div>
+          )}
         </div>
 
         {/* Stats strip */}
