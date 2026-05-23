@@ -576,39 +576,147 @@ function Toggle({ on }) {
   );
 }
 
+function DirBrowserModal({ initialPath, onSelect, onClose }) {
+  const [current, setCurrent]   = React.useState(null);
+  const [parent,  setParent]    = React.useState(null);
+  const [dirs,    setDirs]      = React.useState([]);
+  const [loading, setLoading]   = React.useState(false);
+  const [error,   setError]     = React.useState(null);
+
+  const load = React.useCallback(async (p) => {
+    setLoading(true); setError(null);
+    try {
+      const res = await window.api.browseFolder(p || "");
+      if (!res?.success) throw new Error(res?.error || "Failed to load");
+      setCurrent(res.current);
+      setParent(res.parent);
+      setDirs(res.dirs || []);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  React.useEffect(() => { load(initialPath || ""); }, []);
+
+  const overlay = {
+    position: "absolute", inset: 0, zIndex: 9999,
+    background: "rgba(0,0,0,0.72)",
+    display: "flex", alignItems: "center", justifyContent: "center",
+  };
+  const modal = {
+    background: v3.bgRaised, border: `1px solid ${v3.border}`,
+    borderRadius: 10, width: 520, maxWidth: "90%",
+    display: "flex", flexDirection: "column", overflow: "hidden",
+    maxHeight: "70vh",
+  };
+  const header = {
+    padding: "14px 18px", borderBottom: `1px solid ${v3.borderSoft}`,
+    display: "flex", alignItems: "center", justifyContent: "space-between",
+  };
+  const pathBar = {
+    padding: "8px 14px", background: v3.bgInset,
+    borderBottom: `1px solid ${v3.borderSoft}`,
+    fontFamily: "'Geist Mono', monospace", fontSize: 11.5,
+    color: v3.textDim, wordBreak: "break-all",
+  };
+  const list = {
+    flex: 1, overflowY: "auto",
+  };
+  const rowBase = {
+    display: "flex", alignItems: "center", gap: 10,
+    padding: "10px 16px", cursor: "pointer",
+    borderBottom: `1px solid ${v3.borderSoft}`,
+    fontFamily: "Geist, sans-serif", fontSize: 13, color: v3.text,
+    transition: "background 0.1s",
+  };
+  const footer = {
+    padding: "12px 16px", borderTop: `1px solid ${v3.borderSoft}`,
+    display: "flex", gap: 8, justifyContent: "flex-end",
+  };
+  const btnPrimary = {
+    ...inputStyle, cursor: "pointer", padding: "8px 18px",
+    background: v3.active, color: v3.bg, fontWeight: 600, border: "none",
+  };
+  const btnSecondary = {
+    ...inputStyle, cursor: "pointer", padding: "8px 18px",
+  };
+
+  return (
+    <div style={overlay} onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div style={modal}>
+        <div style={header}>
+          <span style={{ fontFamily: "Geist, sans-serif", fontSize: 14, fontWeight: 600, color: v3.text }}>
+            Select Directory
+          </span>
+          <button onClick={onClose} style={{ background: "none", border: "none", color: v3.textDim, cursor: "pointer", fontSize: 18, lineHeight: 1 }}>×</button>
+        </div>
+        <div style={pathBar}>{loading ? "Loading…" : (current || "—")}</div>
+        <div style={list}>
+          {error && (
+            <div style={{ padding: "16px", color: "oklch(0.65 0.18 25)", fontFamily: "Geist, sans-serif", fontSize: 13 }}>{error}</div>
+          )}
+          {!error && !loading && parent !== null && parent !== current && (
+            <div style={rowBase} onClick={() => load(parent)}
+              onMouseEnter={e => e.currentTarget.style.background = v3.bgInset}
+              onMouseLeave={e => e.currentTarget.style.background = ""}>
+              <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 12, color: v3.textMute }}>↑</span>
+              <span style={{ color: v3.textDim }}>..</span>
+            </div>
+          )}
+          {!error && !loading && dirs.length === 0 && (
+            <div style={{ padding: "16px", color: v3.textMute, fontFamily: "Geist, sans-serif", fontSize: 13 }}>No subdirectories</div>
+          )}
+          {!error && dirs.map(d => (
+            <div key={d.path} style={rowBase} onClick={() => load(d.path)}
+              onMouseEnter={e => e.currentTarget.style.background = v3.bgInset}
+              onMouseLeave={e => e.currentTarget.style.background = ""}>
+              <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 12, color: v3.textMute }}>▸</span>
+              <span>{d.name}</span>
+            </div>
+          ))}
+        </div>
+        <div style={footer}>
+          <button style={btnSecondary} onClick={onClose}>Cancel</button>
+          <button style={btnPrimary} onClick={() => { onSelect(current); onClose(); }}>
+            Select This Folder
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function V3PrefDownloads() {
   const [path, setPath]       = React.useState(PREFS.general.downloadPath);
   const [chunks, setChunks]   = React.useState(PREFS.downloads.chunks);
   const [lang, setLang]       = React.useState(PREFS.downloads.defaultLang);
   const [hoster, setHoster]   = React.useState(PREFS.downloads.preferredHoster);
   const [retries, setRetries] = React.useState(PREFS.downloads.retries);
-  const [browseStatus, setBrowseStatus] = React.useState(null);
+  const [showBrowser, setShowBrowser] = React.useState(false);
 
-  // Push changes to backend (debounced via simple effect)
   const save = React.useCallback((updates) => {
     if (window.api?.savePreferences) {
       window.api.savePreferences(updates).catch(err => console.warn("[prefs] save:", err.message));
     }
   }, []);
 
-  const onBrowse = async () => {
-    setBrowseStatus("opening");
-    try {
-      if (!window.api?.browseFolder) throw new Error("backend offline");
-      const res = await window.api.browseFolder(path);
-      const next = res?.path || res?.selected_path || res?.directory;
-      if (next) { setPath(next); PREFS.general.downloadPath = next; save({ download_dir: next }); }
-      setBrowseStatus(null);
-    } catch (err) {
-      console.warn("[prefs] browse:", err.message);
-      // Fallback: inline prompt so the button still does something useful when offline.
-      const next = window.prompt("Download directory", path);
-      if (next) { setPath(next); PREFS.general.downloadPath = next; save({ download_dir: next }); }
-      setBrowseStatus(null);
-    }
+  const onBrowse = () => setShowBrowser(true);
+
+  const onDirSelect = (selected) => {
+    if (selected) { setPath(selected); PREFS.general.downloadPath = selected; save({ download_dir: selected }); }
   };
 
   return (
+    <>
+    {showBrowser && (
+      <DirBrowserModal
+        initialPath={path}
+        onSelect={onDirSelect}
+        onClose={() => setShowBrowser(false)}
+      />
+    )}
     <div>
       <SectionHeader title="Downloads" subtitle="How files are pulled, chunked, and routed." />
       <PrefRow label="Download directory" sub="Where files land. Subfolders per series are created automatically.">
@@ -619,11 +727,8 @@ function V3PrefDownloads() {
             onBlur={() => { PREFS.general.downloadPath = path; save({ download_dir: path }); }}
             style={{ ...inputStyle, width: 280 }}
           />
-          <button onClick={onBrowse} disabled={browseStatus === "opening"} style={{
-            ...inputStyle, cursor: "pointer", padding: "8px 14px",
-            opacity: browseStatus === "opening" ? 0.6 : 1,
-          }}>
-            {browseStatus === "opening" ? "Opening…" : "Browse"}
+          <button onClick={onBrowse} style={{ ...inputStyle, cursor: "pointer", padding: "8px 14px" }}>
+            Browse
           </button>
         </div>
       </PrefRow>
@@ -661,6 +766,7 @@ function V3PrefDownloads() {
           style={{ ...inputStyle, width: 60, textAlign: "center" }} />
       </PrefRow>
     </div>
+    </>
   );
 }
 
@@ -721,11 +827,12 @@ function V3PrefProviders({ providers: liveProviders = null }) {
     { l: "filmpalast.to", k: "filmpalast", desc: "Movies · German" },
   ];
   const list = (liveProviders && liveProviders.length
-    ? liveProviders.map(p => ({
-        l: p.label || p.name || p.key,
-        k: p.key || p.name || p.label,
-        desc: p.description || p.tagline || p.url || "",
-      }))
+    ? liveProviders.map(p => {
+        const k = typeof p === "string" ? p : (p.key || p.name || p.label || "");
+        const l = typeof p === "string" ? p : (p.label || p.name || p.key || p);
+        const desc = typeof p === "string" ? "" : (p.description || p.tagline || p.url || "");
+        return { l, k, desc };
+      })
     : fallback
   );
 
@@ -740,8 +847,8 @@ function V3PrefProviders({ providers: liveProviders = null }) {
     if (!liveProviders) return;
     const next = { ...state };
     liveProviders.forEach(p => {
-      const k = p.key || p.name || p.label;
-      if (p.enabled !== undefined) next[k] = !!p.enabled;
+      const k = typeof p === "string" ? p : (p.key || p.name || p.label);
+      if (k && p.enabled !== undefined) next[k] = !!p.enabled;
     });
     setState(next);
   // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -333,7 +333,7 @@ function V3MobileSubs({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQu
 /* Mobile Preferences                                               */
 /* ---------------------------------------------------------------- */
 function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProviders = null }) {
-  // Stateful so changes are visible and can be persisted to the backend.
+  const [showBrowser, setShowBrowser] = React.useState(false);
   const [downloadPath, setDownloadPath] = React.useState(PREFS.general.downloadPath);
   const [chunks, setChunks]   = React.useState(PREFS.downloads.chunks);
   const [hoster, setHoster]   = React.useState(PREFS.downloads.preferredHoster);
@@ -344,7 +344,11 @@ function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
   const [accent, setAccent]   = React.useState(PREFS.appearance.accent);
   const [providers, setProviders] = React.useState(() => {
     const list = (liveProviders && liveProviders.length)
-      ? liveProviders.map(p => ({ k: p.key || p.name || p.label, l: p.label || p.name || p.key, on: p.enabled !== false }))
+      ? liveProviders.map(p => {
+          const k = typeof p === "string" ? p : (p.key || p.name || p.label || "");
+          const l = typeof p === "string" ? p : (p.label || p.name || p.key || p);
+          return { k, l, on: typeof p === "string" ? true : p.enabled !== false };
+        })
       : [
           { k: "aniworld",   l: "aniworld.to",   on: PREFS.providers.aniworld   ?? true },
           { k: "sto",        l: "s.to",          on: PREFS.providers.sto        ?? true },
@@ -362,11 +366,11 @@ function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
 
   React.useEffect(() => {
     if (!liveProviders) return;
-    setProviders(liveProviders.map(p => ({
-      k: p.key || p.name || p.label,
-      l: p.label || p.name || p.key,
-      on: p.enabled !== false,
-    })));
+    setProviders(liveProviders.map(p => {
+      const k = typeof p === "string" ? p : (p.key || p.name || p.label || "");
+      const l = typeof p === "string" ? p : (p.label || p.name || p.key || p);
+      return { k, l, on: typeof p === "string" ? true : p.enabled !== false };
+    }));
   }, [liveProviders]);
 
   // Apply appearance on mount + on any change
@@ -382,16 +386,10 @@ function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
     }
   };
 
-  const onBrowse = async () => {
-    try {
-      if (!window.api?.browseFolder) throw new Error("backend offline");
-      const res = await window.api.browseFolder(downloadPath);
-      const next = res?.path || res?.selected_path || res?.directory;
-      if (next) { setDownloadPath(next); PREFS.general.downloadPath = next; save({ download_dir: next }); }
-    } catch (err) {
-      const next = window.prompt("Download directory", downloadPath);
-      if (next) { setDownloadPath(next); PREFS.general.downloadPath = next; save({ download_dir: next }); }
-    }
+  const onBrowse = () => setShowBrowser(true);
+
+  const onDirSelect = (selected) => {
+    if (selected) { setDownloadPath(selected); PREFS.general.downloadPath = selected; save({ download_dir: selected }); }
   };
 
   return (
@@ -400,6 +398,13 @@ function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
       fontFamily: "Geist, sans-serif", display: "flex", flexDirection: "column",
       overflow: "hidden", position: "relative",
     }}>
+      {showBrowser && (
+        <DirBrowserModal
+          initialPath={downloadPath}
+          onSelect={onDirSelect}
+          onClose={() => setShowBrowser(false)}
+        />
+      )}
       <StatusBar color={v3.text} />
       <MobileHeader title="Preferences" />
 
