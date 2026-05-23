@@ -4,9 +4,25 @@ A self-hosted download manager and streaming aggregator for anime, series, and m
 
 ---
 
+## Table of Contents
+
+- [Features](#features)
+- [Requirements](#requirements)
+- [Installation](#installation)
+- [Running](#running)
+- [Project Structure](#project-structure)
+- [API Reference](#api-reference)
+- [CLI](#cli)
+- [Adding a Site Module](#adding-a-site-module)
+- [Adding an Extractor](#adding-an-extractor)
+- [Configuration](#configuration)
+- [Logging](#logging)
+
+---
+
 ## Features
 
-- **Multi-provider search** — AniWorld.to, S.to, Movie4k.sx, Filmpalast.to
+- **Multi-provider search** — AniWorld.to, S.to, Movie4k.sx, Filmpalast.to, Aether.mom, KinoGer.com, MegaKino4.org, Moflix-Stream.xyz
 - **Episode tree** — browse series → season → episode with bulk-select
 - **Parallel downloads** — chunked HTTP and HLS (via yt-dlp / ffmpeg fallback)
 - **Download queue** — real-time progress, speed, ETA polling; cancel or restart entries
@@ -14,8 +30,9 @@ A self-hosted download manager and streaming aggregator for anime, series, and m
 - **File browser** — browse and delete downloaded files from the UI
 - **Homepage grids** — popular and new content from each provider on load
 - **Dark / light theme** — 7 accent color presets plus custom hex
-- **Desktop layout** — full-featured UI served at `/`
-- **Mobile layout** — native app-style Netflix redesign served at `/mobile_v2`; auto-redirect for smartphones
+- **V3 UI** — React + Babel SPA served at `/` (responsive, desktop and mobile)
+- **Legacy layout** — original vanilla-JS desktop UI at `/legacy`
+- **Mobile layout** — Netflix-style native app feel at `/mobile_v2`; auto-redirect for smartphones
 - **Subscriptions** — per-series auto-download with new-episode notifications
 
 ---
@@ -23,7 +40,8 @@ A self-hosted download manager and streaming aggregator for anime, series, and m
 ## Requirements
 
 - Python 3.11+
-- `yt-dlp` and/or `ffmpeg` on `PATH` for HLS streams (optional but recommended)
+- `ffmpeg` on `PATH` for HLS streams (optional but recommended)
+- All Python dependencies (including `yt-dlp`) are installed via `requirements.txt`
 
 ---
 
@@ -51,8 +69,14 @@ pip install -r requirements.txt
 python app.py
 ```
 
-Then open [http://localhost:5000](http://localhost:5000) in your browser.  
-Mobile layout: [http://localhost:5000/mobile_v2](http://localhost:5000/mobile_v2)
+Then open [http://localhost:5000](http://localhost:5000) in your browser.
+
+| URL | Interface |
+|-----|-----------|
+| `http://localhost:5000/` | V3 React UI (default) |
+| `http://localhost:5000/v3` | V3 React UI (alias) |
+| `http://localhost:5000/legacy` | Original desktop UI |
+| `http://localhost:5000/mobile_v2` | Mobile layout |
 
 ---
 
@@ -60,6 +84,7 @@ Mobile layout: [http://localhost:5000/mobile_v2](http://localhost:5000/mobile_v2
 
 ```
 app.py                   # Flask entry point — logging, app creation
+cli.py                   # Command-line tool for testing site modules and extractors
 requirements.txt
 
 core/
@@ -67,36 +92,53 @@ core/
 ├── module_loader.py     # Auto-discovers site + extractor modules
 ├── search_manager.py    # Parallel search across all site modules
 ├── download_manager.py  # Queue, workers, progress tracking
-└── cover_downloader.py  # Enriches search results with cover art
+├── cover_downloader.py  # Enriches search results with cover art
+└── log_levels.py        # Custom logging levels (TMDB, COVER, SEARCH, EXTRACT)
 
 sites/                   # One file per supported site
-    aniworld.py          # aniworld.to  (anime)
-    s_to.py              # s.to         (series)
-    movie4k.py           # movie4k.sx   (movies)
-    filmpalast.py        # filmpalast.to
+    aniworld.py          # aniworld.to      (anime)
+    s_to.py              # s.to             (series)
+    movie4k.py           # movie4k.sx       (movies)
+    filmpalast.py        # filmpalast.to    (movies / series)
+    aether.py            # aether.mom       (TMDB-powered frontend)
+    kinoger.py           # kinoger.com      (German streaming)
+    megakino.py          # megakino4.org    (German streaming)
+    moflix.py            # moflix-stream.xyz (JSON API)
 
 extractors/              # One file per hoster
     voe.py               # voe.sx
     doodstream.py        # doodstream.com
-    streamtape.py        # streamtape.com
-    vidoza.py            # vidoza.net
-    filemoon.py          # filemoon.sx
-    vidmoly.py           # vidmoly.com
-    vidara.py
-    veev.py
-    luluvdo.py
-    loadx.py
-    speedfiles.py
+    streamtape.py        # streamtape.com / .net / .to / .xyz
+    vidoza.py            # vidoza.net / .org
+    filemoon.py          # filemoon.to / .sx / .in
+    vidmoly.py           # vidmoly.to / .com
+    vidara.py            # vidara.to / .so
+    veev.py              # veev.to
+    luluvdo.py           # luluvdo.com
+    loadx.py             # loadx.ws / .net / .to
+    speedfiles.py        # speedfiles.net / .cc
+    fsst.py              # fsst.online + moflix CDN mirrors
+    tik_aether.py        # tik.aether.mom
 
 web/
 ├── static/
-│   ├── css/style.css    # All styling — theming, layouts, animations
-│   └── js/app.js        # All frontend logic — API calls, UI state
+│   ├── css/style.css              # Legacy UI styles — theming, layouts, animations
+│   ├── js/app.js                  # Legacy UI logic — API calls, UI state
+│   └── anyloader/                 # V3 React SPA modules (JSX, loaded via Babel)
+│       ├── api.jsx                # Fetch wrapper around Flask API
+│       ├── shared.jsx             # Shared components and utilities
+│       ├── v3-editorial-hero.jsx  # Hero / editorial content component
+│       ├── v3-screens.jsx         # Main screen views
+│       ├── v3-screens-2.jsx       # Additional screen views
+│       ├── v3-live.jsx            # Live/real-time update wrapper
+│       ├── v3-queue.jsx           # Download queue panel
+│       ├── v-mobile.jsx           # Mobile layout components
+│       └── v3-mobile-screens.jsx  # Mobile-specific screens
 └── templates/
-    ├── index.html               # Desktop interface
-    ├── mobile.html              # Legacy mobile layout
-    ├── mobile_v2.html           # Native app-style mobile redesign
-    └── preferences_modal.html   # Preferences as embeddable modal
+    ├── anyloader.html         # V3 React SPA entry point (served at /, /v3)
+    ├── index.html             # Legacy desktop interface (served at /legacy)
+    ├── mobile_v2.html         # Mobile layout (served at /mobile_v2)
+    └── preferences_modal.html # Preferences as embeddable modal
 
 data/                    # Created at runtime
     preferences.json        # User preferences
@@ -131,6 +173,8 @@ data/                    # Created at runtime
 | GET | `/api/popular-new-sto` | S.to homepage grid |
 | GET | `/api/popular-new-movie4k` | Movie4k.sx homepage grid |
 | GET | `/api/popular-new-filmpalast` | Filmpalast.to homepage grid |
+| GET | `/api/popular-new-aether` | Aether.mom movies grid |
+| GET | `/api/popular-new-aether-series` | Aether.mom series grid |
 | GET | `/api/media-stats` | Library stats (series, episodes, size) |
 | GET/POST | `/api/subscriptions` | List / create subscriptions |
 | GET/PUT/DELETE | `/api/subscriptions/<id>` | Get, update, or delete a subscription |
@@ -141,6 +185,36 @@ data/                    # Created at runtime
 | POST | `/api/debug/links` | Debug: extract raw hoster links for a URL |
 
 Popular/new endpoints accept `?force=true` to bypass the cache.
+
+---
+
+## CLI
+
+`cli.py` is a command-line testing tool for site modules and extractors — useful during development without starting the Flask server.
+
+```bash
+# Search across all site modules
+python cli.py search "avatar"
+
+# Search a specific site
+python cli.py search "attack on titan" --site filmpalast.to
+
+# Get hoster links from a content page
+python cli.py links "https://filmpalast.to/stream/avatar-fire-and-ash"
+
+# Resolve a hoster URL to a direct media URL
+python cli.py extract "https://voe.sx/xk1zpje8qrnc"
+
+# Full pipeline: links → extract (no download)
+python cli.py pipe "https://filmpalast.to/stream/avatar-fire-and-ash"
+
+# Full pipeline + download with progress
+python cli.py download "https://filmpalast.to/stream/avatar-fire-and-ash" --lang de-dub --dir ~/Downloads
+
+# Test search + hoster extraction for one or all sites
+python cli.py test-site "avatar" --site filmpalast
+python cli.py test-site "attack on titan"
+```
 
 ---
 
@@ -162,7 +236,8 @@ def get_links(url: str) -> list[dict]:
     ...
 ```
 
-The module is picked up automatically on next start (or after `POST /api/admin/reload`).
+The module is picked up automatically on next start (or after `POST /api/admin/reload`).  
+A starter template is at `sites/template.md`.
 
 ---
 
@@ -178,13 +253,14 @@ def extract(url: str) -> str | None:
     ...
 ```
 
-Unknown hosters encountered during downloads are logged to `data/unknown_providers.json` — check that file after real searches to find which extractors to add next.
+Unknown hosters encountered during downloads are logged to `data/unknown_providers.json` — check that file after real searches to find which extractors to add next.  
+A starter template is at `extractors/template.md`.
 
 ---
 
 ## Configuration
 
-All settings are stored in `data/preferences.json` and editable via the UI at `/preferences`.
+All settings are stored in `data/preferences.json` and editable via the UI.
 
 | Key | Default | Description |
 |-----|---------|-------------|
@@ -194,5 +270,19 @@ All settings are stored in `data/preferences.json` and editable via the UI at `/
 | `chunks` | `10` | Parallel download chunks (HTTP range requests) |
 | `theme` | `"dark"` | `"dark"` or `"light"` |
 | `accent_color` | `"purple"` | One of: purple, blue, green, orange, red, pink, cyan, custom |
+| `custom_accent_hex` | `""` | Hex color used when `accent_color` is `"custom"` (e.g. `#ff6a00`) |
 | `animations_enabled` | `true` | Background particle animations |
 | `plex_enabled` | `false` | Show Plex watchlist button |
+| `plex_token` | `""` | Plex auth token (set automatically via OAuth PIN flow) |
+
+---
+
+## Logging
+
+Set the `LOG_LEVEL` environment variable to control verbosity:
+
+```bash
+LOG_LEVEL=INFO python app.py
+```
+
+Available levels beyond the standard ones: `TMDB`, `COVER`, `SEARCH`, `EXTRACT`.
