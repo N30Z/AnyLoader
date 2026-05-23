@@ -686,10 +686,52 @@ function V3MobileSearch({ query = "frieren", onNavigate = () => {}, onOpenSeries
 function V3MobileDownloadSheet({ series, onClose = () => {} }) {
   const s = series || SEARCH_RESULTS[0] || {};
   const langs = s.langs && s.langs.length ? s.langs : ["de-dub", "en-sub", "de-sub"];
-  const [lang, setLang] = React.useState(langs[0]);
-  const [sel, setSel]   = React.useState({});
+  const [lang, setLang]           = React.useState(langs[0]);
+  const [sel, setSel]             = React.useState({});
   const [openSeasons, setOpenSeasons] = React.useState({});
+  const [downloading, setDl]      = React.useState(false);
+  const [subscribed, setSubscribed]   = React.useState(false);
+  const [subscribing, setSubscribing] = React.useState(false);
   const total = Object.values(sel).filter(Boolean).length;
+
+  const onStartDownload = async () => {
+    const eps = [];
+    seasons.forEach(sea => sea.episodes.forEach(ep => {
+      if (sel[`${sea.n}-${ep.n}`]) eps.push({ episode: ep.n, season: sea.n, url: ep.url, title: ep.title });
+    }));
+    if (!eps.length) return;
+    setDl(true);
+    try {
+      await window.liveActions.startDownload(eps, s.title, lang);
+      onClose();
+    } catch (err) {
+      console.warn("[mobile sheet] download:", err.message);
+      setDl(false);
+    }
+  };
+
+  const onSubscribe = async () => {
+    if (subscribed || subscribing) return;
+    setSubscribing(true);
+    try {
+      if (window.liveActions?.subscribe) {
+        await window.liveActions.subscribe(s.url || s.series_url || "", s.title, {
+          language: lang, cover: s.cover || "", site: s.site || "",
+        });
+      } else if (window.api?.addSubscription) {
+        await window.api.addSubscription({
+          series_url: s.url || s.series_url || "", title: s.title,
+          notify: true, auto_download: false,
+          language: lang, cover: s.cover || "", site: s.site || "",
+        });
+      }
+      setSubscribed(true);
+    } catch (err) {
+      console.warn("[mobile sheet] subscribe:", err.message);
+    } finally {
+      setSubscribing(false);
+    }
+  };
 
   // Live episode fetch — same pattern as V3DownloadModal (desktop)
   const [liveSeasons, setLiveSeasons] = React.useState(null);
@@ -896,20 +938,26 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
               ≈ {(total * 0.45).toFixed(1)} GB · ~{Math.max(1, Math.round(total * 1.8))} min
             </div>
           </div>
-          <button style={{
-            background: "transparent", border: `1px solid ${v3.borderSoft}`, color: v3.textDim,
+          <button onClick={onSubscribe} disabled={subscribing || subscribed} style={{
+            background: subscribed ? v3.active : "transparent",
+            border: `1px solid ${subscribed ? v3.active : v3.borderSoft}`,
+            color: subscribed ? "#fff" : v3.textDim,
             padding: "8px 12px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 12,
-            cursor: "pointer", display: "flex", alignItems: "center", gap: 5,
+            cursor: subscribing || subscribed ? "default" : "pointer",
+            display: "flex", alignItems: "center", gap: 5,
+            opacity: subscribing ? 0.6 : 1,
           }}>
-            <Icon name="star" size={11} /> Subscribe
+            <Icon name="star" size={11} /> {subscribed ? "Subscribed" : subscribing ? "Subscribing…" : "Subscribe"}
           </button>
         </div>
-        <button style={{
+        <button onClick={onStartDownload} disabled={downloading || total === 0} style={{
           width: "100%", background: v3.text, color: v3.bg, border: "none",
           padding: "13px 0", borderRadius: 6, fontFamily: "Geist, sans-serif", fontSize: 13.5, fontWeight: 600,
-          cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
+          cursor: downloading || total === 0 ? "not-allowed" : "pointer",
+          opacity: total === 0 ? 0.5 : 1,
+          display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
         }}>
-          <Icon name="download" size={13} /> Start download · {total}
+          <Icon name="download" size={13} /> {downloading ? "Queuing…" : `Start download · ${total}`}
         </button>
         <HomeIndicator color="rgba(255,255,255,0.45)" />
       </div>
