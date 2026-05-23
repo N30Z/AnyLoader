@@ -8,7 +8,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 <title>AnyLoader</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -57,9 +57,9 @@ function isSmartphone() {
       && !/iPad/i.test(navigator.userAgent)) {
     return true;
   }
-  // Fallback: explicit mobile UA on any narrow viewport
+  // Fallback: explicit mobile UA on any narrow viewport (no "Mobile" — too broad, matches desktop Chromium)
   return window.innerWidth <= 767
-    && /Android|iPhone|iPod|Mobile/i.test(navigator.userAgent)
+    && /Android|iPhone|iPod/i.test(navigator.userAgent)
     && !/iPad/i.test(navigator.userAgent);
 }
 
@@ -82,6 +82,8 @@ try {
     window.PREFS = PREFS;
   }
 } catch (e) { console.warn("bootstrap prefs hydration failed:", e); }
+
+window.__ANYLOADER_LIVE__ = true;
 
 function App() {
   const [screen, setScreen]     = React.useState("home");
@@ -127,7 +129,7 @@ function App() {
 
   const screens = isMobile ? {
     home:   <LiveV3MobileHomePage onNavigate={onNavigate} onOpenSeries={onOpenSeries} onOpenQueue={onOpenQueue} />,
-    search: <LiveV3MobileSearch   query={query} onNavigate={onNavigate} onOpenSeries={onOpenSeries} />,
+    search: <LiveV3MobileSearch   query={query} onNavigate={onNavigate} onOpenSeries={onOpenSeries} onSearch={onSearch} />,
     files:  <LiveV3MobileLibrary  onNavigate={onNavigate} onOpenSeries={onOpenSeries} onOpenQueue={onOpenQueue} />,
     subs:   <LiveV3MobileSubs     onNavigate={onNavigate} onOpenSeries={onOpenSeries} onOpenQueue={onOpenQueue} />,
     prefs:  <LiveV3MobilePrefs    onNavigate={onNavigate} onOpenQueue={onOpenQueue} />,
@@ -139,19 +141,29 @@ function App() {
     prefs:  <LiveV3Preferences    onNavigate={onNavigate} onOpenQueue={onOpenQueue} />,
   };
 
+  if (isMobile) {
+    return (
+      <div style={{
+        width: "100vw", height: "100dvh", overflow: "hidden",
+        position: "relative", background: v3.bg, color: v3.text,
+        fontFamily: "Geist, sans-serif",
+      }}>
+        {screens[screen] || screens.home}
+        {modalItem && !isMovie(modalItem) && <V3MobileDownloadSheet series={modalItem} onClose={() => setModal(null)} />}
+        {modalItem &&  isMovie(modalItem) && <V3MobileMovieSheet    series={modalItem} onClose={() => setModal(null)} />}
+        {showQueue && <LiveV3MobileQueue onClose={() => setQueue(false)} />}
+      </div>
+    );
+  }
+
   return (
     <div id="stage-wrap">
       <div id="stage" style={{ transform: `scale(${scale})` }}>
         <div style={{ position: "relative", width: W, height: H }}>
           {screens[screen]}
-          {/* Download modal — series gets episode tree, movies get simplified modal */}
-          {modalItem && !isMobile && !isMovie(modalItem) && <V3DownloadModal series={modalItem} onClose={() => setModal(null)} />}
-          {modalItem && !isMobile &&  isMovie(modalItem) && <V3MovieModal    series={modalItem} onClose={() => setModal(null)} />}
-          {modalItem &&  isMobile && !isMovie(modalItem) && <V3MobileDownloadSheet series={modalItem} onClose={() => setModal(null)} />}
-          {modalItem &&  isMobile &&  isMovie(modalItem) && <V3MobileMovieSheet    series={modalItem} onClose={() => setModal(null)} />}
-          {/* Live queue modal */}
-          {showQueue && !isMobile && <LiveV3Queue       onClose={() => setQueue(false)} />}
-          {showQueue &&  isMobile && <LiveV3MobileQueue onClose={() => setQueue(false)} />}
+          {modalItem && !isMovie(modalItem) && <V3DownloadModal series={modalItem} onClose={() => setModal(null)} />}
+          {modalItem &&  isMovie(modalItem) && <V3MovieModal    series={modalItem} onClose={() => setModal(null)} />}
+          {showQueue && <LiveV3Queue onClose={() => setQueue(false)} />}
         </div>
       </div>
     </div>

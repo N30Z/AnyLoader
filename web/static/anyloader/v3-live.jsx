@@ -336,10 +336,12 @@ function LiveV3MobileHomePage(props) {
 }
 
 function LiveV3MobileSearch({ query, ...props }) {
-  const [tick, setTick] = React.useState(0);
-  const [status, setStatus] = React.useState({ loading: true, error: null });
+  const [liveResults, setLiveResults] = React.useState(null);
+  const [status, setStatus] = React.useState({ loading: false, error: null });
   React.useEffect(() => {
+    if (!query || !query.trim()) return;
     let cancelled = false;
+    setStatus({ loading: true, error: null });
     api.search(query)
       .then(rs => {
         if (cancelled) return;
@@ -349,15 +351,15 @@ function LiveV3MobileSearch({ query, ...props }) {
           return it;
         });
         if (items.length) window.SEARCH_RESULTS = items;
+        setLiveResults(items.length ? items : null);
         setStatus({ loading: false, error: null });
-        setTick(t => t + 1);
       })
       .catch(err => { if (!cancelled) setStatus({ loading: false, error: err.message }); });
     return () => { cancelled = true; };
   }, [query]);
   return (
     <React.Fragment>
-      <V3MobileSearch key={tick} query={query} {...props} />
+      <V3MobileSearch query={query} liveResults={liveResults} {...props} />
       {status.loading && <LiveBadge label={`Searching…`} />}
       {status.error   && <LiveBadge label="Mock data" tone="warn" />}
     </React.Fragment>

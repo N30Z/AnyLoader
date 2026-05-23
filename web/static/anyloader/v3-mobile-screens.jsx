@@ -30,7 +30,7 @@ function MobileBottomNav({ active = "home", onNavigate = () => {} }) {
           );
         })}
       </div>
-      <HomeIndicator color="rgba(255,255,255,0.45)" />
+      <div style={{ height: "env(safe-area-inset-bottom, 12px)" }} />
     </div>
   );
 }
@@ -84,7 +84,7 @@ function MobileQueuePill({ onClick }) {
 
   if (queue.length === 0) return (
     <div onClick={onClick} style={{
-      position: "absolute", left: 16, right: 16, bottom: 100,
+      position: "absolute", left: 16, right: 16, bottom: "calc(env(safe-area-inset-bottom, 12px) + 62px)",
       background: v3.bgRaised, border: `1px solid ${v3.border}`,
       borderRadius: 999, padding: "12px 16px",
       display: "flex", alignItems: "center", gap: 10,
@@ -99,7 +99,7 @@ function MobileQueuePill({ onClick }) {
 
   return (
     <div onClick={onClick} style={{
-      position: "absolute", left: 16, right: 16, bottom: 100,
+      position: "absolute", left: 16, right: 16, bottom: "calc(env(safe-area-inset-bottom, 12px) + 62px)",
       background: v3.bgRaised, border: `1px solid ${v3.border}`,
       borderRadius: 999, padding: "10px 12px",
       display: "flex", alignItems: "center", gap: 10,
@@ -638,7 +638,10 @@ function MobilePrefRowSwatches({ label, value, onChange }) {
 /* ---------------------------------------------------------------- */
 /* Mobile Search                                                    */
 /* ---------------------------------------------------------------- */
-function V3MobileSearch({ query = "frieren", onNavigate = () => {}, onOpenSeries = () => {} }) {
+function V3MobileSearch({ query = "", liveResults = null, onNavigate = () => {}, onOpenSeries = () => {}, onSearch = () => {} }) {
+  const [inputVal, setInputVal] = React.useState(query);
+  const doSearch = () => { if (inputVal.trim()) onSearch(inputVal.trim()); };
+  const results = liveResults || SEARCH_RESULTS;
   return (
     <div style={{
       width: "100%", height: "100%", background: v3.bg, color: v3.text,
@@ -660,11 +663,18 @@ function V3MobileSearch({ query = "frieren", onNavigate = () => {}, onOpenSeries
         }}>
           <Icon name="search" size={14} style={{ color: v3.textMute }} />
           <input
-            defaultValue={query}
+            value={inputVal}
             autoFocus
             placeholder="Search or paste URL…"
+            onChange={e => setInputVal(e.target.value)}
+            onKeyDown={e => { if (e.key === "Enter") doSearch(); }}
             style={{ flex: 1, background: "transparent", border: "none", outline: "none", color: v3.text, fontFamily: "Geist, sans-serif", fontSize: 14 }}
           />
+          {inputVal.trim() && (
+            <button onClick={doSearch} style={{ background: "none", border: "none", color: v3.textDim, padding: 0, cursor: "pointer", display: "flex" }}>
+              <Icon name="chevron-right" size={16} />
+            </button>
+          )}
         </div>
       </div>
 
@@ -690,13 +700,13 @@ function V3MobileSearch({ query = "frieren", onNavigate = () => {}, onOpenSeries
       </div>
 
       <div style={{ padding: "0 20px 10px", fontFamily: "'Geist Mono', monospace", fontSize: 9.5, color: v3.textMute, textTransform: "uppercase", letterSpacing: "0.1em", flexShrink: 0 }}>
-        {SEARCH_RESULTS.length} matches · 4 providers
+        {results.length} matches · 4 providers
       </div>
 
       {/* Grid */}
       <div style={{ flex: 1, overflow: "auto", padding: "0 20px 130px" }}>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "14px 10px" }}>
-          {SEARCH_RESULTS.map(it => (
+          {results.map(it => (
             <div key={it.id} onClick={() => onOpenSeries(it)} style={{ cursor: "pointer" }}>
               <div style={{ position: "relative" }}>
                 <MediaCover title={it.title} cover={it.cover} hue={it.hue} kind={it.kind} />
@@ -978,7 +988,8 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
       <div style={{
         position: "absolute", left: 0, right: 0, bottom: 0,
         background: v3.bgRaised, borderTop: `1px solid ${v3.border}`,
-        padding: "12px 20px 6px",
+        padding: "12px 20px",
+        paddingBottom: "max(12px, env(safe-area-inset-bottom))",
       }}>
         <div style={{ display: "flex", alignItems: "center", marginBottom: 10 }}>
           <div style={{ flex: 1 }}>
@@ -1030,7 +1041,6 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
         }}>
           <Icon name="download" size={13} /> {downloading ? "Queuing…" : `Start download · ${total}`}
         </button>
-        <HomeIndicator color="rgba(255,255,255,0.45)" />
       </div>
     </div>
   );
