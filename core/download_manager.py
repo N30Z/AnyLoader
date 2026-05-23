@@ -600,7 +600,7 @@ def _download_m3u8_ffmpeg(download_id: str, url: str, dest: Path) -> None:
         for line in proc.stderr:
             if _is_cancelled(download_id):
                 proc.kill()
-                return  # finally cleans up
+                break
 
             stderr_tail.append(line.rstrip())
             if len(stderr_tail) > 20:
@@ -619,12 +619,14 @@ def _download_m3u8_ffmpeg(download_id: str, url: str, dest: Path) -> None:
                 pct = round(min(elapsed / duration_s * 100, 99.9), 1)
                 _set(download_id, progress=pct, current_episode_progress=pct)
 
+        # Wait for the process to fully exit so Windows releases the file handle
+        # before the finally block tries to delete the partial file.
         proc.wait()
-        if proc.returncode == 0:
+        if proc.returncode == 0 and not _is_cancelled(download_id):
             completed = True
             _set(download_id, status="completed", progress=100.0, current_episode_progress=100.0,
                  file_path=str(dest))
-        else:
+        elif not _is_cancelled(download_id):
             # Extract the last meaningful error line from ffmpeg stderr
             error_line = next(
                 (l for l in reversed(stderr_tail) if l and not l.startswith("frame=") and "time=" not in l),

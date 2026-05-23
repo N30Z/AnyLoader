@@ -217,6 +217,26 @@ function V3MobileLibrary({ onNavigate = () => {}, onOpenSeries = () => {}, onOpe
 /* Mobile Subscriptions                                             */
 /* ---------------------------------------------------------------- */
 function V3MobileSubs({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQueue = () => {} }) {
+  const [checking, setChecking] = React.useState(false);
+  const [checkDone, setCheckDone] = React.useState(false);
+
+  const onCheckNow = async () => {
+    if (checking) return;
+    setChecking(true);
+    setCheckDone(false);
+    try {
+      await window.api.triggerSubscriptionCheck();
+      setCheckDone(true);
+      setTimeout(() => setCheckDone(false), 3000);
+    } catch (err) {
+      console.warn("[subs] check:", err.message);
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const interval = PREFS.subscriptions?.checkInterval ?? 6;
+
   return (
     <div style={{
       width: "100%", height: "100%", background: v3.bg, color: v3.text,
@@ -226,14 +246,17 @@ function V3MobileSubs({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQu
       <StatusBar color={v3.text} />
       <MobileHeader
         title="Subscriptions"
-        subtitle={`${SUBSCRIPTIONS.length} active · checked every 6h`}
+        subtitle={`${SUBSCRIPTIONS.length} active · every ${interval}h`}
         right={
-          <button style={{
-            background: "transparent", border: `1px solid ${v3.borderSoft}`, color: v3.textDim,
+          <button onClick={onCheckNow} disabled={checking} style={{
+            background: checkDone ? v3.active : "transparent",
+            border: `1px solid ${checkDone ? v3.active : v3.borderSoft}`,
+            color: checkDone ? "#fff" : v3.textDim,
             padding: "6px 10px", borderRadius: 999, fontFamily: "Geist, sans-serif", fontSize: 11,
-            cursor: "pointer", display: "flex", alignItems: "center", gap: 5,
+            cursor: checking ? "default" : "pointer", display: "flex", alignItems: "center", gap: 5,
+            opacity: checking ? 0.6 : 1,
           }}>
-            <Icon name="bell" size={11} /> Check
+            <Icon name="bell" size={11} /> {checkDone ? "Done!" : checking ? "Checking…" : "Check"}
           </button>
         }
       />
@@ -271,6 +294,7 @@ function V3MobileSubs({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQu
             hue: s.hue, year: s.year || "", langs: s.langs || ["de-dub", "en-sub", "de-sub"],
             hosters: s.hosters || ["VOE", "Vidoza"], match: 1,
             url: s.series_url || s.url || "",
+            isSubscribed: true, subId: s.id, auto: s.auto, notify: s.notify,
           })} style={{
             padding: "14px 0", borderBottom: `1px solid ${v3.borderSoft}`,
             display: "flex", alignItems: "center", gap: 12, cursor: "pointer",
@@ -309,7 +333,7 @@ function V3MobileSubs({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQu
 /* Mobile Preferences                                               */
 /* ---------------------------------------------------------------- */
 function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProviders = null }) {
-  // Stateful so changes are visible and can be persisted to the backend.
+  const [showBrowser, setShowBrowser] = React.useState(false);
   const [downloadPath, setDownloadPath] = React.useState(PREFS.general.downloadPath);
   const [chunks, setChunks]   = React.useState(PREFS.downloads.chunks);
   const [hoster, setHoster]   = React.useState(PREFS.downloads.preferredHoster);
@@ -320,7 +344,11 @@ function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
   const [accent, setAccent]   = React.useState(PREFS.appearance.accent);
   const [providers, setProviders] = React.useState(() => {
     const list = (liveProviders && liveProviders.length)
-      ? liveProviders.map(p => ({ k: p.key || p.name || p.label, l: p.label || p.name || p.key, on: p.enabled !== false }))
+      ? liveProviders.map(p => {
+          const k = typeof p === "string" ? p : (p.key || p.name || p.label || "");
+          const l = typeof p === "string" ? p : (p.label || p.name || p.key || p);
+          return { k, l, on: typeof p === "string" ? true : p.enabled !== false };
+        })
       : [
           { k: "aniworld",   l: "aniworld.to",   on: PREFS.providers.aniworld   ?? true },
           { k: "sto",        l: "s.to",          on: PREFS.providers.sto        ?? true },
@@ -334,14 +362,15 @@ function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
     animations: PREFS.general.animations ?? false,
     autoMobile: true,
   });
+  const [checkInterval, setCheckInterval] = React.useState(PREFS.subscriptions?.checkInterval ?? 6);
 
   React.useEffect(() => {
     if (!liveProviders) return;
-    setProviders(liveProviders.map(p => ({
-      k: p.key || p.name || p.label,
-      l: p.label || p.name || p.key,
-      on: p.enabled !== false,
-    })));
+    setProviders(liveProviders.map(p => {
+      const k = typeof p === "string" ? p : (p.key || p.name || p.label || "");
+      const l = typeof p === "string" ? p : (p.label || p.name || p.key || p);
+      return { k, l, on: typeof p === "string" ? true : p.enabled !== false };
+    }));
   }, [liveProviders]);
 
   // Apply appearance on mount + on any change
@@ -357,16 +386,10 @@ function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
     }
   };
 
-  const onBrowse = async () => {
-    try {
-      if (!window.api?.browseFolder) throw new Error("backend offline");
-      const res = await window.api.browseFolder(downloadPath);
-      const next = res?.path || res?.selected_path || res?.directory;
-      if (next) { setDownloadPath(next); PREFS.general.downloadPath = next; save({ download_dir: next }); }
-    } catch (err) {
-      const next = window.prompt("Download directory", downloadPath);
-      if (next) { setDownloadPath(next); PREFS.general.downloadPath = next; save({ download_dir: next }); }
-    }
+  const onBrowse = () => setShowBrowser(true);
+
+  const onDirSelect = (selected) => {
+    if (selected) { setDownloadPath(selected); PREFS.general.downloadPath = selected; save({ download_dir: selected }); }
   };
 
   return (
@@ -375,6 +398,13 @@ function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
       fontFamily: "Geist, sans-serif", display: "flex", flexDirection: "column",
       overflow: "hidden", position: "relative",
     }}>
+      {showBrowser && (
+        <DirBrowserModal
+          initialPath={downloadPath}
+          onSelect={onDirSelect}
+          onClose={() => setShowBrowser(false)}
+        />
+      )}
       <StatusBar color={v3.text} />
       <MobileHeader title="Preferences" />
 
@@ -436,6 +466,20 @@ function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
             onChange={v => { setGeneral(g => ({ ...g, animations: v })); save({ animations_enabled: v }); }} />
           <MobilePrefRowToggle label="Auto-redirect mobile" on={general.autoMobile}
             onChange={v => setGeneral(g => ({ ...g, autoMobile: v }))} />
+        </MobilePrefGroup>
+
+        <MobilePrefGroup label="Subscriptions">
+          <MobilePrefRowSegmented label="Check interval" value={String(checkInterval)} options={[
+            { k: "3",  l: "3h"  },
+            { k: "6",  l: "6h"  },
+            { k: "12", l: "12h" },
+            { k: "24", l: "24h" },
+          ]} onChange={k => {
+            const v = Number(k);
+            setCheckInterval(v);
+            PREFS.subscriptions = { ...PREFS.subscriptions, checkInterval: v };
+            save({ check_interval: v });
+          }} />
         </MobilePrefGroup>
 
         <MobilePrefGroup label={liveProviders ? `Providers · ${providers.length} loaded` : "Providers"}>
@@ -686,10 +730,61 @@ function V3MobileSearch({ query = "frieren", onNavigate = () => {}, onOpenSeries
 function V3MobileDownloadSheet({ series, onClose = () => {} }) {
   const s = series || SEARCH_RESULTS[0] || {};
   const langs = s.langs && s.langs.length ? s.langs : ["de-dub", "en-sub", "de-sub"];
-  const [lang, setLang] = React.useState(langs[0]);
-  const [sel, setSel]   = React.useState({});
+  const [lang, setLang]           = React.useState(langs[0]);
+  const [sel, setSel]             = React.useState({});
   const [openSeasons, setOpenSeasons] = React.useState({});
+  const [downloading, setDl]      = React.useState(false);
+  const [subscribed, setSubscribed]   = React.useState(s.isSubscribed ?? false);
+  const [subscribing, setSubscribing] = React.useState(false);
+  const [auto, setAuto]   = React.useState(s.auto   ?? false);
+  const [notify, setNotify] = React.useState(s.notify ?? true);
   const total = Object.values(sel).filter(Boolean).length;
+
+  const onPatchSub = async (patch) => {
+    const id = s.subId || s.id;
+    if (!id || !window.api?.updateSubscription) return;
+    try { await window.api.updateSubscription(id, patch); }
+    catch (err) { console.warn("[mobile sheet] updateSubscription:", err.message); }
+  };
+
+  const onStartDownload = async () => {
+    const eps = [];
+    seasons.forEach(sea => sea.episodes.forEach(ep => {
+      if (sel[`${sea.n}-${ep.n}`]) eps.push({ episode: ep.n, season: sea.n, url: ep.url, title: ep.title });
+    }));
+    if (!eps.length) return;
+    setDl(true);
+    try {
+      await window.liveActions.startDownload(eps, s.title, lang);
+      onClose();
+    } catch (err) {
+      console.warn("[mobile sheet] download:", err.message);
+      setDl(false);
+    }
+  };
+
+  const onSubscribe = async () => {
+    if (subscribed || subscribing) return;
+    setSubscribing(true);
+    try {
+      if (window.liveActions?.subscribe) {
+        await window.liveActions.subscribe(s.url || s.series_url || "", s.title, {
+          language: lang, cover: s.cover || "", site: s.site || "",
+        });
+      } else if (window.api?.addSubscription) {
+        await window.api.addSubscription({
+          series_url: s.url || s.series_url || "", title: s.title,
+          notify: true, auto_download: false,
+          language: lang, cover: s.cover || "", site: s.site || "",
+        });
+      }
+      setSubscribed(true);
+    } catch (err) {
+      console.warn("[mobile sheet] subscribe:", err.message);
+    } finally {
+      setSubscribing(false);
+    }
+  };
 
   // Live episode fetch — same pattern as V3DownloadModal (desktop)
   const [liveSeasons, setLiveSeasons] = React.useState(null);
@@ -896,20 +991,46 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
               ≈ {(total * 0.45).toFixed(1)} GB · ~{Math.max(1, Math.round(total * 1.8))} min
             </div>
           </div>
-          <button style={{
-            background: "transparent", border: `1px solid ${v3.borderSoft}`, color: v3.textDim,
-            padding: "8px 12px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 12,
-            cursor: "pointer", display: "flex", alignItems: "center", gap: 5,
-          }}>
-            <Icon name="star" size={11} /> Subscribe
-          </button>
+          {subscribed ? (
+            <div style={{ display: "flex", gap: 6 }}>
+              <button onClick={() => { const v = !auto; setAuto(v); onPatchSub({ auto_download: v }); }} style={{
+                background: auto ? v3.active : "transparent",
+                border: `1px solid ${auto ? v3.active : v3.borderSoft}`,
+                color: auto ? "#fff" : v3.textDim,
+                padding: "7px 10px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 11,
+                cursor: "pointer", display: "flex", alignItems: "center", gap: 4,
+              }}>
+                <Icon name="download" size={10} /> Auto
+              </button>
+              <button onClick={() => { const v = !notify; setNotify(v); onPatchSub({ notify: v }); }} style={{
+                background: notify ? v3.text : "transparent",
+                border: `1px solid ${notify ? v3.text : v3.borderSoft}`,
+                color: notify ? v3.bg : v3.textDim,
+                padding: "7px 10px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 11,
+                cursor: "pointer", display: "flex", alignItems: "center", gap: 4,
+              }}>
+                <Icon name="bell" size={10} /> Notify
+              </button>
+            </div>
+          ) : (
+            <button onClick={onSubscribe} disabled={subscribing} style={{
+              background: "transparent", border: `1px solid ${v3.borderSoft}`, color: v3.textDim,
+              padding: "8px 12px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 12,
+              cursor: subscribing ? "default" : "pointer",
+              display: "flex", alignItems: "center", gap: 5, opacity: subscribing ? 0.6 : 1,
+            }}>
+              <Icon name="star" size={11} /> {subscribing ? "Subscribing…" : "Subscribe"}
+            </button>
+          )}
         </div>
-        <button style={{
+        <button onClick={onStartDownload} disabled={downloading || total === 0} style={{
           width: "100%", background: v3.text, color: v3.bg, border: "none",
           padding: "13px 0", borderRadius: 6, fontFamily: "Geist, sans-serif", fontSize: 13.5, fontWeight: 600,
-          cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
+          cursor: downloading || total === 0 ? "not-allowed" : "pointer",
+          opacity: total === 0 ? 0.5 : 1,
+          display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
         }}>
-          <Icon name="download" size={13} /> Start download · {total}
+          <Icon name="download" size={13} /> {downloading ? "Queuing…" : `Start download · ${total}`}
         </button>
         <HomeIndicator color="rgba(255,255,255,0.45)" />
       </div>

@@ -1,6 +1,6 @@
 __pycache__/
 *.py[cod]
-data/watch_progress.json
+data/
 old_sites/*
 *.pyc
 data/

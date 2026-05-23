@@ -8,10 +8,11 @@ const LIBRARY = { series: [], movies: [], episodes: [] };
 const SUBSCRIPTIONS = [];
 
 const PREFS = {
-  general:    { downloadPath: "~/Downloads/AnyLoader", autoStart: true, animations: false },
-  downloads:  { chunks: 10, defaultLang: "de-dub", preferredHoster: "VOE", retries: 3 },
-  providers:  { aniworld: true, sto: true, movie4k: true, filmpalast: true },
-  appearance: { theme: "dark", density: "comfortable", accent: "moss" },
+  general:       { downloadPath: "~/Downloads/AnyLoader", autoStart: true, animations: false },
+  downloads:     { chunks: 10, defaultLang: "de-dub", preferredHoster: "VOE", retries: 3 },
+  subscriptions: { checkInterval: 6 },
+  providers:     { aniworld: true, sto: true, movie4k: true, filmpalast: true },
+  appearance:    { theme: "dark", density: "comfortable", accent: "moss" },
 };
 
 /* ---------------------------------------------------------------- */
@@ -294,6 +295,43 @@ function V3FileBrowser({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQ
 /* Subscriptions                                                    */
 /* ---------------------------------------------------------------- */
 function V3Subscriptions({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQueue = () => {} }) {
+  const [subs, setSubs]       = React.useState([...SUBSCRIPTIONS]);
+  const [checking, setChecking]   = React.useState(false);
+  const [checkDone, setCheckDone] = React.useState(false);
+
+  // Re-sync when the LiveV3Subscriptions wrapper re-mounts us with fresh data.
+  React.useEffect(() => { setSubs([...SUBSCRIPTIONS]); }, [SUBSCRIPTIONS.length]);
+
+  const interval = PREFS.subscriptions?.checkInterval ?? 6;
+
+  const onCheckNow = async () => {
+    if (checking) return;
+    setChecking(true); setCheckDone(false);
+    try {
+      await window.api.triggerSubscriptionCheck();
+      setCheckDone(true);
+      setTimeout(() => setCheckDone(false), 3000);
+    } catch (err) { console.warn("[subs] check:", err.message); }
+    finally { setChecking(false); }
+  };
+
+  const patchSub = async (id, uiPatch) => {
+    const apiPatch = {};
+    if ('auto'   in uiPatch) apiPatch.auto_download = uiPatch.auto;
+    if ('notify' in uiPatch) apiPatch.notify        = uiPatch.notify;
+    setSubs(prev => prev.map(s => s.id === id ? { ...s, ...uiPatch } : s));
+    try { await window.api.updateSubscription(id, apiPatch); }
+    catch (err) { console.warn("[subs] patch:", err.message); }
+  };
+
+  const openSub = (s) => onOpenSeries({
+    id: s.id, title: s.title, kind: s.kind || "series", site: s.site,
+    hue: s.hue, year: s.year || "", langs: s.langs || ["de-dub", "en-sub", "de-sub"],
+    hosters: s.hosters || ["VOE", "Vidoza"], match: 1,
+    url: s.series_url || s.url || "",
+    isSubscribed: true, subId: s.id, auto: s.auto, notify: s.notify,
+  });
+
   return (
     <div style={{
       width: "100%", height: "100%", background: v3.bg, color: v3.text,
@@ -307,15 +345,18 @@ function V3Subscriptions({ onNavigate = () => {}, onOpenSeries = () => {}, onOpe
           Subscriptions
         </h1>
         <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 11, color: v3.textMute, letterSpacing: "0.04em" }}>
-          {SUBSCRIPTIONS.length} active · auto-checked every 6 h
+          {subs.length} active · auto-checked every {interval} h
         </span>
         <div style={{ flex: 1 }}></div>
-        <button style={{
-          background: "transparent", border: `1px solid ${v3.borderSoft}`, color: v3.textDim,
+        <button onClick={onCheckNow} disabled={checking} style={{
+          background: checkDone ? v3.active : "transparent",
+          border: `1px solid ${checkDone ? v3.active : v3.borderSoft}`,
+          color: checkDone ? "#fff" : v3.textDim,
           padding: "7px 14px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 12.5,
-          cursor: "pointer", display: "flex", alignItems: "center", gap: 6,
+          cursor: checking ? "default" : "pointer", display: "flex", alignItems: "center", gap: 6,
+          opacity: checking ? 0.6 : 1,
         }}>
-          <Icon name="bell" size={12} /> Check now
+          <Icon name="bell" size={12} /> {checkDone ? "Done!" : checking ? "Checking…" : "Check now"}
         </button>
       </div>
 
@@ -324,10 +365,10 @@ function V3Subscriptions({ onNavigate = () => {}, onOpenSeries = () => {}, onOpe
         marginTop: 28, flexShrink: 0,
       }}>
         {[
-          { l: "Active",          v: SUBSCRIPTIONS.length },
-          { l: "Auto-downloading", v: SUBSCRIPTIONS.filter(s => s.auto).length, accent: true },
-          { l: "Notify only",     v: SUBSCRIPTIONS.filter(s => s.notify && !s.auto).length },
-          { l: "Missed checks",   v: SUBSCRIPTIONS.reduce((a, s) => a + s.missed, 0) },
+          { l: "Active",          v: subs.length },
+          { l: "Auto-downloading", v: subs.filter(s => s.auto).length, accent: true },
+          { l: "Notify only",     v: subs.filter(s => s.notify && !s.auto).length },
+          { l: "Missed checks",   v: subs.reduce((a, s) => a + (s.missed || 0), 0) },
         ].map((s, i) => (
           <div key={s.l} style={{
             padding: "16px 18px",
@@ -351,13 +392,8 @@ function V3Subscriptions({ onNavigate = () => {}, onOpenSeries = () => {}, onOpe
           border: `1px solid ${v3.borderSoft}`, borderRadius: 8, overflow: "hidden",
           background: v3.bgRaised,
         }}>
-          {SUBSCRIPTIONS.map((s, i) => (
-            <div key={s.id} onClick={() => onOpenSeries({
-              id: s.id, title: s.title, kind: s.kind || "series", site: s.site,
-              hue: s.hue, year: s.year || "", langs: s.langs || ["de-dub", "en-sub", "de-sub"],
-              hosters: s.hosters || ["VOE", "Vidoza"], match: 1,
-              url: s.series_url || s.url || "",
-            })} style={{
+          {subs.map((s, i) => (
+            <div key={s.id} onClick={() => openSub(s)} style={{
               display: "flex", alignItems: "center", gap: 16,
               padding: "16px 20px", cursor: "pointer",
               borderTop: i > 0 ? `1px solid ${v3.borderSoft}` : "none",
@@ -377,7 +413,7 @@ function V3Subscriptions({ onNavigate = () => {}, onOpenSeries = () => {}, onOpe
 
               {/* Options */}
               <div onClick={e => e.stopPropagation()} style={{ display: "flex", alignItems: "center", gap: 10, fontFamily: "Geist, sans-serif", fontSize: 11.5 }}>
-                <label style={{ display: "flex", alignItems: "center", gap: 6, color: s.auto ? v3.text : v3.textMute, cursor: "pointer" }}>
+                <label onClick={() => patchSub(s.id, { auto: !s.auto })} style={{ display: "flex", alignItems: "center", gap: 6, color: s.auto ? v3.text : v3.textMute, cursor: "pointer" }}>
                   <div style={{
                     width: 26, height: 14, borderRadius: 10, background: s.auto ? v3.active : v3.borderSoft,
                     position: "relative", transition: "background 0.15s",
@@ -389,7 +425,7 @@ function V3Subscriptions({ onNavigate = () => {}, onOpenSeries = () => {}, onOpe
                   </div>
                   Auto-download
                 </label>
-                <label style={{ display: "flex", alignItems: "center", gap: 6, color: s.notify ? v3.text : v3.textMute, cursor: "pointer" }}>
+                <label onClick={() => patchSub(s.id, { notify: !s.notify })} style={{ display: "flex", alignItems: "center", gap: 6, color: s.notify ? v3.text : v3.textMute, cursor: "pointer" }}>
                   <div style={{
                     width: 26, height: 14, borderRadius: 10, background: s.notify ? v3.text : v3.borderSoft,
                     position: "relative", transition: "background 0.15s",
@@ -412,12 +448,7 @@ function V3Subscriptions({ onNavigate = () => {}, onOpenSeries = () => {}, onOpe
                 </div>
               </div>
 
-              <button onClick={e => { e.stopPropagation(); onOpenSeries({
-                id: s.id, title: s.title, kind: s.kind || "series", site: s.site,
-                hue: s.hue, year: s.year || "", langs: s.langs || ["de-dub", "en-sub", "de-sub"],
-                hosters: s.hosters || ["VOE", "Vidoza"], match: 1,
-                url: s.series_url || s.url || "",
-              }); }} title="Open downloader" style={{
+              <button onClick={e => { e.stopPropagation(); openSub(s); }} title="Open downloader" style={{
                 background: "transparent", border: `1px solid ${v3.borderSoft}`, color: v3.textDim,
                 padding: "6px 10px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 11.5,
                 cursor: "pointer", display: "flex", alignItems: "center", gap: 6,
@@ -444,11 +475,12 @@ function V3Preferences({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
   const [section, setSection] = React.useState("downloads");
 
   const sections = [
-    { k: "general",    l: "General" },
-    { k: "downloads",  l: "Downloads" },
-    { k: "providers",  l: "Providers" },
-    { k: "appearance", l: "Appearance" },
-    { k: "about",      l: "About" },
+    { k: "general",       l: "General" },
+    { k: "downloads",     l: "Downloads" },
+    { k: "subscriptions", l: "Subscriptions" },
+    { k: "providers",     l: "Providers" },
+    { k: "appearance",    l: "Appearance" },
+    { k: "about",         l: "About" },
   ];
 
   return (
@@ -488,11 +520,12 @@ function V3Preferences({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
 
         {/* Content */}
         <div style={{ flex: 1, overflow: "auto", padding: "0 56px 96px 24px" }}>
-          {section === "downloads" && <V3PrefDownloads />}
-          {section === "general" && <V3PrefGeneral />}
-          {section === "providers" && <V3PrefProviders providers={liveProviders} />}
-          {section === "appearance" && <V3PrefAppearance />}
-          {section === "about" && <V3PrefAbout />}
+          {section === "downloads"     && <V3PrefDownloads />}
+          {section === "general"       && <V3PrefGeneral />}
+          {section === "subscriptions" && <V3PrefSubscriptions />}
+          {section === "providers"     && <V3PrefProviders providers={liveProviders} />}
+          {section === "appearance"    && <V3PrefAppearance />}
+          {section === "about"         && <V3PrefAbout />}
         </div>
       </div>
 
@@ -543,39 +576,147 @@ function Toggle({ on }) {
   );
 }
 
+function DirBrowserModal({ initialPath, onSelect, onClose }) {
+  const [current, setCurrent]   = React.useState(null);
+  const [parent,  setParent]    = React.useState(null);
+  const [dirs,    setDirs]      = React.useState([]);
+  const [loading, setLoading]   = React.useState(false);
+  const [error,   setError]     = React.useState(null);
+
+  const load = React.useCallback(async (p) => {
+    setLoading(true); setError(null);
+    try {
+      const res = await window.api.browseFolder(p || "");
+      if (!res?.success) throw new Error(res?.error || "Failed to load");
+      setCurrent(res.current);
+      setParent(res.parent);
+      setDirs(res.dirs || []);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  React.useEffect(() => { load(initialPath || ""); }, []);
+
+  const overlay = {
+    position: "absolute", inset: 0, zIndex: 9999,
+    background: "rgba(0,0,0,0.72)",
+    display: "flex", alignItems: "center", justifyContent: "center",
+  };
+  const modal = {
+    background: v3.bgRaised, border: `1px solid ${v3.border}`,
+    borderRadius: 10, width: 520, maxWidth: "90%",
+    display: "flex", flexDirection: "column", overflow: "hidden",
+    maxHeight: "70vh",
+  };
+  const header = {
+    padding: "14px 18px", borderBottom: `1px solid ${v3.borderSoft}`,
+    display: "flex", alignItems: "center", justifyContent: "space-between",
+  };
+  const pathBar = {
+    padding: "8px 14px", background: v3.bgInset,
+    borderBottom: `1px solid ${v3.borderSoft}`,
+    fontFamily: "'Geist Mono', monospace", fontSize: 11.5,
+    color: v3.textDim, wordBreak: "break-all",
+  };
+  const list = {
+    flex: 1, overflowY: "auto",
+  };
+  const rowBase = {
+    display: "flex", alignItems: "center", gap: 10,
+    padding: "10px 16px", cursor: "pointer",
+    borderBottom: `1px solid ${v3.borderSoft}`,
+    fontFamily: "Geist, sans-serif", fontSize: 13, color: v3.text,
+    transition: "background 0.1s",
+  };
+  const footer = {
+    padding: "12px 16px", borderTop: `1px solid ${v3.borderSoft}`,
+    display: "flex", gap: 8, justifyContent: "flex-end",
+  };
+  const btnPrimary = {
+    ...inputStyle, cursor: "pointer", padding: "8px 18px",
+    background: v3.active, color: v3.bg, fontWeight: 600, border: "none",
+  };
+  const btnSecondary = {
+    ...inputStyle, cursor: "pointer", padding: "8px 18px",
+  };
+
+  return (
+    <div style={overlay} onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div style={modal}>
+        <div style={header}>
+          <span style={{ fontFamily: "Geist, sans-serif", fontSize: 14, fontWeight: 600, color: v3.text }}>
+            Select Directory
+          </span>
+          <button onClick={onClose} style={{ background: "none", border: "none", color: v3.textDim, cursor: "pointer", fontSize: 18, lineHeight: 1 }}>×</button>
+        </div>
+        <div style={pathBar}>{loading ? "Loading…" : (current || "—")}</div>
+        <div style={list}>
+          {error && (
+            <div style={{ padding: "16px", color: "oklch(0.65 0.18 25)", fontFamily: "Geist, sans-serif", fontSize: 13 }}>{error}</div>
+          )}
+          {!error && !loading && parent !== null && parent !== current && (
+            <div style={rowBase} onClick={() => load(parent)}
+              onMouseEnter={e => e.currentTarget.style.background = v3.bgInset}
+              onMouseLeave={e => e.currentTarget.style.background = ""}>
+              <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 12, color: v3.textMute }}>↑</span>
+              <span style={{ color: v3.textDim }}>..</span>
+            </div>
+          )}
+          {!error && !loading && dirs.length === 0 && (
+            <div style={{ padding: "16px", color: v3.textMute, fontFamily: "Geist, sans-serif", fontSize: 13 }}>No subdirectories</div>
+          )}
+          {!error && dirs.map(d => (
+            <div key={d.path} style={rowBase} onClick={() => load(d.path)}
+              onMouseEnter={e => e.currentTarget.style.background = v3.bgInset}
+              onMouseLeave={e => e.currentTarget.style.background = ""}>
+              <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 12, color: v3.textMute }}>▸</span>
+              <span>{d.name}</span>
+            </div>
+          ))}
+        </div>
+        <div style={footer}>
+          <button style={btnSecondary} onClick={onClose}>Cancel</button>
+          <button style={btnPrimary} onClick={() => { onSelect(current); onClose(); }}>
+            Select This Folder
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function V3PrefDownloads() {
   const [path, setPath]       = React.useState(PREFS.general.downloadPath);
   const [chunks, setChunks]   = React.useState(PREFS.downloads.chunks);
   const [lang, setLang]       = React.useState(PREFS.downloads.defaultLang);
   const [hoster, setHoster]   = React.useState(PREFS.downloads.preferredHoster);
   const [retries, setRetries] = React.useState(PREFS.downloads.retries);
-  const [browseStatus, setBrowseStatus] = React.useState(null);
+  const [showBrowser, setShowBrowser] = React.useState(false);
 
-  // Push changes to backend (debounced via simple effect)
   const save = React.useCallback((updates) => {
     if (window.api?.savePreferences) {
       window.api.savePreferences(updates).catch(err => console.warn("[prefs] save:", err.message));
     }
   }, []);
 
-  const onBrowse = async () => {
-    setBrowseStatus("opening");
-    try {
-      if (!window.api?.browseFolder) throw new Error("backend offline");
-      const res = await window.api.browseFolder(path);
-      const next = res?.path || res?.selected_path || res?.directory;
-      if (next) { setPath(next); PREFS.general.downloadPath = next; save({ download_dir: next }); }
-      setBrowseStatus(null);
-    } catch (err) {
-      console.warn("[prefs] browse:", err.message);
-      // Fallback: inline prompt so the button still does something useful when offline.
-      const next = window.prompt("Download directory", path);
-      if (next) { setPath(next); PREFS.general.downloadPath = next; save({ download_dir: next }); }
-      setBrowseStatus(null);
-    }
+  const onBrowse = () => setShowBrowser(true);
+
+  const onDirSelect = (selected) => {
+    if (selected) { setPath(selected); PREFS.general.downloadPath = selected; save({ download_dir: selected }); }
   };
 
   return (
+    <>
+    {showBrowser && (
+      <DirBrowserModal
+        initialPath={path}
+        onSelect={onDirSelect}
+        onClose={() => setShowBrowser(false)}
+      />
+    )}
     <div>
       <SectionHeader title="Downloads" subtitle="How files are pulled, chunked, and routed." />
       <PrefRow label="Download directory" sub="Where files land. Subfolders per series are created automatically.">
@@ -586,11 +727,8 @@ function V3PrefDownloads() {
             onBlur={() => { PREFS.general.downloadPath = path; save({ download_dir: path }); }}
             style={{ ...inputStyle, width: 280 }}
           />
-          <button onClick={onBrowse} disabled={browseStatus === "opening"} style={{
-            ...inputStyle, cursor: "pointer", padding: "8px 14px",
-            opacity: browseStatus === "opening" ? 0.6 : 1,
-          }}>
-            {browseStatus === "opening" ? "Opening…" : "Browse"}
+          <button onClick={onBrowse} style={{ ...inputStyle, cursor: "pointer", padding: "8px 14px" }}>
+            Browse
           </button>
         </div>
       </PrefRow>
@@ -628,6 +766,38 @@ function V3PrefDownloads() {
           style={{ ...inputStyle, width: 60, textAlign: "center" }} />
       </PrefRow>
     </div>
+    </>
+  );
+}
+
+function V3PrefSubscriptions() {
+  const [interval, setInterval] = React.useState(PREFS.subscriptions?.checkInterval ?? 6);
+  const save = (updates) => {
+    if (window.api?.savePreferences) {
+      window.api.savePreferences(updates).catch(err => console.warn("[prefs] save:", err.message));
+    }
+  };
+  return (
+    <div>
+      <SectionHeader title="Subscriptions" subtitle="Controls how AnyLoader monitors subscribed series for new episodes." />
+      <PrefRow label="Check interval" sub="How often to poll each subscribed series for new episodes.">
+        <div style={{ display: "flex", gap: 6 }}>
+          {[3, 6, 12, 24].map(h => (
+            <button key={h} onClick={() => {
+              setInterval(h);
+              PREFS.subscriptions = { ...PREFS.subscriptions, checkInterval: h };
+              save({ check_interval: h });
+            }} style={{
+              background: h === interval ? v3.text : "transparent",
+              color: h === interval ? v3.bg : v3.text,
+              border: `1px solid ${h === interval ? v3.text : v3.borderSoft}`,
+              padding: "6px 16px", borderRadius: 5,
+              fontFamily: "'Geist Mono', monospace", fontSize: 12, fontWeight: 600, cursor: "pointer",
+            }}>{h}h</button>
+          ))}
+        </div>
+      </PrefRow>
+    </div>
   );
 }
 
@@ -657,11 +827,12 @@ function V3PrefProviders({ providers: liveProviders = null }) {
     { l: "filmpalast.to", k: "filmpalast", desc: "Movies · German" },
   ];
   const list = (liveProviders && liveProviders.length
-    ? liveProviders.map(p => ({
-        l: p.label || p.name || p.key,
-        k: p.key || p.name || p.label,
-        desc: p.description || p.tagline || p.url || "",
-      }))
+    ? liveProviders.map(p => {
+        const k = typeof p === "string" ? p : (p.key || p.name || p.label || "");
+        const l = typeof p === "string" ? p : (p.label || p.name || p.key || p);
+        const desc = typeof p === "string" ? "" : (p.description || p.tagline || p.url || "");
+        return { l, k, desc };
+      })
     : fallback
   );
 
@@ -676,8 +847,8 @@ function V3PrefProviders({ providers: liveProviders = null }) {
     if (!liveProviders) return;
     const next = { ...state };
     liveProviders.forEach(p => {
-      const k = p.key || p.name || p.label;
-      if (p.enabled !== undefined) next[k] = !!p.enabled;
+      const k = typeof p === "string" ? p : (p.key || p.name || p.label);
+      if (k && p.enabled !== undefined) next[k] = !!p.enabled;
     });
     setState(next);
   // eslint-disable-next-line react-hooks/exhaustive-deps

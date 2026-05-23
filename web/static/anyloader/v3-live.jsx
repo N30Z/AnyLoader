@@ -260,6 +260,9 @@ function LiveV3Preferences(props) {
       window.PREFS.appearance.theme = p.theme || window.PREFS.appearance.theme;
       window.PREFS.appearance.density = p.density || window.PREFS.appearance.density;
       window.PREFS.appearance.accent  = p.accent  || window.PREFS.appearance.accent;
+      if (p.check_interval) {
+        window.PREFS.subscriptions = { ...window.PREFS.subscriptions, checkInterval: p.check_interval };
+      }
       if (p.providers && typeof p.providers === "object") {
         window.PREFS.providers = { ...window.PREFS.providers, ...p.providers };
       }
@@ -288,7 +291,36 @@ function LiveV3Preferences(props) {
 }
 
 /* Mobile equivalents — same wrappers, different screen */
-function LiveV3MobileHomePage(props)     { return <LiveV3HomePage {...props} _MobileVariant />; }
+function LiveV3MobileHomePage(props) {
+  const live = useLiveData(
+    () => Promise.all([
+      api.popularAniworld().catch(() => ({ popular: [], new: [] })),
+      api.popularSto().catch(() => ({ popular: [], new: [] })),
+      api.popularMovie4k().catch(() => ({ popular: [], new: [] })),
+      api.mediaStats().catch(() => null),
+      api.watchProgress().catch(() => ({})),
+    ]),
+    ([aw, sto, m4k, stats, wp]) => {
+      if (aw.popular?.length)  window.SAMPLE_TITLES.anime  = aw.popular.slice(0, 8).map(x => _toItem(x, "anime"));
+      if (sto.popular?.length) window.SAMPLE_TITLES.series = sto.popular.slice(0, 8).map(x => _toItem(x, "series"));
+      if (m4k.popular?.length) window.SAMPLE_TITLES.movies = m4k.popular.slice(0, 8).map(x => _toItem(x, "movie"));
+      if (stats) {
+        window.STATS.series   = stats.series   ?? window.STATS.series;
+        window.STATS.episodes = stats.episodes ?? window.STATS.episodes;
+        window.STATS.size     = stats.size     ?? window.STATS.size;
+      }
+      const cw = _toContinueWatching(wp);
+      if (cw && cw.length) window.SAMPLE_TITLES.continueWatching = cw;
+    }
+  );
+  return (
+    <React.Fragment>
+      <V3MobileHomePage key={live.tick} {...props} />
+      {live.loading && <LiveBadge label="Loading…" />}
+      {live.error   && <LiveBadge label="Mock data (backend offline)" tone="warn" />}
+    </React.Fragment>
+  );
+}
 
 function LiveV3MobileSearch({ query, ...props }) {
   const [tick, setTick] = React.useState(0);
@@ -405,6 +437,9 @@ function LiveV3MobilePrefs(props) {
       window.PREFS.appearance.theme = p.theme || window.PREFS.appearance.theme;
       window.PREFS.appearance.density = p.density || window.PREFS.appearance.density;
       window.PREFS.appearance.accent  = p.accent  || window.PREFS.appearance.accent;
+      if (p.check_interval) {
+        window.PREFS.subscriptions = { ...window.PREFS.subscriptions, checkInterval: p.check_interval };
+      }
       if (p.providers && typeof p.providers === "object") {
         window.PREFS.providers = { ...window.PREFS.providers, ...p.providers };
       }
