@@ -8,7 +8,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 <title>AnyLoader</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -57,9 +57,9 @@ function isSmartphone() {
       && !/iPad/i.test(navigator.userAgent)) {
     return true;
   }
-  // Fallback: explicit mobile UA on any narrow viewport
+  // Fallback: explicit mobile UA on any narrow viewport (no "Mobile" — too broad, matches desktop Chromium)
   return window.innerWidth <= 767
-    && /Android|iPhone|iPod|Mobile/i.test(navigator.userAgent)
+    && /Android|iPhone|iPod/i.test(navigator.userAgent)
     && !/iPad/i.test(navigator.userAgent);
 }
 

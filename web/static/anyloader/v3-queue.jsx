@@ -646,7 +646,7 @@ function V3MobileMovieSheet({ series, onClose = () => {} }) {
           </div>
         </div>
 
-        <div style={{ padding: "14px 20px", borderTop: `1px solid ${v3.borderSoft}`, display: "flex", flexDirection: "column", gap: 8 }}>
+        <div style={{ padding: "14px 20px", paddingBottom: "max(14px, env(safe-area-inset-bottom))", borderTop: `1px solid ${v3.borderSoft}`, display: "flex", flexDirection: "column", gap: 8 }}>
           <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10.5, color: v3.textMute, textAlign: "center" }}>
             {lang} · via {hoster}
           </div>
