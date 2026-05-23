@@ -268,7 +268,41 @@ function V3DownloadModal({ series, onClose = () => {} }) {
   const [sel, setSel]             = React.useState({});
   const [openSeasons, setOpenSeasons] = React.useState({ 1: true, 2: true });
   const [downloading, setDl]      = React.useState(false);
+  const [subscribed, setSubscribed]   = React.useState(s.isSubscribed ?? false);
+  const [subscribing, setSubscribing] = React.useState(false);
+  const [auto, setAuto]   = React.useState(s.auto   ?? false);
+  const [notify, setNotify] = React.useState(s.notify ?? true);
   const total = Object.values(sel).filter(Boolean).length;
+
+  const onPatchSub = async (patch) => {
+    const id = s.subId || s.id;
+    if (!id || !window.api?.updateSubscription) return;
+    try { await window.api.updateSubscription(id, patch); }
+    catch (err) { console.warn("[modal] updateSubscription:", err.message); }
+  };
+
+  const onSubscribe = async () => {
+    if (subscribed || subscribing) return;
+    setSubscribing(true);
+    try {
+      if (window.liveActions?.subscribe) {
+        await window.liveActions.subscribe(s.url || s.series_url || "", s.title, {
+          language: lang, cover: s.cover || "", site: s.site || "",
+        });
+      } else if (window.api?.addSubscription) {
+        await window.api.addSubscription({
+          series_url: s.url || s.series_url || "", title: s.title,
+          notify: true, auto_download: false,
+          language: lang, cover: s.cover || "", site: s.site || "",
+        });
+      }
+      setSubscribed(true);
+    } catch (err) {
+      console.warn("[modal] subscribe:", err.message);
+    } finally {
+      setSubscribing(false);
+    }
+  };
 
   const onStartDownload = async () => {
     const eps = [];
@@ -529,13 +563,37 @@ function V3DownloadModal({ series, onClose = () => {} }) {
             </div>
           </div>
           <div style={{ flex: 1 }}></div>
-          <button style={{
-            background: "transparent", border: `1px solid ${v3.borderSoft}`, color: v3.textDim,
-            padding: "8px 16px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 12.5, cursor: "pointer",
-            display: "flex", alignItems: "center", gap: 6,
-          }}>
-            <Icon name="star" size={13} /> Subscribe
-          </button>
+          {subscribed ? (
+            <div style={{ display: "flex", gap: 8 }}>
+              <button onClick={() => { const v = !auto; setAuto(v); onPatchSub({ auto_download: v }); }} style={{
+                background: auto ? v3.active : "transparent",
+                border: `1px solid ${auto ? v3.active : v3.borderSoft}`,
+                color: auto ? "#fff" : v3.textDim,
+                padding: "8px 14px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 12.5,
+                cursor: "pointer", display: "flex", alignItems: "center", gap: 6,
+              }}>
+                <Icon name="download" size={12} /> Auto-download
+              </button>
+              <button onClick={() => { const v = !notify; setNotify(v); onPatchSub({ notify: v }); }} style={{
+                background: notify ? v3.text : "transparent",
+                border: `1px solid ${notify ? v3.text : v3.borderSoft}`,
+                color: notify ? v3.bg : v3.textDim,
+                padding: "8px 14px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 12.5,
+                cursor: "pointer", display: "flex", alignItems: "center", gap: 6,
+              }}>
+                <Icon name="bell" size={12} /> Notify
+              </button>
+            </div>
+          ) : (
+            <button onClick={onSubscribe} disabled={subscribing} style={{
+              background: "transparent", border: `1px solid ${v3.borderSoft}`, color: v3.textDim,
+              padding: "8px 16px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 12.5,
+              cursor: subscribing ? "default" : "pointer",
+              display: "flex", alignItems: "center", gap: 6, opacity: subscribing ? 0.6 : 1,
+            }}>
+              <Icon name="star" size={13} /> {subscribing ? "Subscribing…" : "Subscribe"}
+            </button>
+          )}
           <button onClick={onClose} style={{
             background: "transparent", border: "none", color: v3.textDim,
             padding: "8px 14px", fontFamily: "Geist, sans-serif", fontSize: 12.5, cursor: "pointer",
