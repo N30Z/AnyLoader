@@ -455,8 +455,8 @@ function V3MobileHomePage({ onNavigate = () => {}, onOpenSeries = () => {}, onOp
         }}>
           {[
             { l: "Library",    v: `${STATS.series}` },
-            { l: "Active",     v: "2", accent: true },
-            { l: "Subscribed", v: "3" },
+            { l: "Active",     v: `${(window.SAMPLE_QUEUE || []).filter(q => q.status === "downloading").length}`, accent: true },
+            { l: "Subscribed", v: `${STATS.subscriptions}` },
           ].map((s, i) => (
             <div key={s.l} style={{
               borderLeft: i > 0 ? `1px solid ${v3.borderSoft}` : "none",
@@ -509,26 +509,32 @@ function V3MobileHomePage({ onNavigate = () => {}, onOpenSeries = () => {}, onOp
           ))}
         </div>
 
-        {/* Carousel row — consistent sizing */}
-        <div style={{ padding: "0 0 24px" }}>
-          <div style={{ display: "flex", alignItems: "baseline", marginBottom: 12, gap: 10, padding: "0 24px" }}>
-            <h3 style={{ fontFamily: "Geist, sans-serif", fontSize: 16, fontWeight: 600, margin: 0, letterSpacing: "-0.02em" }}>
-              Anime · trending
-            </h3>
-            <div style={{ flex: 1, height: 1, background: v3.borderSoft, marginLeft: 4 }}></div>
-            <span style={{ fontFamily: "Geist, sans-serif", fontSize: 11.5, color: v3.textDim }}>All</span>
-          </div>
-          <div style={{ display: "flex", gap: 10, overflowX: "auto", padding: "0 24px", WebkitOverflowScrolling: "touch" }}>
-            {SAMPLE_TITLES.anime.slice(0, 6).map(it => (
-              <div key={it.id} onClick={() => onOpenSeries({ ...it, kind: "anime" })} style={{ flexShrink: 0, width: 100, cursor: "pointer" }}>
-                <MediaCover title={it.title} hue={it.hue} kind="anime" width="100%" aspect="2/3" />
-                <div style={{ fontFamily: "Geist, sans-serif", fontSize: 11, fontWeight: 500, marginTop: 6, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                  {it.title}
+        {/* Carousel rows */}
+        {[
+          { label: "Anime · trending",  items: SAMPLE_TITLES.anime,  kind: "anime"  },
+          { label: "Series · trending", items: SAMPLE_TITLES.series, kind: "series" },
+          { label: "Movies · trending", items: SAMPLE_TITLES.movies, kind: "movie"  },
+        ].map(({ label, items, kind }) => items.length === 0 ? null : (
+          <div key={label} style={{ padding: "0 0 24px" }}>
+            <div style={{ display: "flex", alignItems: "baseline", marginBottom: 12, gap: 10, padding: "0 24px" }}>
+              <h3 style={{ fontFamily: "Geist, sans-serif", fontSize: 16, fontWeight: 600, margin: 0, letterSpacing: "-0.02em" }}>
+                {label}
+              </h3>
+              <div style={{ flex: 1, height: 1, background: v3.borderSoft, marginLeft: 4 }}></div>
+              <span style={{ fontFamily: "Geist, sans-serif", fontSize: 11.5, color: v3.textDim }}>All</span>
+            </div>
+            <div style={{ display: "flex", gap: 10, overflowX: "auto", padding: "0 24px", WebkitOverflowScrolling: "touch" }}>
+              {items.slice(0, 10).map(it => (
+                <div key={it.id} onClick={() => onOpenSeries({ ...it, kind })} style={{ flexShrink: 0, width: 100, cursor: "pointer" }}>
+                  <MediaCover title={it.title} cover={it.cover} hue={it.hue} kind={kind} width="100%" aspect="2/3" />
+                  <div style={{ fontFamily: "Geist, sans-serif", fontSize: 11, fontWeight: 500, marginTop: 6, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    {it.title}
+                  </div>
                 </div>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
-        </div>
+        ))}
       </div>
 
       {/* Queue pill */}

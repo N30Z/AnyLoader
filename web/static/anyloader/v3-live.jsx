@@ -33,7 +33,7 @@ function _toItem(raw, kind) {
   return {
     id:     raw.url || raw.id || raw.title,
     title:  raw.title || "Untitled",
-    url:    raw.url || "",
+    url:    raw.url || raw.series_url || "",
     site:   raw.site || "",
     year:   raw.year || "",
     cover,
@@ -312,8 +312,9 @@ function LiveV3MobileHomePage(props) {
       api.popularMovie4k().catch(() => ({ popular: [], new: [] })),
       api.mediaStats().catch(() => null),
       api.watchProgress().catch(() => ({})),
+      api.subscriptions().catch(() => ({ subscriptions: [] })),
     ]),
-    ([aw, sto, m4k, stats, wp]) => {
+    ([aw, sto, m4k, stats, wp, subsData]) => {
       if (aw.popular?.length)  window.SAMPLE_TITLES.anime  = aw.popular.slice(0, 30).map(x => _toItem(x, "anime"));
       if (sto.popular?.length) window.SAMPLE_TITLES.series = sto.popular.slice(0, 30).map(x => _toItem(x, "series"));
       if (m4k.popular?.length) window.SAMPLE_TITLES.movies = m4k.popular.slice(0, 30).map(x => _toItem(x, "movie"));
@@ -322,6 +323,7 @@ function LiveV3MobileHomePage(props) {
         window.STATS.episodes = stats.episodes ?? window.STATS.episodes;
         window.STATS.size     = stats.size     ?? window.STATS.size;
       }
+      window.STATS.subscriptions = (subsData?.subscriptions || []).length;
       const cw = _toContinueWatching(wp);
       if (cw && cw.length) window.SAMPLE_TITLES.continueWatching = cw;
     }

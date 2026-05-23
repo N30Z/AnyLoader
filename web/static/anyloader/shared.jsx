@@ -10,7 +10,7 @@ const SAMPLE_QUEUE = [];
 
 const SAMPLE_SUBS = [];
 
-const STATS = { series: 0, episodes: 0, movies: 0, size: "—" };
+const STATS = { series: 0, episodes: 0, movies: 0, size: "—", subscriptions: 0 };
 
 /* ------------------------------------------------------------------ */
 /* MediaCover — shows real cover art when available, gradient placeholder otherwise.
