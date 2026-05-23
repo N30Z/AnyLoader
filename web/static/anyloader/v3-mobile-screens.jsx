@@ -755,7 +755,7 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
     if (!eps.length) return;
     setDl(true);
     try {
-      await window.liveActions.startDownload(eps, s.title, lang);
+      await window.liveActions.startDownload(eps, s.title, lang, s.url || s.series_url || "", s.site || "");
       onClose();
     } catch (err) {
       console.warn("[mobile sheet] download:", err.message);
@@ -872,21 +872,19 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
         </button>
       </div>
 
-      {/* Language toggle */}
+      {/* Language toggle — only available tracks */}
       <div style={{ padding: "12px 20px", display: "flex", gap: 6, flexShrink: 0, borderBottom: `1px solid ${v3.borderSoft}` }}>
-        {["de-dub", "en-sub", "de-sub"].map(l => {
-          const enabled = langs.includes(l);
+        {langs.map(l => {
           const active = lang === l;
           return (
-            <button key={l} disabled={!enabled} onClick={() => enabled && setLang(l)} style={{
+            <button key={l} onClick={() => setLang(l)} style={{
               flex: 1,
               background: active ? v3.text : "transparent",
-              color: active ? v3.bg : (enabled ? v3.text : v3.textMute),
+              color: active ? v3.bg : v3.text,
               border: `1px solid ${active ? v3.text : v3.borderSoft}`,
               padding: "8px 0", borderRadius: 5,
               fontFamily: "'Geist Mono', monospace", fontSize: 11, fontWeight: 600,
-              letterSpacing: "0.06em", textTransform: "uppercase",
-              opacity: enabled ? 1 : 0.4, cursor: enabled ? "pointer" : "not-allowed",
+              letterSpacing: "0.06em", textTransform: "uppercase", cursor: "pointer",
             }}>{l}</button>
           );
         })}

@@ -17,7 +17,7 @@ const v3 = {
   active:    "oklch(0.78 0.16 142)",     // mossy green — the only color in the UI
 };
 
-function V3HeroCard({ item, onOpen = () => {} }) {
+function V3HeroCard({ item, onOpen = () => {}, pick = null }) {
   if (!item) return (
     <div style={{
       position: "relative", height: 340, borderRadius: 10, overflow: "hidden",
@@ -48,7 +48,7 @@ function V3HeroCard({ item, onOpen = () => {} }) {
         position: "absolute", left: 36, right: 36, bottom: 28, color: "#fff",
       }}>
         <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, letterSpacing: "0.16em", textTransform: "uppercase", color: "rgba(255,255,255,0.7)", marginBottom: 10 }}>
-          Editor's pick · Anime
+          {pick?.badge || "Favourites"}
         </div>
         <div style={{
           fontFamily: "Geist, sans-serif", fontSize: 44, fontWeight: 700, letterSpacing: "-0.025em",
@@ -56,10 +56,11 @@ function V3HeroCard({ item, onOpen = () => {} }) {
         }}>
           {item.title}
         </div>
-        <div style={{ fontFamily: "Geist, sans-serif", fontSize: 13, color: "rgba(255,255,255,0.78)", lineHeight: 1.5, maxWidth: 520, marginBottom: 18 }}>
-          A demon-hunter's reluctant prodigy returns. New season streaming this week —
-          12 episodes, sub & dub available across AniWorld and S.to.
-        </div>
+        {(pick?.description) && (
+          <div style={{ fontFamily: "Geist, sans-serif", fontSize: 13, color: "rgba(255,255,255,0.78)", lineHeight: 1.5, maxWidth: 520, marginBottom: 18 }}>
+            {pick.description}
+          </div>
+        )}
         <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
           <button onClick={() => onOpen(item)} style={{
             background: "#fff", color: "#000", border: "none",
@@ -76,16 +77,66 @@ function V3HeroCard({ item, onOpen = () => {} }) {
             <Icon name="star" size={13} /> Subscribe
           </button>
           <div style={{ flex: 1 }}></div>
-          <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, color: "rgba(255,255,255,0.6)" }}>
-            AniWorld · S.to · 2 hosters
-          </span>
+          {pick?.meta && (
+            <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, color: "rgba(255,255,255,0.6)" }}>
+              {pick.meta}
+            </span>
+          )}
         </div>
       </div>
     </div>
   );
 }
 
-function V3Row({ title, kind, items, accent, onOpen = () => {} }) {
+function V3ViewAllModal({ title, kind, items, onClose = () => {}, onOpen = () => {} }) {
+  return (
+    <div style={{
+      position: "absolute", inset: 0, background: "rgba(0,0,0,0.7)",
+      display: "flex", alignItems: "center", justifyContent: "center", zIndex: 100,
+      backdropFilter: "blur(8px)",
+    }} onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div style={{
+        width: 1200, maxHeight: 820, background: v3.bgRaised,
+        border: `1px solid ${v3.border}`, borderRadius: 12,
+        display: "flex", flexDirection: "column", overflow: "hidden",
+        boxShadow: "0 30px 80px rgba(0,0,0,0.6)",
+      }}>
+        <div style={{
+          padding: "24px 32px", borderBottom: `1px solid ${v3.borderSoft}`,
+          display: "flex", alignItems: "center", gap: 14,
+        }}>
+          <h2 style={{ fontFamily: "Geist, sans-serif", fontSize: 22, fontWeight: 600, letterSpacing: "-0.025em", margin: 0, color: v3.text }}>
+            {title}
+          </h2>
+          <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, color: v3.textMute, letterSpacing: "0.06em" }}>
+            {String(items.length).padStart(2, "0")} ITEMS
+          </span>
+          <div style={{ flex: 1 }}></div>
+          <button onClick={onClose} style={{ background: "transparent", border: "none", color: v3.textDim, cursor: "pointer", padding: 6 }}>
+            <Icon name="close" size={18} />
+          </button>
+        </div>
+        <div style={{ flex: 1, overflow: "auto", padding: "24px 32px 32px" }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(6, 1fr)", gap: "24px 18px" }}>
+            {items.slice(0, 30).map((it, i) => (
+              <div key={`${it.id}-${i}`} onClick={() => { onOpen({ ...it, kind }); onClose(); }} style={{ cursor: "pointer", minWidth: 0 }}>
+                <MediaCover title={it.title} cover={it.cover} hue={it.hue} kind={kind} />
+                <div style={{ fontFamily: "Geist, sans-serif", fontSize: 12.5, fontWeight: 500, color: v3.text, marginTop: 8, lineHeight: 1.25, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  {it.title}
+                </div>
+                <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, color: v3.textMute, marginTop: 2 }}>
+                  {it.meta}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function V3Row({ title, kind, items, accent, onOpen = () => {}, onViewAll }) {
   return (
     <div style={{ marginBottom: 32 }}>
       <div style={{ display: "flex", alignItems: "baseline", marginBottom: 14, gap: 12 }}>
@@ -98,13 +149,13 @@ function V3Row({ title, kind, items, accent, onOpen = () => {} }) {
         <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, color: v3.textMute, letterSpacing: "0.06em" }}>
           {String(items.length).padStart(2, "0")} ITEMS
         </span>
-        <button style={{ background: "none", border: "none", color: v3.textDim, fontFamily: "Geist, sans-serif", fontSize: 12, cursor: "pointer" }}>
+        <button onClick={() => onViewAll && onViewAll()} style={{ background: "none", border: "none", color: v3.textDim, fontFamily: "Geist, sans-serif", fontSize: 12, cursor: "pointer" }}>
           View all →
         </button>
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(6, 1fr)", gap: 16 }}>
-        {items.slice(0, 6).map(it => (
-          <div key={it.id} onClick={() => onOpen({ ...it, kind })} style={{ cursor: "pointer" }}>
+        {items.slice(0, 6).map((it, i) => (
+          <div key={`${it.id}-${i}`} onClick={() => onOpen({ ...it, kind })} style={{ cursor: "pointer", minWidth: 0 }}>
             <MediaCover title={it.title} cover={it.cover} hue={it.hue} kind={kind} />
             <div style={{ fontFamily: "Geist, sans-serif", fontSize: 12.5, fontWeight: 500, color: v3.text, marginTop: 8, lineHeight: 1.25, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
               {it.title}
@@ -193,10 +244,79 @@ function V3QueuePill({ onOpenQueue = () => {} }) {
   );
 }
 
+function V3HeroRotator({ onOpen = () => {} }) {
+  const [picks, setPicks]   = React.useState(() => window.favourites?.getAll() || []);
+  const [idx, setIdx]       = React.useState(0);
+  const [progress, setProg] = React.useState(0);
+
+  React.useEffect(() => {
+    const handler = () => { setPicks(window.favourites?.getAll() || []); setIdx(0); };
+    window.addEventListener("al:favourites-changed", handler);
+    return () => window.removeEventListener("al:favourites-changed", handler);
+  }, []);
+
+  React.useEffect(() => {
+    if (picks.length <= 1) return;
+    setProg(0);
+    const INTERVAL = 10000;
+    const STEP     = 100;
+    let elapsed = 0;
+    const id = setInterval(() => {
+      elapsed += STEP;
+      setProg(Math.min(100, (elapsed / INTERVAL) * 100));
+      if (elapsed >= INTERVAL) {
+        elapsed = 0;
+        setIdx(i => (i + 1) % picks.length);
+      }
+    }, STEP);
+    return () => clearInterval(id);
+  }, [picks.length, idx]);
+
+  const item = picks[idx] || SAMPLE_TITLES.anime[0];
+  if (!item) return (
+    <div style={{
+      height: 340, borderRadius: 10, background: v3.bgRaised,
+      border: `1px solid ${v3.border}`, display: "flex", alignItems: "center", justifyContent: "center",
+    }}>
+      <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 11, color: v3.textMute, letterSpacing: "0.08em" }}>
+        LOADING…
+      </span>
+    </div>
+  );
+
+  const pick = picks[idx];
+  return (
+    <div style={{ position: "relative", marginBottom: 0 }}>
+      <V3HeroCard item={item} onOpen={onOpen} pick={pick} />
+      {picks.length > 1 && (
+        <div style={{
+          position: "absolute", bottom: 16, right: 16,
+          display: "flex", alignItems: "center", gap: 8,
+        }}>
+          {picks.map((_, i) => (
+            <button key={i} onClick={() => { setIdx(i); setProg(0); }} style={{
+              background: "none", border: "none", padding: 0, cursor: "pointer",
+              display: "flex", alignItems: "center",
+            }}>
+              {i === idx ? (
+                <div style={{ width: 24, height: 3, borderRadius: 999, background: "rgba(255,255,255,0.9)", overflow: "hidden" }}>
+                  <div style={{ width: `${progress}%`, height: "100%", background: "#fff", transition: "width 0.1s linear" }} />
+                </div>
+              ) : (
+                <div style={{ width: 6, height: 3, borderRadius: 999, background: "rgba(255,255,255,0.35)" }} />
+              )}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function V3HomePage({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQueue = () => {} }) {
-  const featured = SAMPLE_TITLES.anime[0];
-  const [queue, setQueue] = React.useState(window.SAMPLE_QUEUE || []);
-  const [subs, setSubs]   = React.useState(window.SUBSCRIPTIONS || []);
+  const [queue, setQueue]   = React.useState(window.SAMPLE_QUEUE || []);
+  const [subs, setSubs]     = React.useState(window.SUBSCRIPTIONS || []);
+  const [viewAll, setViewAll] = React.useState(null);
   React.useEffect(() => {
     const id = setInterval(() => {
       setQueue([...(window.SAMPLE_QUEUE || [])]);
@@ -268,8 +388,8 @@ function V3HomePage({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQueu
 
       {/* Body — scrollable */}
       <div style={{ flex: 1, overflow: "auto", padding: "8px 56px 96px" }}>
-        {/* Hero */}
-        <V3HeroCard item={featured} onOpen={onOpenSeries} />
+        {/* Hero — rotates through editors-pick.json */}
+        <V3HeroRotator onOpen={onOpenSeries} />
 
         {/* Stats strip — quietly */}
         <div style={{
@@ -307,12 +427,21 @@ function V3HomePage({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQueu
         <V3ContinueRow items={SAMPLE_TITLES.continueWatching} />
 
         {/* Rows */}
-        <V3Row title="Anime · trending"   kind="anime"  items={SAMPLE_TITLES.anime}  onOpen={onOpenSeries} />
-        <V3Row title="Series · new"       kind="series" items={SAMPLE_TITLES.series} onOpen={onOpenSeries} />
-        <V3Row title="Films · this week"  kind="movie"  items={SAMPLE_TITLES.movies} onOpen={onOpenSeries} />
+        <V3Row title="Anime · trending"   kind="anime"  items={SAMPLE_TITLES.anime}  onOpen={onOpenSeries} onViewAll={() => setViewAll({ title: "Anime · trending",  kind: "anime",  items: SAMPLE_TITLES.anime  })} />
+        <V3Row title="Series · new"       kind="series" items={SAMPLE_TITLES.series} onOpen={onOpenSeries} onViewAll={() => setViewAll({ title: "Series · new",       kind: "series", items: SAMPLE_TITLES.series })} />
+        <V3Row title="Films · this week"  kind="movie"  items={SAMPLE_TITLES.movies} onOpen={onOpenSeries} onViewAll={() => setViewAll({ title: "Films · this week",  kind: "movie",  items: SAMPLE_TITLES.movies })} />
       </div>
 
       <V3QueuePill onOpenQueue={onOpenQueue} />
+      {viewAll && (
+        <V3ViewAllModal
+          title={viewAll.title}
+          kind={viewAll.kind}
+          items={viewAll.items}
+          onOpen={onOpenSeries}
+          onClose={() => setViewAll(null)}
+        />
+      )}
     </div>
   );
 }
@@ -361,4 +490,4 @@ function V3ContinueRow({ items }) {
   );
 }
 
-Object.assign(window, { V3HomePage });
+Object.assign(window, { V3HomePage, V3HeroRotator, V3ViewAllModal });

@@ -51,8 +51,11 @@ const api = {
   },
 
   /* ── Downloads & queue ──────────────────────────────────────────── */
-  async download(episodes, animeTitle, language) {
-    return (await _fetch("POST", "/api/download", { episodes, anime_title: animeTitle, language })).ids;
+  async download(episodes, animeTitle, language, seriesUrl, site) {
+    return (await _fetch("POST", "/api/download", {
+      episodes, anime_title: animeTitle, language,
+      series_url: seriesUrl || "", site: site || "",
+    })).ids;
   },
   async queueStatus()             { return (await _fetch("GET", "/api/queue-status")).queue; },
   async cancelDownload(id)        { return _fetch("POST", `/api/queue/cancel/${id}`); },
@@ -87,6 +90,10 @@ const api = {
   async subscriptionNotifications() { return (await _fetch("GET", "/api/subscriptions/notifications")).notifications; },
   async updateSubscription(id, patch)  { return _fetch("PUT", `/api/subscriptions/${id}`, patch); },
   async deleteSubscription(id)    { return _fetch("DELETE", `/api/subscriptions/${id}`); },
+
+  /* ── Favourites ─────────────────────────────────────────────────── */
+  async getFavourites()           { return (await _fetch("GET",  "/api/favourites")).picks; },
+  async saveFavourites(picks)     { return _fetch("POST", "/api/favourites", { picks }); },
 
   /* ── Admin ──────────────────────────────────────────────────────── */
   async reloadModules()           { return _fetch("POST", "/api/admin/reload"); },

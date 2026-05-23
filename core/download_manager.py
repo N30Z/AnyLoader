@@ -25,6 +25,7 @@ Expected API contract (implemented by the Flask routes layer, not here):
     → { success: true }
 """
 
+import json
 import logging
 import re
 import subprocess
@@ -57,6 +58,8 @@ def enqueue(
     anime_title: str,
     language: str | None,
     preferences: dict,
+    series_url: str = "",
+    site: str = "",
 ) -> list[str]:
     """
     Queue one download per episode dict.  Returns the list of assigned download IDs.
@@ -76,7 +79,7 @@ def enqueue(
         season = ep.get("season")
         episode = ep.get("episode")
         all_urls = ep.get("all_urls")  # list of {site, url} or None
-        entry = _make_entry(url, anime_title, language, season, episode, all_urls)
+        entry = _make_entry(url, anime_title, language, season, episode, all_urls, series_url, site)
         with _lock:
             _queue[entry["id"]] = entry
         start_delay = i * 6 if stagger else 0
@@ -153,13 +156,16 @@ def get_entry(download_id: str) -> dict | None:
 
 def _make_entry(url: str, anime_title: str, language: str | None,
                 season: int | None = None, episode: int | None = None,
-                all_urls: list | None = None) -> dict:
+                all_urls: list | None = None,
+                series_url: str = "", site: str = "") -> dict:
     return {
         "id": str(uuid.uuid4()),
         "anime_title": anime_title,
         "title": anime_title,
         "url": url,
         "all_urls": all_urls,  # [{site, url}, ...] for multi-source episodes
+        "series_url": series_url,
+        "site": site,
         "language": language,
         "season": season,
         "episode": episode,
@@ -214,9 +220,61 @@ def _update_stats(download_id: str, downloaded_bytes: int, total_bytes: int) -> 
         entry["eta_s"] = eta
 
 
+def _safe_unlink(dest: Path) -> None:
+    for attempt in range(5):
+        try:
+            dest.unlink(missing_ok=True)
+            return
+        except FileNotFoundError:
+            return
+        except OSError as exc:
+            if attempt == 4:
+                logger.warning("Failed to remove partial file %s after %d attempts: %s", dest, attempt + 1, exc)
+                return
+            time.sleep(0.1 * (attempt + 1))
+
+
+def _temp_path_for(dest: Path) -> Path:
+    return dest.with_suffix(dest.suffix + ".part")
+
+
+def _commit_temp_file(temp_path: Path, dest: Path) -> bool:
+    try:
+        temp_path.replace(dest)
+        return True
+    except OSError as exc:
+        logger.warning("Failed to promote %s to %s: %s", temp_path, dest, exc)
+        _safe_unlink(temp_path)
+        return False
+
+
+def cleanup_orphaned_temp_files(root: Path) -> None:
+    if not root.exists():
+        return
+    for path in root.rglob("*.part"):
+        _safe_unlink(path)
+
+
 def _is_cancelled(download_id: str) -> bool:
     with _lock:
         return _queue.get(download_id, {}).get("status") == "cancelled"
+
+
+def _sanitize_path_component(value: str | None) -> str:
+    text = "" if value is None else str(value)
+    text = "".join(ch if ch.isprintable() and ch != "\x00" else "_" for ch in text)
+    text = re.sub(r'[<>:"/\\|?*]', "_", text)
+    text = text.strip(" .")
+    text = re.sub(r"\s+", " ", text)
+    if not text:
+        text = "download"
+
+    reserved_names = {"CON", "PRN", "AUX", "NUL"}
+    reserved_names.update({f"COM{i}" for i in range(1, 10)})
+    reserved_names.update({f"LPT{i}" for i in range(1, 10)})
+    if text.upper() in reserved_names:
+        text = f"_{text}"
+    return text
 
 
 # ── worker ────────────────────────────────────────────────────────────────────
@@ -336,6 +394,26 @@ def _worker(download_id: str, url: str, language: str | None, preferences: dict,
         _set(download_id, status="error", error=error_msg)
 
 
+def _write_series_meta(download_id: str, dest_dir: Path, title: str) -> None:
+    """Write series.json into the series folder so the library screen can look up the source URL."""
+    meta_file = dest_dir / "series.json"
+    if meta_file.exists():
+        return
+    with _lock:
+        entry = _queue.get(download_id, {})
+        series_url = entry.get("series_url", "")
+        site = entry.get("site", "")
+    if not series_url:
+        return
+    try:
+        meta_file.write_text(
+            json.dumps({"title": title, "series_url": series_url, "site": site}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+    except OSError as exc:
+        logger.debug("Could not write series.json for %s: %s", title, exc)
+
+
 def _make_dest_path(download_id: str, preferences: dict) -> Path:
     """Construct the destination path for a download from its queue entry."""
     base_dir = Path(preferences.get("download_dir", "downloads"))
@@ -344,7 +422,7 @@ def _make_dest_path(download_id: str, preferences: dict) -> Path:
         title = entry.get("anime_title", download_id)
         season = entry.get("season")
         episode = entry.get("episode")
-    safe_title = re.sub(r'[<>:"/\\|?*]', "_", title)
+    safe_title = _sanitize_path_component(title)
     is_series = season is not None and episode is not None
     if is_series:
         dest_dir = base_dir / "Series" / safe_title
@@ -367,7 +445,7 @@ def _download_file(download_id: str, url: str, preferences: dict) -> None:
         season = entry.get("season")
         episode = entry.get("episode")
 
-    safe_title = re.sub(r'[<>:"/\\|?*]', "_", title)
+    safe_title = _sanitize_path_component(title)
     is_series = season is not None and episode is not None
 
     if is_series:
@@ -378,6 +456,9 @@ def _download_file(download_id: str, url: str, preferences: dict) -> None:
         filename_base = safe_title
 
     dest_dir.mkdir(parents=True, exist_ok=True)
+
+    if is_series:
+        _write_series_meta(download_id, dest_dir, safe_title)
 
     if ".m3u8" in url:
         _download_m3u8(download_id, url, dest_dir / f"{filename_base}.mp4", preferences)
@@ -406,10 +487,11 @@ def _download_direct(download_id: str, url: str, dest: Path, preferences: dict) 
 
 def _download_parallel(download_id: str, url: str, dest: Path,
                         headers: dict, total: int, chunks: int) -> None:
+    temp_path = _temp_path_for(dest)
     completed = False
     try:
         # Pre-allocate file (sparse on NTFS/ext4 — no actual disk write for the gap)
-        with open(dest, "wb") as f:
+        with open(temp_path, "wb") as f:
             f.seek(total - 1)
             f.write(b"\x00")
 
@@ -429,7 +511,7 @@ def _download_parallel(download_id: str, url: str, dest: Path,
                 timeout=60,
             ) as resp:
                 resp.raise_for_status()
-                with open(dest, "r+b") as f:
+                with open(temp_path, "r+b") as f:
                     f.seek(start)
                     for data in resp.iter_content(chunk_size=65536):
                         if _is_cancelled(download_id):
@@ -455,22 +537,27 @@ def _download_parallel(download_id: str, url: str, dest: Path,
             _set(download_id, status="error", error=msg)
             return
 
+        if not _commit_temp_file(temp_path, dest):
+            _set(download_id, status="error", error=f"Failed to finalize download: {dest}")
+            return
+
         completed = True
         _set(download_id, status="completed", progress=100.0, current_episode_progress=100.0,
              file_path=str(dest))
     finally:
         if not completed:
-            dest.unlink(missing_ok=True)
+            _safe_unlink(temp_path)
 
 
 def _download_simple(download_id: str, url: str, dest: Path, headers: dict) -> None:
+    temp_path = _temp_path_for(dest)
     completed = False
     try:
         with requests.get(url, stream=True, timeout=30, headers=headers) as resp:
             resp.raise_for_status()
             total = int(resp.headers.get("content-length", 0))
             downloaded = 0
-            with open(dest, "wb") as f:
+            with open(temp_path, "wb") as f:
                 for chunk in resp.iter_content(chunk_size=65536):
                     if _is_cancelled(download_id):
                         return
@@ -478,13 +565,18 @@ def _download_simple(download_id: str, url: str, dest: Path, headers: dict) -> N
                         f.write(chunk)
                         downloaded += len(chunk)
                         _update_stats(download_id, downloaded, total)
+
+        if not _commit_temp_file(temp_path, dest):
+            _set(download_id, status="error", error=f"Failed to finalize download: {dest}")
+            return
+
         completed = True
         _set(download_id, status="completed", progress=100.0, current_episode_progress=100.0,
              downloaded_bytes=total or downloaded, total_bytes=total,
              speed_bps=0.0, eta_s=0, file_path=str(dest))
     finally:
         if not completed:
-            dest.unlink(missing_ok=True)
+            _safe_unlink(temp_path)
 
 
 _YTDLP_RE = re.compile(
@@ -578,18 +670,20 @@ def _try_ytdlp(download_id: str, url: str, dest: Path, preferences: dict) -> boo
     finally:
         if not ytdlp_completed:
             for f in dest.parent.glob(dest.stem + ".*"):
-                f.unlink(missing_ok=True)
+                _safe_unlink(f)
     return True
 
 
 def _download_m3u8_ffmpeg(download_id: str, url: str, dest: Path) -> None:
+    temp_path = _temp_path_for(dest)
     cmd = [
         "ffmpeg", "-y",
         "-headers", "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64)\r\nReferer: https://aniworld.to/\r\n",
         "-allowed_extensions", "ALL",
         "-i", url,
         "-c", "copy",
-        str(dest),
+        "-f", "mp4",
+        str(temp_path),
     ]
     proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
 
@@ -619,24 +713,25 @@ def _download_m3u8_ffmpeg(download_id: str, url: str, dest: Path) -> None:
                 pct = round(min(elapsed / duration_s * 100, 99.9), 1)
                 _set(download_id, progress=pct, current_episode_progress=pct)
 
-        # Wait for the process to fully exit so Windows releases the file handle
-        # before the finally block tries to delete the partial file.
         proc.wait()
         if proc.returncode == 0 and not _is_cancelled(download_id):
+            if not _commit_temp_file(temp_path, dest):
+                _set(download_id, status="error", error=f"Failed to finalize download: {dest}")
+                return
             completed = True
             _set(download_id, status="completed", progress=100.0, current_episode_progress=100.0,
                  file_path=str(dest))
         elif not _is_cancelled(download_id):
-            # Extract the last meaningful error line from ffmpeg stderr
             error_line = next(
                 (l for l in reversed(stderr_tail) if l and not l.startswith("frame=") and "time=" not in l),
                 None,
             )
             detail = f": {error_line}" if error_line else ""
+            logger.error("ffmpeg failed for %s: code=%s%s", download_id[:8], proc.returncode, detail)
             _set(download_id, status="error", error=f"ffmpeg error (code {proc.returncode}){detail}")
     finally:
         if not completed:
-            dest.unlink(missing_ok=True)
+            _safe_unlink(temp_path)
 
 
 def _download_m3u8_segments(download_id: str, url: str, dest: Path) -> None:
@@ -685,9 +780,10 @@ def _download_m3u8_segments(download_id: str, url: str, dest: Path) -> None:
     speed_t = time.monotonic()
     speed_b = 0
 
+    temp_path = _temp_path_for(dest)
     completed = False
     try:
-        with open(dest, "wb") as f:
+        with open(temp_path, "wb") as f:
             for i, seg_url in enumerate(segments):
                 if _is_cancelled(download_id):
                     return  # finally cleans up
@@ -705,10 +801,15 @@ def _download_m3u8_segments(download_id: str, url: str, dest: Path) -> None:
 
                 _set(download_id, progress=pct, current_episode_progress=pct,
                      downloaded_bytes=downloaded_bytes, total_bytes=0, speed_bps=speed_bps)
+
+        if not _commit_temp_file(temp_path, dest):
+            _set(download_id, status="error", error=f"Failed to finalize download: {dest}")
+            return
+
         completed = True
         _set(download_id, status="completed", progress=100.0, current_episode_progress=100.0,
              downloaded_bytes=downloaded_bytes, total_bytes=0,
              speed_bps=0.0, eta_s=0, file_path=str(dest))
     finally:
         if not completed:
-            dest.unlink(missing_ok=True)
+            _safe_unlink(temp_path)

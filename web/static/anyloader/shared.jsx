@@ -31,18 +31,6 @@ function MediaCover({ title, cover, hue = 220, kind = "series", width = "100%", 
         backgroundImage: `repeating-linear-gradient(135deg, transparent 0, transparent 14px, ${accent}10 14px, ${accent}10 15px)`,
         opacity: 0.6,
       }} />
-      {/* kind tag */}
-      <div style={{
-        position: "absolute", top: 8, left: 8,
-        fontFamily: "'Geist Mono', monospace", fontSize: 9, letterSpacing: "0.08em",
-        textTransform: "uppercase", color: accent, opacity: 0.9,
-      }}>{kind}</div>
-      {/* title — shown when no cover image */}
-      <div style={{
-        position: "absolute", left: 10, right: 10, bottom: 10,
-        fontFamily: "Geist, sans-serif", fontWeight: 600, fontSize: 14,
-        lineHeight: 1.2, color: "#fff", textShadow: "0 1px 4px rgba(0,0,0,0.4)",
-      }}>{title}</div>
       {/* Real cover image — overlays gradient; hides itself on error */}
       {cover && (
         <img src={cover} alt={title} style={{
@@ -81,10 +69,72 @@ const Icon = ({ name, size = 16, style = {} }) => {
     case "film":      return <svg {...props}><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4" /></svg>;
     case "sparkle":   return <svg {...props}><path d="M12 3v6M12 15v6M3 12h6M15 12h6" /></svg>;
     case "library":   return <svg {...props}><path d="M4 5v14M9 5v14M14 5l5 14" /></svg>;
-    case "bell":      return <svg {...props}><path d="M6 8a6 6 0 1 1 12 0c0 7 3 7 3 9H3c0-2 3-2 3-9z" /><path d="M10 21h4" /></svg>;
-    case "check":     return <svg {...props}><path d="m4 12 5 5 11-11" /></svg>;
+    case "bell":          return <svg {...props}><path d="M6 8a6 6 0 1 1 12 0c0 7 3 7 3 9H3c0-2 3-2 3-9z" /><path d="M10 21h4" /></svg>;
+    case "check":         return <svg {...props}><path d="m4 12 5 5 11-11" /></svg>;
+    case "bookmark":      return <svg {...props}><path d="M5 5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16l-7-3.5L5 21z" /></svg>;
+    case "bookmark-fill": return <svg {...props}><path d="M5 5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16l-7-3.5L5 21z" fill="currentColor" stroke="none" /></svg>;
+    case "trash":         return <svg {...props}><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6" /></svg>;
     default: return null;
   }
 };
 
-Object.assign(window, { SAMPLE_TITLES, SAMPLE_QUEUE, SAMPLE_SUBS, STATS, MediaCover, Icon });
+/* ------------------------------------------------------------------ */
+/* Favourites manager — persists to localStorage, syncs to API when   */
+/* available, and emits "al:favourites-changed" on every mutation.    */
+const _FAV_KEY = "al_favourites";
+
+const favourites = {
+  _picks: [],
+
+  async init() {
+    // Try localStorage first (instant, no flicker)
+    try {
+      const s = localStorage.getItem(_FAV_KEY);
+      if (s) { this._picks = JSON.parse(s); this._emit(); return; }
+    } catch (e) {}
+    // Fall back to the static defaults bundled with the app
+    try {
+      const r = await fetch("/static/anyloader/data/favourites.json");
+      const d = await r.json();
+      if (d.picks?.length) { this._picks = d.picks; this._emit(); }
+    } catch (e) {}
+  },
+
+  _emit() { window.dispatchEvent(new Event("al:favourites-changed")); },
+
+  _save() {
+    try { localStorage.setItem(_FAV_KEY, JSON.stringify(this._picks)); } catch (e) {}
+    if (window.api?.saveFavourites) window.api.saveFavourites(this._picks).catch(() => {});
+  },
+
+  getAll() { return [...this._picks]; },
+  has(title) { return this._picks.some(p => p.title === title); },
+
+  add(item) {
+    if (this.has(item.title)) return;
+    const kindLabel = item.kind === "movie" ? "Film" : item.kind === "anime" ? "Anime" : "Series";
+    this._picks = [...this._picks, {
+      title:       item.title,
+      badge:       `Favourites · ${kindLabel}`,
+      description: "",
+      meta:        [item.site, item.hosters?.length ? `${item.hosters.length} hoster${item.hosters.length !== 1 ? "s" : ""}` : ""].filter(Boolean).join(" · "),
+      hue:         item.hue || 220,
+      kind:        item.kind || "series",
+      url:         item.url || item.series_url || "",
+      site:        item.site || "",
+      cover:       item.cover || "",
+    }];
+    this._save(); this._emit();
+  },
+
+  remove(title) {
+    this._picks = this._picks.filter(p => p.title !== title);
+    this._save(); this._emit();
+  },
+
+  set(picks) { this._picks = picks; this._save(); this._emit(); },
+};
+
+favourites.init();
+
+Object.assign(window, { SAMPLE_TITLES, SAMPLE_QUEUE, SAMPLE_SUBS, STATS, MediaCover, Icon, favourites });

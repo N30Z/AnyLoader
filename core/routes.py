@@ -563,13 +563,15 @@ def register_routes(app) -> None:
             episodes = [{"url": u} for u in body.get("episode_urls", [])]
         anime_title = body.get("anime_title", "Unknown")
         language_label = body.get("language") or ""
+        series_url = (body.get("series_url") or "").strip()
+        site = (body.get("site") or "").strip()
         if not episodes:
             return jsonify({"success": False, "error": "No episode URLs provided"})
 
         language = _LANG_LABEL_TO_CODE.get(language_label, language_label) or None
 
         prefs = _load_prefs()
-        ids = download_manager.enqueue(episodes, anime_title, language, prefs)
+        ids = download_manager.enqueue(episodes, anime_title, language, prefs, series_url=series_url, site=site)
         return jsonify({"success": True, "ids": ids})
 
     # ── API: queue ────────────────────────────────────────────────────────────
@@ -667,12 +669,24 @@ def register_routes(app) -> None:
                         args=(d.name, d / "cover.jpg", media_type),
                         daemon=True,
                     ).start()
+            series_url = ""
+            series_site = ""
+            meta_file = d / "series.json"
+            if meta_file.exists():
+                try:
+                    meta = json.loads(meta_file.read_text(encoding="utf-8"))
+                    series_url = meta.get("series_url", "")
+                    series_site = meta.get("site", "")
+                except (OSError, ValueError):
+                    pass
             return {
                 "name": d.name,
                 "path": str(d),
                 "cover": remote_cover,
                 "local_cover": local_cover,
                 "video_count": _video_count(d),
+                "series_url": series_url,
+                "site": series_site,
             }
 
         def _movie_entry(f: Path) -> dict:

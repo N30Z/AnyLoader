@@ -58,8 +58,10 @@ document.addEventListener('DOMContentLoaded', function() {
     const closeQueueModalBtn = document.getElementById('close-queue-modal');
     const downloadQueueBtn = document.getElementById('download-queue-btn');
     const downloadBadge = document.getElementById('download-badge');
+    const queuedDownloads = document.getElementById('queued-downloads');
     const activeDownloads = document.getElementById('active-downloads');
     const completedDownloads = document.getElementById('completed-downloads');
+    const queuedQueueList = document.getElementById('queued-queue-list');
     const activeQueueList = document.getElementById('active-queue-list');
     const completedQueueList = document.getElementById('completed-queue-list');
 
@@ -73,6 +75,14 @@ document.addEventListener('DOMContentLoaded', function() {
     let currentDescription = '';
     let modalWatchProgress = {}; // watch progress for episodes in download modal
     let progressPollInterval = null;
+
+    const QUEUED_STATUSES = new Set(['pending', 'fetching_links', 'extracting', 'queued']);
+
+    function splitQueueItems(items) {
+        const queued = items.filter(item => QUEUED_STATUSES.has(item.status));
+        const active = items.filter(item => item.status === 'downloading');
+        return { queued, active };
+    }
 
     // Description section elements
     const descriptionSection = document.getElementById('description-section');
@@ -1986,15 +1996,24 @@ return response.json();
                 if (data.success && data.queue) {
                     const activeItems = data.queue.active || [];
                     const completedItems = data.queue.completed || [];
-                    const hasContent = activeItems.length > 0 || completedItems.length > 0;
+                    const { queued, active } = splitQueueItems(activeItems);
+                    const pendingCount = queued.length + active.length;
+                    const hasContent = queued.length > 0 || active.length > 0 || completedItems.length > 0;
 
                     // Update modal content
                     if (hasContent) {
                         queueModalEmpty.style.display = 'none';
 
-                        if (activeItems.length > 0) {
+                        if (queued.length > 0) {
+                            queuedDownloads.style.display = 'block';
+                            updateQueueList(queuedQueueList, queued, 'queued');
+                        } else {
+                            queuedDownloads.style.display = 'none';
+                        }
+
+                        if (active.length > 0) {
                             activeDownloads.style.display = 'block';
-                            updateQueueList(activeQueueList, activeItems, 'active');
+                            updateQueueList(activeQueueList, active, 'active');
                         } else {
                             activeDownloads.style.display = 'none';
                         }
@@ -2007,6 +2026,7 @@ return response.json();
                         }
                     } else {
                         queueModalEmpty.style.display = 'block';
+                        queuedDownloads.style.display = 'none';
                         activeDownloads.style.display = 'none';
                         completedDownloads.style.display = 'none';
 
@@ -2017,11 +2037,12 @@ return response.json();
                     }
 
                     // Update navbar button badge and animation
-                    updateDownloadBadge(activeItems, completedItems);
+                    updateDownloadBadge(pendingCount, active.length, completedItems);
 
                     // Clean up expandedGroups for titles no longer in the queue
                     const currentTitles = new Set([
-                        ...activeItems.map(i => i.anime_title),
+                        ...queued.map(i => i.anime_title),
+                        ...active.map(i => i.anime_title),
                         ...completedItems.map(i => i.anime_title)
                     ]);
                     expandedGroups.forEach(title => {
@@ -2036,24 +2057,24 @@ return response.json();
             });
     }
 
-    function updateDownloadBadge(activeItems, completedItems) {
-        const pendingCount = activeItems.length;
+    function updateDownloadBadge(pendingCount, activeCount, completedItems) {
         const hasCompleted = completedItems.length > 0;
 
         if (pendingCount > 0) {
-            // Active downloads: show count badge, pulse animation
             downloadBadge.textContent = pendingCount;
             downloadBadge.className = 'download-badge';
             downloadBadge.style.display = 'block';
-            downloadQueueBtn.classList.add('downloading');
+            if (activeCount > 0) {
+                downloadQueueBtn.classList.add('downloading');
+            } else {
+                downloadQueueBtn.classList.remove('downloading');
+            }
         } else if (hasCompleted) {
-            // All done: show checkmark badge, no pulse
             downloadBadge.innerHTML = '<i class="fas fa-check" style="font-size: 0.55rem;"></i>';
             downloadBadge.className = 'download-badge completed';
             downloadBadge.style.display = 'block';
             downloadQueueBtn.classList.remove('downloading');
         } else {
-            // Nothing: hide badge, no pulse
             downloadBadge.style.display = 'none';
             downloadQueueBtn.classList.remove('downloading');
         }
@@ -2076,10 +2097,11 @@ return response.json();
                 if (!data.success || !data.queue) return;
 
                 const activeItems = data.queue.active || [];
-                if (activeItems.length === 0) return;
+                const { active } = splitQueueItems(activeItems);
+                if (active.length === 0) return;
 
                 // Take the last 3 items
-                const items = activeItems.slice(-3);
+                const items = active.slice(-3);
 
                 const popup = document.createElement('div');
                 popup.id = 'queue-mini-popup';
@@ -2133,24 +2155,24 @@ return response.json();
 
         groups.forEach(group => {
             if (group.isSingle) {
-                container.appendChild(renderSingleQueueItem(group.items[0]));
+                container.appendChild(renderSingleQueueItem(group.items[0], type));
             } else {
-                container.appendChild(renderQueueGroup(group));
+                container.appendChild(renderQueueGroup(group, type));
             }
         });
     }
 
-    function renderSingleQueueItem(item) {
+    function renderSingleQueueItem(item, sectionType = 'active') {
         const queueItem = document.createElement('div');
         queueItem.className = 'queue-item';
 
         const overallProgress = item.progress || 0;
         const episodeProgress = item.current_episode_progress || 0;
-        const isActive = ['pending', 'fetching_links', 'extracting', 'downloading'].includes(item.status);
         const isDownloading = item.status === 'downloading';
+        const isQueuedSection = sectionType === 'queued';
         const overallProgressClamped = Math.max(0, Math.min(100, overallProgress));
         const episodeProgressClamped = Math.max(0, Math.min(100, episodeProgress));
-        const canCancel = isActive;
+        const canCancel = isDownloading || isQueuedSection;
         const canRestart = item.status === 'error' || item.status === 'failed' || item.status === 'cancelled';
 
         const errorMsg = item.error || null;
@@ -2175,20 +2197,18 @@ return response.json();
                     <div class="queue-item-status ${item.status}">${item.status}</div>
                 </div>
             </div>
-            ${isActive ? `
+            ${isDownloading ? `
             <div class="queue-item-progress">
                 <div class="queue-progress-bar">
                     <div class="queue-progress-fill" style="width: ${overallProgressClamped}%; transition: width 0.3s ease;"></div>
                 </div>
                 <div class="queue-progress-text">${overallProgressClamped.toFixed(1)}%</div>
             </div>
-            ${isDownloading ? `
             <div class="queue-item-progress episode-progress">
                 <div class="queue-progress-bar">
                     <div class="queue-progress-fill episode-progress-fill" style="width: ${episodeProgressClamped}%; transition: width 0.3s ease;"></div>
                 </div>
             </div>
-            ` : ''}
             ` : ''}
             <div class="queue-item-details">
                 ${escapeHtml(detailText)}
@@ -2234,12 +2254,12 @@ return response.json();
         return queueItem;
     }
 
-    function renderQueueGroup(group) {
+    function renderQueueGroup(group, sectionType = 'active') {
         const stats = computeGroupStats(group.items);
         const isExpanded = expandedGroups.has(group.title);
         const progressClamped = Math.max(0, Math.min(100, stats.aggregateProgress));
-        const showProgressBar = stats.groupStatus === 'downloading' || stats.groupStatus === 'queued';
-        const canCancelAll = group.items.some(i => i.status === 'downloading' || i.status === 'queued');
+        const showProgressBar = sectionType === 'active' && (stats.groupStatus === 'downloading' || stats.groupStatus === 'queued');
+        const canCancelAll = sectionType === 'queued' || group.items.some(i => i.status === 'downloading');
 
         const sortedItems = [...group.items].sort((a, b) => (a.episode_number || 0) - (b.episode_number || 0));
 
@@ -2271,7 +2291,7 @@ return response.json();
 
         const childrenContainer = groupEl.querySelector('.queue-group-children');
         sortedItems.forEach(item => {
-            childrenContainer.appendChild(renderGroupChildItem(item));
+            childrenContainer.appendChild(renderGroupChildItem(item, sectionType));
         });
 
         // Expand/collapse toggle
@@ -2294,7 +2314,7 @@ return response.json();
         if (cancelAllBtn) {
             cancelAllBtn.addEventListener('click', (e) => {
                 e.stopPropagation();
-                const cancellable = group.items.filter(i => i.status === 'downloading' || i.status === 'queued');
+                const cancellable = sectionType === 'queued' ? group.items : group.items.filter(i => i.status === 'downloading');
                 Promise.all(cancellable.map(item =>
                     fetch(`/api/queue/cancel/${item.id}`, { method: 'POST' }).then(r => r.json())
                 )).then(results => {
@@ -2310,14 +2330,14 @@ return response.json();
         return groupEl;
     }
 
-    function renderGroupChildItem(item) {
+    function renderGroupChildItem(item, sectionType = 'active') {
         const childEl = document.createElement('div');
         childEl.className = 'queue-group-child';
 
         const episodeProgress = item.current_episode_progress || 0;
         const episodeProgressClamped = Math.max(0, Math.min(100, episodeProgress));
         const isDownloading = item.status === 'downloading';
-        const canCancel = item.status === 'downloading' || item.status === 'queued';
+        const canCancel = sectionType === 'queued' || isDownloading;
         const canRestart = item.status === 'error' || item.status === 'failed' || item.status === 'cancelled';
         const isFailed = item.status === 'error' || item.status === 'failed';
         let episodeLabel;

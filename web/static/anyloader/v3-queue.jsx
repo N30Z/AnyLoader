@@ -325,6 +325,18 @@ function V3MovieModal({ series, onClose = () => {} }) {
   const [lang, setLang]         = React.useState(langs[0]);
   const [hoster, setHoster]     = React.useState(hosters[0]);
   const [downloading, setDl]    = React.useState(false);
+  const [isFav, setIsFav]       = React.useState(() => window.favourites?.has(m.title) ?? false);
+
+  React.useEffect(() => {
+    const handler = () => setIsFav(window.favourites?.has(m.title) ?? false);
+    window.addEventListener("al:favourites-changed", handler);
+    return () => window.removeEventListener("al:favourites-changed", handler);
+  }, [m.title]);
+
+  const toggleFav = () => {
+    if (isFav) window.favourites?.remove(m.title);
+    else window.favourites?.add(m);
+  };
 
   const onStartDownload = async () => {
     setDl(true);
@@ -446,6 +458,16 @@ function V3MovieModal({ series, onClose = () => {} }) {
             </div>
           </div>
           <div style={{ flex: 1 }} />
+          <button onClick={toggleFav} style={{
+            background: isFav ? v3.text : "transparent",
+            border: `1px solid ${isFav ? v3.text : v3.borderSoft}`,
+            color: isFav ? v3.bg : v3.textDim,
+            padding: "8px 14px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 12.5,
+            cursor: "pointer", display: "flex", alignItems: "center", gap: 6,
+          }}>
+            <Icon name={isFav ? "bookmark-fill" : "bookmark"} size={13} />
+            {isFav ? "Favourited" : "Add to Favourites"}
+          </button>
           <button onClick={onClose} style={{
             background: "transparent", border: "none", color: v3.textDim,
             padding: "8px 14px", fontFamily: "Geist, sans-serif", fontSize: 12.5, cursor: "pointer",

@@ -5,14 +5,17 @@ Handles app creation, request/response logging, and server startup.
 All route handlers live in core/routes.py.
 """
 
+import json
 import logging
 import os
 import time
+from pathlib import Path
 
 from flask import Flask, g, request
 
 # register custom levels before any module-level loggers are created
 import core.log_levels as _ll  # noqa: F401 — side-effect import
+from core.download_manager import cleanup_orphaned_temp_files
 from core.log_levels import TMDB, COVER, SEARCH, EXTRACT
 from core.routes import register_routes, start_subscription_checker
 
@@ -61,12 +64,25 @@ def _setup_logging() -> None:
     logging.getLogger("charset_normalizer").setLevel(logging.WARNING)
 
 
+def _cleanup_stale_temp_files() -> None:
+    prefs_path = Path("data/preferences.json")
+    download_dir = Path.home() / "Downloads" / "AnyLoader"
+    try:
+        if prefs_path.exists():
+            prefs = json.loads(prefs_path.read_text(encoding="utf-8"))
+            download_dir = Path(prefs.get("download_dir", download_dir))
+    except Exception:
+        pass
+    cleanup_orphaned_temp_files(download_dir)
+
+
 _setup_logging()
 logger = logging.getLogger(__name__)
 
 # ── app setup ─────────────────────────────────────────────────────────────────
 
 app = Flask(__name__, template_folder="web/templates", static_folder="web/static")
+_cleanup_stale_temp_files()
 register_routes(app)
 
 _SILENT_PATHS = {"/api/queue-status"}

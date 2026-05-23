@@ -1783,6 +1783,7 @@ body[data-theme="dark"] .results-section {
     margin-bottom: 0;
 }
 
+.queued-downloads h4,
 .active-downloads h4,
 .completed-downloads h4 {
     color: var(--text-secondary);
@@ -1793,6 +1794,10 @@ body[data-theme="dark"] .results-section {
     align-items: center;
     gap: 0.4rem;
     transition: color 0.3s ease;
+}
+
+.queued-downloads h4 i {
+    color: #f6ad55;
 }
 
 .active-downloads h4 i {

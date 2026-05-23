@@ -108,9 +108,9 @@ function LiveV3HomePage(props) {
       api.watchProgress().catch(() => ({})),
     ]),
     ([aw, sto, m4k, stats, wp]) => {
-      if (aw.popular?.length)  window.SAMPLE_TITLES.anime  = aw.popular.slice(0, 8).map(x => _toItem(x, "anime"));
-      if (sto.popular?.length) window.SAMPLE_TITLES.series = sto.popular.slice(0, 8).map(x => _toItem(x, "series"));
-      if (m4k.popular?.length) window.SAMPLE_TITLES.movies = m4k.popular.slice(0, 8).map(x => _toItem(x, "movie"));
+      if (aw.popular?.length)  window.SAMPLE_TITLES.anime  = aw.popular.slice(0, 30).map(x => _toItem(x, "anime"));
+      if (sto.popular?.length) window.SAMPLE_TITLES.series = sto.popular.slice(0, 30).map(x => _toItem(x, "series"));
+      if (m4k.popular?.length) window.SAMPLE_TITLES.movies = m4k.popular.slice(0, 30).map(x => _toItem(x, "movie"));
       if (stats) {
         window.STATS.series   = stats.series   ?? window.STATS.series;
         window.STATS.episodes = stats.episodes ?? window.STATS.episodes;
@@ -182,17 +182,21 @@ function LiveV3FileBrowser(props) {
           id: s.path || `live-s-${i}`,
           path: s.path,
           title: s.name,
+          cover: s.local_cover || s.cover || "",
           episodes: s.video_count || 0,
           size: "—",
           hue: _hueFromTitle(s.name),
           kind: "series",
           modified: "—",
+          series_url: s.series_url || "",
+          site: s.site || "",
         }));
       }
       if (data.movies?.length) {
         window.LIBRARY.movies = data.movies.map((m, i) => ({
           id: m.path || `live-m-${i}`,
           title: m.name.replace(/\.[a-z0-9]+$/i, ""),
+          cover: m.local_cover || m.cover || "",
           size: m.size ? `${(m.size / 1e9).toFixed(1)} GB` : "—",
           hue: _hueFromTitle(m.name),
           duration: "—",
@@ -217,23 +221,32 @@ function LiveV3Subscriptions(props) {
     data => {
       const subs = data.subscriptions || [];
       if (subs.length) {
-        window.SUBSCRIPTIONS = subs.map(s => ({
-          id: s.id,
-          title: s.title,
-          site: s.site || "",
-          hue: _hueFromTitle(s.title),
-          kind: s.type || s.kind || "series",
-          auto: !!s.auto_download,
-          notify: !!s.notify,
-          next: s.last_checked ? "—" : "—",
-          latest: `${s.last_episode_count || 0} eps tracked`,
-          missed: 0,
-          // Preserve enough to re-open the download modal on click:
-          series_url: s.series_url || s.url || "",
-          langs: s.langs || s.languages || ["de-dub", "en-sub", "de-sub"],
-          hosters: s.hosters || [],
-          year: s.year || "",
-        }));
+        window.SUBSCRIPTIONS = subs.map(s => {
+          let lastChecked = "Never";
+          if (s.last_checked) {
+            try {
+              const d = new Date(typeof s.last_checked === "number" ? s.last_checked * 1000 : s.last_checked);
+              lastChecked = d.toLocaleDateString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+            } catch (_) {}
+          }
+          return {
+            id: s.id,
+            title: s.title,
+            site: s.site || "",
+            cover: s.cover || "",
+            hue: _hueFromTitle(s.title),
+            kind: s.type || s.kind || "series",
+            auto: !!s.auto_download,
+            notify: !!s.notify,
+            lastChecked,
+            latest: `${s.last_episode_count || 0} eps tracked`,
+            missed: 0,
+            series_url: s.series_url || s.url || "",
+            langs: s.langs || s.languages || ["de-dub", "en-sub", "de-sub"],
+            hosters: s.hosters || [],
+            year: s.year || "",
+          };
+        });
       }
     }
   );
@@ -301,9 +314,9 @@ function LiveV3MobileHomePage(props) {
       api.watchProgress().catch(() => ({})),
     ]),
     ([aw, sto, m4k, stats, wp]) => {
-      if (aw.popular?.length)  window.SAMPLE_TITLES.anime  = aw.popular.slice(0, 8).map(x => _toItem(x, "anime"));
-      if (sto.popular?.length) window.SAMPLE_TITLES.series = sto.popular.slice(0, 8).map(x => _toItem(x, "series"));
-      if (m4k.popular?.length) window.SAMPLE_TITLES.movies = m4k.popular.slice(0, 8).map(x => _toItem(x, "movie"));
+      if (aw.popular?.length)  window.SAMPLE_TITLES.anime  = aw.popular.slice(0, 30).map(x => _toItem(x, "anime"));
+      if (sto.popular?.length) window.SAMPLE_TITLES.series = sto.popular.slice(0, 30).map(x => _toItem(x, "series"));
+      if (m4k.popular?.length) window.SAMPLE_TITLES.movies = m4k.popular.slice(0, 30).map(x => _toItem(x, "movie"));
       if (stats) {
         window.STATS.series   = stats.series   ?? window.STATS.series;
         window.STATS.episodes = stats.episodes ?? window.STATS.episodes;
@@ -361,18 +374,22 @@ function LiveV3MobileLibrary(props) {
           id: s.path || `live-s-${i}`,
           path: s.path,
           title: s.name,
+          cover: s.local_cover || s.cover || "",
           episodes: s.video_count || 0,
           size: s.size ? `${(s.size / 1e9).toFixed(1)} GB` : "—",
           hue: _hueFromTitle(s.name),
           kind: "series",
           modified: s.modified || "",
-          url: s.url || s.series_url || "",
+          series_url: s.series_url || "",
+          url: s.series_url || "",
+          site: s.site || "",
         }));
       }
       if (data.movies?.length) {
         window.LIBRARY.movies = data.movies.map((m, i) => ({
           id: m.path || `live-m-${i}`,
           title: m.name.replace(/\.[a-z0-9]+$/i, ""),
+          cover: m.local_cover || m.cover || "",
           size: m.size ? `${(m.size / 1e9).toFixed(1)} GB` : "—",
           hue: _hueFromTitle(m.name),
           duration: m.duration || "",
@@ -396,22 +413,32 @@ function LiveV3MobileSubs(props) {
     data => {
       const subs = data.subscriptions || [];
       if (subs.length) {
-        window.SUBSCRIPTIONS = subs.map(s => ({
-          id: s.id,
-          title: s.title,
-          site: s.site || "",
-          hue: _hueFromTitle(s.title),
-          kind: s.type || s.kind || "series",
-          auto: !!s.auto_download,
-          notify: !!s.notify,
-          next: s.last_checked ? "—" : "—",
-          latest: `${s.last_episode_count || 0} eps tracked`,
-          missed: 0,
-          series_url: s.series_url || s.url || "",
-          langs: s.langs || s.languages || ["de-dub", "en-sub", "de-sub"],
-          hosters: s.hosters || [],
-          year: s.year || "",
-        }));
+        window.SUBSCRIPTIONS = subs.map(s => {
+          let lastChecked = "Never";
+          if (s.last_checked) {
+            try {
+              const d = new Date(typeof s.last_checked === "number" ? s.last_checked * 1000 : s.last_checked);
+              lastChecked = d.toLocaleDateString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+            } catch (_) {}
+          }
+          return {
+            id: s.id,
+            title: s.title,
+            site: s.site || "",
+            cover: s.cover || "",
+            hue: _hueFromTitle(s.title),
+            kind: s.type || s.kind || "series",
+            auto: !!s.auto_download,
+            notify: !!s.notify,
+            lastChecked,
+            latest: `${s.last_episode_count || 0} eps tracked`,
+            missed: 0,
+            series_url: s.series_url || s.url || "",
+            langs: s.langs || s.languages || ["de-dub", "en-sub", "de-sub"],
+            hosters: s.hosters || [],
+            year: s.year || "",
+          };
+        });
       }
     }
   );
@@ -551,9 +578,9 @@ function LiveBadge({ label, tone = "info" }) {
 /* ── Imperative action helpers (real API writes) ─────────────────── */
 
 const liveActions = {
-  /** Kick off downloads. Pass episode list + title + lang. Returns ids[] */
-  async startDownload(episodes, animeTitle, language) {
-    return await api.download(episodes, animeTitle, language);
+  /** Kick off downloads. Pass episode list + title + lang + optional series URL. Returns ids[] */
+  async startDownload(episodes, animeTitle, language, seriesUrl, site) {
+    return await api.download(episodes, animeTitle, language, seriesUrl, site);
   },
   /** Add a subscription. Returns the created sub or throws. */
   async subscribe(seriesUrl, title, opts = {}) {

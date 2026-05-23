@@ -16,6 +16,152 @@ const PREFS = {
 };
 
 /* ---------------------------------------------------------------- */
+/* Library helpers                                                  */
+/* ---------------------------------------------------------------- */
+function LibrarySeriesHeader({ series, episodes, onOpenSeries }) {
+  const [subscribed, setSubscribed] = React.useState(false);
+  const [subBusy, setSubBusy] = React.useState(false);
+
+  React.useEffect(() => {
+    setSubscribed(SUBSCRIPTIONS.some(s => s.title === series.title || (series.url && s.series_url === series.url)));
+  }, [series.id]);
+
+  const onSubscribe = async () => {
+    if (subBusy) return;
+    setSubBusy(true);
+    try {
+      if (subscribed) {
+        const sub = SUBSCRIPTIONS.find(s => s.title === series.title || s.series_url === series.url);
+        if (sub) {
+          await window.api.deleteSubscription(sub.id);
+          window.SUBSCRIPTIONS = window.SUBSCRIPTIONS.filter(s => s.id !== sub.id);
+        }
+        setSubscribed(false);
+      } else {
+        const newSub = await window.api.addSubscription({
+          series_url: series.url || series.series_url || "",
+          title: series.title, site: series.site || "", kind: series.kind || "series",
+        });
+        if (newSub) window.SUBSCRIPTIONS.push({ id: newSub.id, title: series.title, series_url: series.url || "" });
+        setSubscribed(true);
+      }
+    } catch (err) { console.warn("[library] subscribe:", err.message); }
+    finally { setSubBusy(false); }
+  };
+
+  const onPlay = () => {
+    const first = episodes.find(e => !e.watched) || episodes[0];
+    if (first?.path) window.open(window.api.streamUrl(first.path), "_blank");
+  };
+
+  return (
+    <div style={{ display: "flex", gap: 20, marginBottom: 24 }}>
+      <MediaCover title={series.title} cover={series.cover} hue={series.hue} kind={series.kind} width={120} />
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, letterSpacing: "0.14em", textTransform: "uppercase", color: v3.textMute, marginBottom: 8 }}>
+          Series · {series.kind}
+        </div>
+        <h2 style={{ fontFamily: "Geist, sans-serif", fontSize: 24, fontWeight: 600, letterSpacing: "-0.025em", margin: 0, marginBottom: 8 }}>
+          {series.title}
+        </h2>
+        <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 11, color: v3.textDim, marginBottom: 16 }}>
+          {series.episodes} episodes · {series.size} · updated {series.modified}
+        </div>
+        <div style={{ display: "flex", gap: 8 }}>
+          <button onClick={onPlay} disabled={episodes.length === 0} style={{
+            background: v3.text, color: v3.bg, border: "none",
+            padding: "8px 16px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 12.5, fontWeight: 600,
+            display: "flex", alignItems: "center", gap: 6,
+            cursor: episodes.length === 0 ? "default" : "pointer", opacity: episodes.length === 0 ? 0.5 : 1,
+          }}>
+            <Icon name="play" size={12} /> Play
+          </button>
+          <button onClick={() => onOpenSeries({
+            id: series.id, title: series.title, kind: series.kind || "series",
+            cover: series.cover, hue: series.hue,
+            langs: series.langs || ["de-dub", "en-sub", "de-sub"],
+            hosters: series.hosters || ["VOE", "Vidoza"], match: 1,
+            url: series.url || series.series_url || "",
+            site: series.site || "", year: series.year || "",
+          })} style={{
+            background: "transparent", border: `1px solid ${v3.borderSoft}`, color: v3.textDim,
+            padding: "8px 14px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 12.5,
+            display: "flex", alignItems: "center", gap: 6, cursor: "pointer",
+          }}>
+            <Icon name="download" size={12} /> Find more episodes
+          </button>
+          <button onClick={onSubscribe} disabled={subBusy} style={{
+            background: subscribed ? v3.bgInset : "transparent",
+            border: `1px solid ${subscribed ? v3.text : v3.borderSoft}`,
+            color: subscribed ? v3.text : v3.textDim,
+            padding: "8px 14px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 12.5,
+            display: "flex", alignItems: "center", gap: 6, cursor: subBusy ? "default" : "pointer",
+            opacity: subBusy ? 0.6 : 1,
+          }}>
+            <Icon name="star" size={12} /> {subscribed ? "Subscribed" : "Subscribe"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function EpisodeRow({ ep, onDelete }) {
+  const [deleting, setDeleting] = React.useState(false);
+
+  const onPlay = () => {
+    if (ep.path) window.open(window.api.streamUrl(ep.path), "_blank");
+  };
+
+  const onDeleteClick = async (e) => {
+    e.stopPropagation();
+    if (!ep.path || deleting) return;
+    if (!window.confirm(`Delete "${ep.title}"?`)) return;
+    setDeleting(true);
+    try {
+      await window.api.deleteFile(ep.path);
+      onDelete(ep.path);
+    } catch (err) {
+      console.warn("[library] delete:", err.message);
+      setDeleting(false);
+    }
+  };
+
+  return (
+    <div style={{
+      display: "grid", gridTemplateColumns: "48px 1fr 90px 90px 130px 80px",
+      alignItems: "center", padding: "10px 16px",
+      borderBottom: `1px solid ${v3.borderSoft}40`,
+      fontFamily: "Geist, sans-serif", fontSize: 12.5, color: v3.text,
+      opacity: deleting ? 0.4 : 1,
+    }}>
+      <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10.5, color: v3.textMute }}>
+        E{String(ep.n).padStart(2, "0")}
+      </span>
+      <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        {ep.title}
+        {ep.watched && (
+          <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 9, color: v3.textMute, textTransform: "uppercase", letterSpacing: "0.08em" }}>
+            watched
+          </span>
+        )}
+      </span>
+      <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 11, color: v3.textDim }}>{ep.runtime}</span>
+      <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 11, color: v3.textDim }}>{ep.size}</span>
+      <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 11, color: v3.textMute }}>{ep.modified}</span>
+      <span style={{ display: "flex", justifyContent: "flex-end", gap: 4 }}>
+        <button onClick={onPlay} title="Play" style={{ background: "transparent", border: "none", color: v3.textDim, cursor: "pointer", padding: 4 }}>
+          <Icon name="play" size={12} />
+        </button>
+        <button onClick={onDeleteClick} title="Delete" disabled={deleting} style={{ background: "transparent", border: "none", color: v3.textDim, cursor: "pointer", padding: 4 }}>
+          <Icon name="trash" size={12} />
+        </button>
+      </span>
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------- */
 /* File browser                                                     */
 /* ---------------------------------------------------------------- */
 function V3FileBrowser({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQueue = () => {} }) {
@@ -133,7 +279,7 @@ function V3FileBrowser({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQ
                     site: mv.site || "",
                     url: mv.url || "", match: 1,
                   })} style={{ cursor: "pointer" }}>
-                    <MediaCover title={mv.title} hue={mv.hue} kind="movie" />
+                    <MediaCover title={mv.title} cover={mv.cover} hue={mv.hue} kind="movie" />
                     <div style={{ marginTop: 8, fontFamily: "Geist, sans-serif", fontWeight: 500, fontSize: 12.5, color: v3.text, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                       {mv.title}
                     </div>
@@ -165,7 +311,7 @@ function V3FileBrowser({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQ
                 textAlign: "left", borderLeft: sel ? `2px solid ${v3.text}` : "2px solid transparent",
                 color: v3.text, alignItems: "center",
               }}>
-                <MediaCover title={sr.title} hue={sr.hue} kind={sr.kind} width={36} />
+                <MediaCover title={sr.title} cover={sr.cover} hue={sr.hue} kind={sr.kind} width={36} />
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{
                     fontFamily: "Geist, sans-serif", fontSize: 12.5, fontWeight: 500,
@@ -187,49 +333,7 @@ function V3FileBrowser({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQ
               No series in library yet.
             </div>
           ) : null}
-          {series && (<div style={{ display: "flex", gap: 20, marginBottom: 24 }}>
-            <MediaCover title={series.title} hue={series.hue} kind={series.kind} width={120} />
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, letterSpacing: "0.14em", textTransform: "uppercase", color: v3.textMute, marginBottom: 8 }}>
-                Series · {series.kind}
-              </div>
-              <h2 style={{ fontFamily: "Geist, sans-serif", fontSize: 24, fontWeight: 600, letterSpacing: "-0.025em", margin: 0, marginBottom: 8 }}>
-                {series.title}
-              </h2>
-              <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 11, color: v3.textDim, marginBottom: 16 }}>
-                {series.episodes} episodes · {series.size} · updated {series.modified}
-              </div>
-              <div style={{ display: "flex", gap: 8 }}>
-                <button style={{
-                  background: v3.text, color: v3.bg, border: "none",
-                  padding: "8px 16px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 12.5, fontWeight: 600,
-                  display: "flex", alignItems: "center", gap: 6, cursor: "pointer",
-                }}>
-                  <Icon name="play" size={12} /> Resume
-                </button>
-                <button onClick={() => onOpenSeries({
-                  id: series.id, title: series.title, kind: series.kind || "series",
-                  hue: series.hue, langs: series.langs || ["de-dub", "en-sub", "de-sub"],
-                  hosters: series.hosters || ["VOE", "Vidoza"], match: 1,
-                  url: series.url || series.series_url || "",
-                  site: series.site || "", year: series.year || "",
-                })} style={{
-                  background: "transparent", border: `1px solid ${v3.borderSoft}`, color: v3.textDim,
-                  padding: "8px 14px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 12.5,
-                  display: "flex", alignItems: "center", gap: 6, cursor: "pointer",
-                }}>
-                  <Icon name="download" size={12} /> Find more episodes
-                </button>
-                <button style={{
-                  background: "transparent", border: `1px solid ${v3.borderSoft}`, color: v3.textDim,
-                  padding: "8px 14px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 12.5,
-                  display: "flex", alignItems: "center", gap: 6, cursor: "pointer",
-                }}>
-                  <Icon name="star" size={12} /> Subscribe
-                </button>
-              </div>
-            </div>
-          </div>)}
+          {series && <LibrarySeriesHeader series={series} episodes={episodes} onOpenSeries={onOpenSeries} />}
 
           {/* Episodes table */}
           <div style={{
@@ -250,35 +354,7 @@ function V3FileBrowser({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQ
               <span style={{ textAlign: "right" }}>Actions</span>
             </div>
             {episodes.map(ep => (
-              <div key={ep.n} style={{
-                display: "grid", gridTemplateColumns: "48px 1fr 90px 90px 130px 80px",
-                alignItems: "center", padding: "10px 16px",
-                borderBottom: `1px solid ${v3.borderSoft}40`,
-                fontFamily: "Geist, sans-serif", fontSize: 12.5, color: v3.text,
-              }}>
-                <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10.5, color: v3.textMute }}>
-                  E{String(ep.n).padStart(2, "0")}
-                </span>
-                <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                  {ep.title}
-                  {ep.watched && (
-                    <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 9, color: v3.textMute, textTransform: "uppercase", letterSpacing: "0.08em" }}>
-                      watched
-                    </span>
-                  )}
-                </span>
-                <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 11, color: v3.textDim }}>{ep.runtime}</span>
-                <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 11, color: v3.textDim }}>{ep.size}</span>
-                <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 11, color: v3.textMute }}>{ep.modified}</span>
-                <span style={{ display: "flex", justifyContent: "flex-end", gap: 4 }}>
-                  <button style={{ background: "transparent", border: "none", color: v3.textDim, cursor: "pointer", padding: 4 }}>
-                    <Icon name="play" size={12} />
-                  </button>
-                  <button style={{ background: "transparent", border: "none", color: v3.textDim, cursor: "pointer", padding: 4 }}>
-                    <Icon name="more" size={12} />
-                  </button>
-                </span>
-              </div>
+              <EpisodeRow key={ep.n} ep={ep} onDelete={path => setEpisodes(prev => prev.filter(e => e.path !== path))} />
             ))}
           </div>
         </div>
@@ -326,7 +402,8 @@ function V3Subscriptions({ onNavigate = () => {}, onOpenSeries = () => {}, onOpe
 
   const openSub = (s) => onOpenSeries({
     id: s.id, title: s.title, kind: s.kind || "series", site: s.site,
-    hue: s.hue, year: s.year || "", langs: s.langs || ["de-dub", "en-sub", "de-sub"],
+    cover: s.cover, hue: s.hue, year: s.year || "",
+    langs: s.langs || ["de-dub", "en-sub", "de-sub"],
     hosters: s.hosters || ["VOE", "Vidoza"], match: 1,
     url: s.series_url || s.url || "",
     isSubscribed: true, subId: s.id, auto: s.auto, notify: s.notify,
@@ -400,7 +477,7 @@ function V3Subscriptions({ onNavigate = () => {}, onOpenSeries = () => {}, onOpe
               transition: "background 0.12s",
             }} onMouseEnter={e => e.currentTarget.style.background = v3.bgInset}
                onMouseLeave={e => e.currentTarget.style.background = "transparent"}>
-              <MediaCover title={s.title} hue={s.hue} kind={s.kind} width={50} />
+              <MediaCover title={s.title} cover={s.cover} hue={s.hue} kind={s.kind} width={50} />
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontFamily: "Geist, sans-serif", fontSize: 14, fontWeight: 600, color: v3.text }}>
                   {s.title}
@@ -441,10 +518,10 @@ function V3Subscriptions({ onNavigate = () => {}, onOpenSeries = () => {}, onOpe
 
               <div style={{ width: 110, textAlign: "right" }}>
                 <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 9.5, color: v3.textMute, textTransform: "uppercase", letterSpacing: "0.08em" }}>
-                  Next check
+                  Last check
                 </div>
                 <div style={{ fontFamily: "Geist, sans-serif", fontSize: 12, color: v3.text, marginTop: 2 }}>
-                  {s.next}
+                  {s.lastChecked || "—"}
                 </div>
               </div>
 

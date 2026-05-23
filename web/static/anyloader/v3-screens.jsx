@@ -272,7 +272,19 @@ function V3DownloadModal({ series, onClose = () => {} }) {
   const [subscribing, setSubscribing] = React.useState(false);
   const [auto, setAuto]   = React.useState(s.auto   ?? false);
   const [notify, setNotify] = React.useState(s.notify ?? true);
+  const [isFav, setIsFav] = React.useState(() => window.favourites?.has(s.title) ?? false);
   const total = Object.values(sel).filter(Boolean).length;
+
+  React.useEffect(() => {
+    const handler = () => setIsFav(window.favourites?.has(s.title) ?? false);
+    window.addEventListener("al:favourites-changed", handler);
+    return () => window.removeEventListener("al:favourites-changed", handler);
+  }, [s.title]);
+
+  const toggleFav = () => {
+    if (isFav) window.favourites?.remove(s.title);
+    else window.favourites?.add(s);
+  };
 
   const onPatchSub = async (patch) => {
     const id = s.subId || s.id;
@@ -312,7 +324,7 @@ function V3DownloadModal({ series, onClose = () => {} }) {
     if (!eps.length) return;
     setDl(true);
     try {
-      await window.liveActions.startDownload(eps, s.title, lang);
+      await window.liveActions.startDownload(eps, s.title, lang, s.url || s.series_url || "", s.site || "");
       onClose();
     } catch (err) {
       console.warn("[modal] download:", err.message);
@@ -404,36 +416,41 @@ function V3DownloadModal({ series, onClose = () => {} }) {
               {s.title}
             </div>
 
-            {/* Language toggle */}
-            <div style={{ display: "flex", gap: 6, marginBottom: 14 }}>
-              {["de-dub", "en-sub", "de-sub"].map(l => {
-                const enabled = langs.includes(l);
+            {/* Language toggle — only available tracks */}
+            <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 14, flexWrap: "wrap" }}>
+              {langs.map(l => {
                 const active = lang === l;
                 return (
-                  <button key={l} disabled={!enabled} onClick={() => enabled && setLang(l)} style={{
+                  <button key={l} onClick={() => setLang(l)} style={{
                     background: active ? v3.text : "transparent",
-                    color: active ? v3.bg : (enabled ? v3.text : v3.textMute),
+                    color: active ? v3.bg : v3.text,
                     border: `1px solid ${active ? v3.text : v3.borderSoft}`,
                     padding: "6px 14px", borderRadius: 5,
                     fontFamily: "'Geist Mono', monospace", fontSize: 11, fontWeight: 600,
-                    letterSpacing: "0.06em", textTransform: "uppercase",
-                    opacity: enabled ? 1 : 0.4,
-                    cursor: enabled ? "pointer" : "not-allowed",
+                    letterSpacing: "0.06em", textTransform: "uppercase", cursor: "pointer",
                   }}>{l}</button>
                 );
               })}
-              <div style={{ width: 1, background: v3.borderSoft, margin: "0 6px" }}></div>
-              <div style={{ display: "flex", alignItems: "center", gap: 8, fontFamily: "'Geist Mono', monospace", fontSize: 10.5, color: v3.textDim }}>
-                <span>Preferred hoster:</span>
-                <span style={{ color: v3.text, padding: "2px 8px", border: `1px solid ${v3.borderSoft}`, borderRadius: 4 }}>
-                  {hosters[0] || "VOE"}
-                </span>
-              </div>
             </div>
 
-            <div style={{ fontFamily: "Geist, sans-serif", fontSize: 13, color: v3.textDim, lineHeight: 1.55, maxWidth: 560 }}>
-              {hosters.length} hoster{hosters.length === 1 ? "" : "s"} available · {langs.length} language track{langs.length === 1 ? "" : "s"}.
-              {match != null && <> Search relevance {Math.round(match * 100)}%.</>}
+            {/* Hosters + site */}
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              {site !== "—" && (
+                <span style={{
+                  fontFamily: "'Geist Mono', monospace", fontSize: 10, color: v3.textMute,
+                  padding: "3px 8px", border: `1px solid ${v3.borderSoft}`, borderRadius: 4,
+                  textTransform: "uppercase", letterSpacing: "0.06em",
+                }}>{site}</span>
+              )}
+              {hosters.length > 0 && (
+                <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, color: v3.textMute, margin: "0 2px" }}>·</span>
+              )}
+              {hosters.map(h => (
+                <span key={h} style={{
+                  fontFamily: "'Geist Mono', monospace", fontSize: 10, color: v3.textDim,
+                  padding: "3px 8px", border: `1px solid ${v3.borderSoft}`, borderRadius: 4,
+                }}>{h}</span>
+              ))}
             </div>
           </div>
 
@@ -594,6 +611,16 @@ function V3DownloadModal({ series, onClose = () => {} }) {
               <Icon name="star" size={13} /> {subscribing ? "Subscribing…" : "Subscribe"}
             </button>
           )}
+          <button onClick={toggleFav} style={{
+            background: isFav ? v3.text : "transparent",
+            border: `1px solid ${isFav ? v3.text : v3.borderSoft}`,
+            color: isFav ? v3.bg : v3.textDim,
+            padding: "8px 14px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 12.5,
+            cursor: "pointer", display: "flex", alignItems: "center", gap: 6,
+          }}>
+            <Icon name={isFav ? "bookmark-fill" : "bookmark"} size={13} />
+            {isFav ? "Favourited" : "Add to Favourites"}
+          </button>
           <button onClick={onClose} style={{
             background: "transparent", border: "none", color: v3.textDim,
             padding: "8px 14px", fontFamily: "Geist, sans-serif", fontSize: 12.5, cursor: "pointer",
