@@ -8,10 +8,11 @@ const LIBRARY = { series: [], movies: [], episodes: [] };
 const SUBSCRIPTIONS = [];
 
 const PREFS = {
-  general:    { downloadPath: "~/Downloads/AnyLoader", autoStart: true, animations: false },
-  downloads:  { chunks: 10, defaultLang: "de-dub", preferredHoster: "VOE", retries: 3 },
-  providers:  { aniworld: true, sto: true, movie4k: true, filmpalast: true },
-  appearance: { theme: "dark", density: "comfortable", accent: "moss" },
+  general:       { downloadPath: "~/Downloads/AnyLoader", autoStart: true, animations: false },
+  downloads:     { chunks: 10, defaultLang: "de-dub", preferredHoster: "VOE", retries: 3 },
+  subscriptions: { checkInterval: 6 },
+  providers:     { aniworld: true, sto: true, movie4k: true, filmpalast: true },
+  appearance:    { theme: "dark", density: "comfortable", accent: "moss" },
 };
 
 /* ---------------------------------------------------------------- */

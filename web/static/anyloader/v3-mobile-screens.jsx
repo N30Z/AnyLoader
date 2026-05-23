@@ -217,6 +217,26 @@ function V3MobileLibrary({ onNavigate = () => {}, onOpenSeries = () => {}, onOpe
 /* Mobile Subscriptions                                             */
 /* ---------------------------------------------------------------- */
 function V3MobileSubs({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQueue = () => {} }) {
+  const [checking, setChecking] = React.useState(false);
+  const [checkDone, setCheckDone] = React.useState(false);
+
+  const onCheckNow = async () => {
+    if (checking) return;
+    setChecking(true);
+    setCheckDone(false);
+    try {
+      await window.api.triggerSubscriptionCheck();
+      setCheckDone(true);
+      setTimeout(() => setCheckDone(false), 3000);
+    } catch (err) {
+      console.warn("[subs] check:", err.message);
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const interval = PREFS.subscriptions?.checkInterval ?? 6;
+
   return (
     <div style={{
       width: "100%", height: "100%", background: v3.bg, color: v3.text,
@@ -226,14 +246,17 @@ function V3MobileSubs({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQu
       <StatusBar color={v3.text} />
       <MobileHeader
         title="Subscriptions"
-        subtitle={`${SUBSCRIPTIONS.length} active · checked every 6h`}
+        subtitle={`${SUBSCRIPTIONS.length} active · every ${interval}h`}
         right={
-          <button style={{
-            background: "transparent", border: `1px solid ${v3.borderSoft}`, color: v3.textDim,
+          <button onClick={onCheckNow} disabled={checking} style={{
+            background: checkDone ? v3.active : "transparent",
+            border: `1px solid ${checkDone ? v3.active : v3.borderSoft}`,
+            color: checkDone ? "#fff" : v3.textDim,
             padding: "6px 10px", borderRadius: 999, fontFamily: "Geist, sans-serif", fontSize: 11,
-            cursor: "pointer", display: "flex", alignItems: "center", gap: 5,
+            cursor: checking ? "default" : "pointer", display: "flex", alignItems: "center", gap: 5,
+            opacity: checking ? 0.6 : 1,
           }}>
-            <Icon name="bell" size={11} /> Check
+            <Icon name="bell" size={11} /> {checkDone ? "Done!" : checking ? "Checking…" : "Check"}
           </button>
         }
       />
@@ -271,6 +294,7 @@ function V3MobileSubs({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQu
             hue: s.hue, year: s.year || "", langs: s.langs || ["de-dub", "en-sub", "de-sub"],
             hosters: s.hosters || ["VOE", "Vidoza"], match: 1,
             url: s.series_url || s.url || "",
+            isSubscribed: true, subId: s.id, auto: s.auto, notify: s.notify,
           })} style={{
             padding: "14px 0", borderBottom: `1px solid ${v3.borderSoft}`,
             display: "flex", alignItems: "center", gap: 12, cursor: "pointer",
@@ -334,6 +358,7 @@ function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
     animations: PREFS.general.animations ?? false,
     autoMobile: true,
   });
+  const [checkInterval, setCheckInterval] = React.useState(PREFS.subscriptions?.checkInterval ?? 6);
 
   React.useEffect(() => {
     if (!liveProviders) return;
@@ -436,6 +461,20 @@ function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
             onChange={v => { setGeneral(g => ({ ...g, animations: v })); save({ animations_enabled: v }); }} />
           <MobilePrefRowToggle label="Auto-redirect mobile" on={general.autoMobile}
             onChange={v => setGeneral(g => ({ ...g, autoMobile: v }))} />
+        </MobilePrefGroup>
+
+        <MobilePrefGroup label="Subscriptions">
+          <MobilePrefRowSegmented label="Check interval" value={String(checkInterval)} options={[
+            { k: "3",  l: "3h"  },
+            { k: "6",  l: "6h"  },
+            { k: "12", l: "12h" },
+            { k: "24", l: "24h" },
+          ]} onChange={k => {
+            const v = Number(k);
+            setCheckInterval(v);
+            PREFS.subscriptions = { ...PREFS.subscriptions, checkInterval: v };
+            save({ check_interval: v });
+          }} />
         </MobilePrefGroup>
 
         <MobilePrefGroup label={liveProviders ? `Providers · ${providers.length} loaded` : "Providers"}>
@@ -690,9 +729,18 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
   const [sel, setSel]             = React.useState({});
   const [openSeasons, setOpenSeasons] = React.useState({});
   const [downloading, setDl]      = React.useState(false);
-  const [subscribed, setSubscribed]   = React.useState(false);
+  const [subscribed, setSubscribed]   = React.useState(s.isSubscribed ?? false);
   const [subscribing, setSubscribing] = React.useState(false);
+  const [auto, setAuto]   = React.useState(s.auto   ?? false);
+  const [notify, setNotify] = React.useState(s.notify ?? true);
   const total = Object.values(sel).filter(Boolean).length;
+
+  const onPatchSub = async (patch) => {
+    const id = s.subId || s.id;
+    if (!id || !window.api?.updateSubscription) return;
+    try { await window.api.updateSubscription(id, patch); }
+    catch (err) { console.warn("[mobile sheet] updateSubscription:", err.message); }
+  };
 
   const onStartDownload = async () => {
     const eps = [];
@@ -938,17 +986,37 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
               ≈ {(total * 0.45).toFixed(1)} GB · ~{Math.max(1, Math.round(total * 1.8))} min
             </div>
           </div>
-          <button onClick={onSubscribe} disabled={subscribing || subscribed} style={{
-            background: subscribed ? v3.active : "transparent",
-            border: `1px solid ${subscribed ? v3.active : v3.borderSoft}`,
-            color: subscribed ? "#fff" : v3.textDim,
-            padding: "8px 12px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 12,
-            cursor: subscribing || subscribed ? "default" : "pointer",
-            display: "flex", alignItems: "center", gap: 5,
-            opacity: subscribing ? 0.6 : 1,
-          }}>
-            <Icon name="star" size={11} /> {subscribed ? "Subscribed" : subscribing ? "Subscribing…" : "Subscribe"}
-          </button>
+          {subscribed ? (
+            <div style={{ display: "flex", gap: 6 }}>
+              <button onClick={() => { const v = !auto; setAuto(v); onPatchSub({ auto_download: v }); }} style={{
+                background: auto ? v3.active : "transparent",
+                border: `1px solid ${auto ? v3.active : v3.borderSoft}`,
+                color: auto ? "#fff" : v3.textDim,
+                padding: "7px 10px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 11,
+                cursor: "pointer", display: "flex", alignItems: "center", gap: 4,
+              }}>
+                <Icon name="download" size={10} /> Auto
+              </button>
+              <button onClick={() => { const v = !notify; setNotify(v); onPatchSub({ notify: v }); }} style={{
+                background: notify ? v3.text : "transparent",
+                border: `1px solid ${notify ? v3.text : v3.borderSoft}`,
+                color: notify ? v3.bg : v3.textDim,
+                padding: "7px 10px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 11,
+                cursor: "pointer", display: "flex", alignItems: "center", gap: 4,
+              }}>
+                <Icon name="bell" size={10} /> Notify
+              </button>
+            </div>
+          ) : (
+            <button onClick={onSubscribe} disabled={subscribing} style={{
+              background: "transparent", border: `1px solid ${v3.borderSoft}`, color: v3.textDim,
+              padding: "8px 12px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 12,
+              cursor: subscribing ? "default" : "pointer",
+              display: "flex", alignItems: "center", gap: 5, opacity: subscribing ? 0.6 : 1,
+            }}>
+              <Icon name="star" size={11} /> {subscribing ? "Subscribing…" : "Subscribe"}
+            </button>
+          )}
         </div>
         <button onClick={onStartDownload} disabled={downloading || total === 0} style={{
           width: "100%", background: v3.text, color: v3.bg, border: "none",

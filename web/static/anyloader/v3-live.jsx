@@ -260,6 +260,9 @@ function LiveV3Preferences(props) {
       window.PREFS.appearance.theme = p.theme || window.PREFS.appearance.theme;
       window.PREFS.appearance.density = p.density || window.PREFS.appearance.density;
       window.PREFS.appearance.accent  = p.accent  || window.PREFS.appearance.accent;
+      if (p.check_interval) {
+        window.PREFS.subscriptions = { ...window.PREFS.subscriptions, checkInterval: p.check_interval };
+      }
       if (p.providers && typeof p.providers === "object") {
         window.PREFS.providers = { ...window.PREFS.providers, ...p.providers };
       }
@@ -434,6 +437,9 @@ function LiveV3MobilePrefs(props) {
       window.PREFS.appearance.theme = p.theme || window.PREFS.appearance.theme;
       window.PREFS.appearance.density = p.density || window.PREFS.appearance.density;
       window.PREFS.appearance.accent  = p.accent  || window.PREFS.appearance.accent;
+      if (p.check_interval) {
+        window.PREFS.subscriptions = { ...window.PREFS.subscriptions, checkInterval: p.check_interval };
+      }
       if (p.providers && typeof p.providers === "object") {
         window.PREFS.providers = { ...window.PREFS.providers, ...p.providers };
       }
