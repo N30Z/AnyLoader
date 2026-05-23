@@ -807,34 +807,39 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
     window.api.episodes(url)
       .then(data => {
         if (cancelled) return;
+        const _mapEp = ep => ({
+          n:       ep.episode || ep.n || ep.number || 0,
+          title:   ep.title   || ep.name || "—",
+          runtime: ep.runtime || ep.duration || "",
+          dl:      !!(ep.downloaded || ep.on_disk || ep.local),
+          watched: !!ep.watched,
+          url:     ep.url || ep.link || "",
+        });
         let parsed = [];
         if (Array.isArray(data?.seasons)) {
           parsed = data.seasons.map(sea => ({
             n: sea.n || sea.season || 1,
             year: sea.year || "",
-            episodes: (sea.episodes || []).map(ep => ({
-              n: ep.n || ep.episode || ep.number || 0,
-              title: ep.title || ep.name || "—",
-              runtime: ep.runtime || ep.duration || "",
-              dl: !!(ep.downloaded || ep.on_disk),
-            })),
+            episodes: (sea.episodes || []).map(_mapEp),
           }));
+        } else if (data?.episodes && !Array.isArray(data.episodes) && typeof data.episodes === "object") {
+          // Shape: { "1": [{episode, season, title, …}], "2": […] }
+          parsed = Object.entries(data.episodes)
+            .map(([sKey, eps]) => ({
+              n: parseInt(sKey, 10),
+              year: "",
+              episodes: (eps || []).map(_mapEp),
+            }))
+            .sort((a, b) => a.n - b.n);
         } else if (Array.isArray(data?.episodes)) {
           const by = {};
           data.episodes.forEach(ep => {
             const sn = ep.season || ep.s || 1;
-            (by[sn] = by[sn] || { n: sn, year: "", episodes: [] }).episodes.push({
-              n: ep.episode || ep.n || ep.number || 0,
-              title: ep.title || ep.name || "—",
-              runtime: ep.runtime || ep.duration || "",
-              dl: !!(ep.downloaded || ep.on_disk),
-            });
+            (by[sn] = by[sn] || { n: sn, year: ep.year || "", episodes: [] }).episodes.push(_mapEp(ep));
           });
           parsed = Object.values(by);
         }
-        if (parsed.length) {
-          setOpenSeasons({ [parsed[0].n]: true });
-        }
+        if (parsed.length) setOpenSeasons({ [parsed[0].n]: true });
         setLiveSeasons(parsed);
         setEpStatus({ loading: false, error: null });
       })
