@@ -638,7 +638,10 @@ function MobilePrefRowSwatches({ label, value, onChange }) {
 /* ---------------------------------------------------------------- */
 /* Mobile Search                                                    */
 /* ---------------------------------------------------------------- */
-function V3MobileSearch({ query = "frieren", onNavigate = () => {}, onOpenSeries = () => {} }) {
+function V3MobileSearch({ query = "", onNavigate = () => {}, onOpenSeries = () => {}, onSearch = () => {} }) {
+  const [inputVal, setInputVal] = React.useState(query);
+  React.useEffect(() => { setInputVal(query); }, [query]);
+  const doSearch = () => { if (inputVal.trim()) onSearch(inputVal.trim()); };
   return (
     <div style={{
       width: "100%", height: "100%", background: v3.bg, color: v3.text,
@@ -660,11 +663,18 @@ function V3MobileSearch({ query = "frieren", onNavigate = () => {}, onOpenSeries
         }}>
           <Icon name="search" size={14} style={{ color: v3.textMute }} />
           <input
-            defaultValue={query}
+            value={inputVal}
             autoFocus
             placeholder="Search or paste URL…"
+            onChange={e => setInputVal(e.target.value)}
+            onKeyDown={e => { if (e.key === "Enter") doSearch(); }}
             style={{ flex: 1, background: "transparent", border: "none", outline: "none", color: v3.text, fontFamily: "Geist, sans-serif", fontSize: 14 }}
           />
+          {inputVal.trim() && (
+            <button onClick={doSearch} style={{ background: "none", border: "none", color: v3.textDim, padding: 0, cursor: "pointer", display: "flex" }}>
+              <Icon name="chevron-right" size={16} />
+            </button>
+          )}
         </div>
       </div>
 

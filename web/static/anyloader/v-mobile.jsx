@@ -4,6 +4,7 @@
 
 /* ---------- Shared mobile chrome ---------- */
 function StatusBar({ color = "#000", time = "9:41" }) {
+  if (window.__ANYLOADER_LIVE__) return null;
   return (
     <div style={{
       height: 44, display: "flex", alignItems: "center", justifyContent: "space-between",
@@ -35,6 +36,7 @@ function StatusBar({ color = "#000", time = "9:41" }) {
 }
 
 function HomeIndicator({ color = "rgba(255,255,255,0.5)" }) {
+  if (window.__ANYLOADER_LIVE__) return null;
   return (
     <div style={{ height: 34, display: "flex", alignItems: "flex-end", justifyContent: "center", paddingBottom: 8, flexShrink: 0 }}>
       <div style={{ width: 134, height: 5, background: color, borderRadius: 3 }}></div>
@@ -359,7 +361,7 @@ function V2MobileHomePage() {
 /* ======================================================== */
 /* V3 mobile — Editorial Hero / near-mono / floating pill    */
 /* ======================================================== */
-function V3MobileHomePage({ onNavigate = () => {}, onOpenSeries = () => {} }) {
+function V3MobileHomePage({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQueue = () => {} }) {
   const featured = SAMPLE_TITLES.anime[0] || null;
 
   return (
@@ -530,7 +532,7 @@ function V3MobileHomePage({ onNavigate = () => {}, onOpenSeries = () => {} }) {
       </div>
 
       {/* Queue pill */}
-      <MobileQueuePill onClick={() => onNavigate("queue")} />
+      <MobileQueuePill onClick={onOpenQueue} />
 
       {/* Bottom nav */}
       <MobileBottomNav active="home" onNavigate={onNavigate} />

@@ -83,6 +83,8 @@ try {
   }
 } catch (e) { console.warn("bootstrap prefs hydration failed:", e); }
 
+window.__ANYLOADER_LIVE__ = true;
+
 function App() {
   const [screen, setScreen]     = React.useState("home");
   const [query, setQuery]       = React.useState("");
@@ -127,7 +129,7 @@ function App() {
 
   const screens = isMobile ? {
     home:   <LiveV3MobileHomePage onNavigate={onNavigate} onOpenSeries={onOpenSeries} onOpenQueue={onOpenQueue} />,
-    search: <LiveV3MobileSearch   query={query} onNavigate={onNavigate} onOpenSeries={onOpenSeries} />,
+    search: <LiveV3MobileSearch   query={query} onNavigate={onNavigate} onOpenSeries={onOpenSeries} onSearch={onSearch} />,
     files:  <LiveV3MobileLibrary  onNavigate={onNavigate} onOpenSeries={onOpenSeries} onOpenQueue={onOpenQueue} />,
     subs:   <LiveV3MobileSubs     onNavigate={onNavigate} onOpenSeries={onOpenSeries} onOpenQueue={onOpenQueue} />,
     prefs:  <LiveV3MobilePrefs    onNavigate={onNavigate} onOpenQueue={onOpenQueue} />,
@@ -139,19 +141,29 @@ function App() {
     prefs:  <LiveV3Preferences    onNavigate={onNavigate} onOpenQueue={onOpenQueue} />,
   };
 
+  if (isMobile) {
+    return (
+      <div style={{
+        width: "100vw", height: "100dvh", overflow: "hidden",
+        position: "relative", background: v3.bg, color: v3.text,
+        fontFamily: "Geist, sans-serif",
+      }}>
+        {screens[screen] || screens.home}
+        {modalItem && !isMovie(modalItem) && <V3MobileDownloadSheet series={modalItem} onClose={() => setModal(null)} />}
+        {modalItem &&  isMovie(modalItem) && <V3MobileMovieSheet    series={modalItem} onClose={() => setModal(null)} />}
+        {showQueue && <LiveV3MobileQueue onClose={() => setQueue(false)} />}
+      </div>
+    );
+  }
+
   return (
     <div id="stage-wrap">
       <div id="stage" style={{ transform: `scale(${scale})` }}>
         <div style={{ position: "relative", width: W, height: H }}>
           {screens[screen]}
-          {/* Download modal — series gets episode tree, movies get simplified modal */}
-          {modalItem && !isMobile && !isMovie(modalItem) && <V3DownloadModal series={modalItem} onClose={() => setModal(null)} />}
-          {modalItem && !isMobile &&  isMovie(modalItem) && <V3MovieModal    series={modalItem} onClose={() => setModal(null)} />}
-          {modalItem &&  isMobile && !isMovie(modalItem) && <V3MobileDownloadSheet series={modalItem} onClose={() => setModal(null)} />}
-          {modalItem &&  isMobile &&  isMovie(modalItem) && <V3MobileMovieSheet    series={modalItem} onClose={() => setModal(null)} />}
-          {/* Live queue modal */}
-          {showQueue && !isMobile && <LiveV3Queue       onClose={() => setQueue(false)} />}
-          {showQueue &&  isMobile && <LiveV3MobileQueue onClose={() => setQueue(false)} />}
+          {modalItem && !isMovie(modalItem) && <V3DownloadModal series={modalItem} onClose={() => setModal(null)} />}
+          {modalItem &&  isMovie(modalItem) && <V3MovieModal    series={modalItem} onClose={() => setModal(null)} />}
+          {showQueue && <LiveV3Queue onClose={() => setQueue(false)} />}
         </div>
       </div>
     </div>
