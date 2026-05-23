@@ -703,22 +703,22 @@ function V3MobileSearch({ query = "", liveResults = null, onNavigate = () => {},
         {results.length} matches · 4 providers
       </div>
 
-      {/* Grid */}
+      {/* Grid — 3 × 100 px cards, same density as homepage carousels */}
       <div style={{ flex: 1, overflow: "auto", padding: "0 20px 130px" }}>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "14px 10px" }}>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: "14px 10px" }}>
           {results.map(it => (
-            <div key={it.id} onClick={() => onOpenSeries(it)} style={{ cursor: "pointer" }}>
+            <div key={it.id} onClick={() => onOpenSeries(it)} style={{ cursor: "pointer", width: 100, flexShrink: 0 }}>
               <div style={{ position: "relative" }}>
-                <MediaCover title={it.title} cover={it.cover} hue={it.hue} kind={it.kind} />
+                <MediaCover title={it.title} cover={it.cover} hue={it.hue} kind={it.kind} width="100%" aspect="2/3" />
                 <div style={{
-                  position: "absolute", left: 6, right: 6, bottom: 6, height: 2,
+                  position: "absolute", left: 4, right: 4, bottom: 4, height: 2,
                   background: "rgba(0,0,0,0.4)", borderRadius: 1, overflow: "hidden",
                 }}>
                   <div style={{ width: `${it.match * 100}%`, height: "100%", background: v3.text }}></div>
                 </div>
               </div>
               <div style={{
-                fontFamily: "Geist, sans-serif", fontWeight: 500, fontSize: 11.5, color: v3.text,
+                fontFamily: "Geist, sans-serif", fontWeight: 500, fontSize: 11, color: v3.text,
                 marginTop: 6, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
               }}>{it.title}</div>
               <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 9, color: v3.textMute, marginTop: 1 }}>
@@ -917,17 +917,21 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
 
       {/* Episode tree */}
       <div style={{ flex: 1, overflow: "auto", padding: "8px 0 110px" }}>
-        {seasons.length === 0 ? (
-          <div style={{ padding: "48px 20px", textAlign: "center", fontFamily: "Geist, sans-serif", fontSize: 13, color: v3.textMute, lineHeight: 1.6 }}>
-            {epStatus.loading
-              ? "Fetching episodes…"
-              : epStatus.error
-                ? `Couldn't load episodes (${epStatus.error}).`
-                : url
-                  ? "No episodes found."
-                  : "Episode list will appear once resolved."}
+        {epStatus.loading && (
+          <div style={{ padding: "48px 20px", textAlign: "center", fontFamily: "Geist, sans-serif", fontSize: 13, color: v3.textMute }}>
+            Fetching episodes…
           </div>
-        ) : seasons.map(season => (
+        )}
+        {!epStatus.loading && seasons.length === 0 && (
+          <div style={{ padding: "48px 20px", textAlign: "center", fontFamily: "Geist, sans-serif", fontSize: 13, color: v3.textMute, lineHeight: 1.6 }}>
+            {epStatus.error
+              ? `Couldn't load episodes: ${epStatus.error}`
+              : url
+                ? "No episodes found for this title."
+                : "No URL — select from search results to load episodes."}
+          </div>
+        )}
+        {!epStatus.loading && seasons.map(season => (
           <div key={season.n}>
             <button onClick={() => setOpenSeasons(o => ({ ...o, [season.n]: !o[season.n] }))} style={{
               width: "100%", display: "flex", alignItems: "center", gap: 10,
