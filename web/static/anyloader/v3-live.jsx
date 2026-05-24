@@ -130,47 +130,134 @@ function LiveV3HomePage(props) {
   );
 }
 
+let _cachedProviders = null;
+async function _getProviders() {
+  if (_cachedProviders) return _cachedProviders;
+  try {
+    const p = await api.providers();
+    _cachedProviders = p && p.length ? p : ["aniworld.to", "s.to", "movie4k.sx"];
+  } catch {
+    _cachedProviders = ["aniworld.to", "s.to", "movie4k.sx"];
+  }
+  return _cachedProviders;
+}
+
 function LiveV3SearchResults({ query, ...props }) {
-  const [results, setResults] = React.useState(null);
-  const [status, setStatus] = React.useState({ loading: true, error: null });
+  // [{ site, done, count, error }]
+  const [siteProgress, setSiteProgress] = React.useState([]);
+  const [loading, setLoading] = React.useState(true);
+  const [resultKey, setResultKey] = React.useState(0);
 
   React.useEffect(() => {
+    if (!query) return;
     let cancelled = false;
-    setStatus({ loading: true, error: null });
-    api.search(query)
-      .then(rs => {
+
+    setLoading(true);
+    setSiteProgress([]);
+    window.SEARCH_RESULTS = [];
+
+    _getProviders().then(sites => {
+      if (cancelled) return;
+      setSiteProgress(sites.map(s => ({ site: s, done: false, count: 0, error: false })));
+
+      const allItems = [];
+      const promises = sites.map(site =>
+        api.search(query, [site])
+          .then(rs => {
+            if (cancelled) return;
+            const items = (rs || []).map((r, i) => {
+              const item = _toItem(r, r.type || "series");
+              item.id = item.id || `live-${site}-${i}`;
+              if (r.sources && r.sources.length) {
+                item.site = r.sources.map(s => s.site).join(", ");
+              }
+              return item;
+            });
+            allItems.push(...items);
+            setSiteProgress(prev =>
+              prev.map(p => p.site === site ? { ...p, done: true, count: items.length } : p)
+            );
+          })
+          .catch(() => {
+            if (cancelled) return;
+            setSiteProgress(prev =>
+              prev.map(p => p.site === site ? { ...p, done: true, count: 0, error: true } : p)
+            );
+          })
+      );
+
+      Promise.all(promises).then(() => {
         if (cancelled) return;
-        // flatten merged results - each can carry .sources
-        const items = (rs || []).map((r, i) => {
-          const item = _toItem(r, r.type || "series");
-          item.id = item.id || `live-${i}`;
-          // collect sites from sources for badge
-          if (r.sources && r.sources.length) {
-            item.site = r.sources.map(s => s.site).join(", ");
-          }
-          return item;
-        });
-        if (items.length) {
-          window.SEARCH_RESULTS = items;
-        }
-        setResults(items);
-        setStatus({ loading: false, error: null });
-      })
-      .catch(err => {
-        if (cancelled) return;
-        console.warn("[live] search:", err.message);
-        setStatus({ loading: false, error: err.message });
+        window.SEARCH_RESULTS = allItems;
+        setLoading(false);
+        setResultKey(k => k + 1);
       });
+    });
+
     return () => { cancelled = true; };
   }, [query]);
 
-  return (
-    <React.Fragment>
-      <V3SearchResults key={`${query}-${results ? "live" : "mock"}`} query={query} {...props} />
-      {status.loading && <LiveBadge label={`Searching "${query}"…`} />}
-      {status.error   && <LiveBadge label="Mock data (backend offline)" tone="warn" />}
-    </React.Fragment>
-  );
+  if (loading) {
+    const searched = siteProgress.filter(p => p.done).length;
+    const total = siteProgress.length;
+    return (
+      <div style={{
+        width: "100%", height: "100%", background: v3.bg, color: v3.text,
+        fontFamily: "Geist, sans-serif", display: "flex", flexDirection: "column",
+        overflow: "hidden",
+      }}>
+        <V3Nav active="home" query={query} onNavigate={props.onNavigate} onSearch={props.onSearch} />
+        <div style={{
+          flex: 1, display: "flex", flexDirection: "column",
+          alignItems: "center", justifyContent: "center", gap: 20,
+        }}>
+          <style>{`@keyframes v3spin { to { transform: rotate(360deg); } }`}</style>
+          <div style={{
+            width: 32, height: 32, borderRadius: "50%",
+            border: `3px solid ${v3.border}`,
+            borderTop: `3px solid ${v3.active}`,
+            animation: "v3spin 0.8s linear infinite",
+          }} />
+          <div style={{
+            fontFamily: "'Geist Mono', monospace", fontSize: 11,
+            color: v3.textDim, letterSpacing: "0.05em", textTransform: "uppercase",
+          }}>
+            {total > 0 ? `Searched ${searched} / ${total} sites` : `Searching…`}
+          </div>
+          {siteProgress.length > 0 && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 8, minWidth: 220 }}>
+              {siteProgress.map(p => (
+                <div key={p.site} style={{
+                  display: "flex", alignItems: "center", gap: 10,
+                  fontFamily: "'Geist Mono', monospace", fontSize: 11,
+                  color: p.done ? v3.textDim : v3.textMute,
+                  transition: "color 0.2s",
+                }}>
+                  <span style={{
+                    width: 5, height: 5, borderRadius: "50%", flexShrink: 0,
+                    background: p.done ? (p.error ? "oklch(0.65 0.16 30)" : v3.active) : v3.border,
+                    transition: "background 0.2s",
+                  }} />
+                  <span style={{ flex: 1 }}>{p.site}</span>
+                  {p.done && !p.error && (
+                    <span style={{ color: v3.textMute }}>{p.count} result{p.count !== 1 ? "s" : ""}</span>
+                  )}
+                  {p.done && p.error && (
+                    <span style={{ color: "oklch(0.65 0.16 30)" }}>error</span>
+                  )}
+                  {!p.done && (
+                    <span style={{ color: v3.border }}>—</span>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return <V3SearchResults key={`${query}-${resultKey}`} query={query} {...props} />;
 }
 
 function LiveV3FileBrowser(props) {
@@ -338,34 +425,131 @@ function LiveV3MobileHomePage(props) {
 }
 
 function LiveV3MobileSearch({ query, ...props }) {
+  const [siteProgress, setSiteProgress] = React.useState([]);
+  const [loading, setLoading] = React.useState(false);
   const [liveResults, setLiveResults] = React.useState(null);
-  const [status, setStatus] = React.useState({ loading: false, error: null });
+
   React.useEffect(() => {
     if (!query || !query.trim()) return;
     let cancelled = false;
-    setStatus({ loading: true, error: null });
-    api.search(query)
-      .then(rs => {
+
+    setLoading(true);
+    setSiteProgress([]);
+    setLiveResults([]);
+
+    _getProviders().then(sites => {
+      if (cancelled) return;
+      setSiteProgress(sites.map(s => ({ site: s, done: false, count: 0, error: false })));
+
+      const allItems = [];
+      const promises = sites.map(site =>
+        api.search(query, [site])
+          .then(rs => {
+            if (cancelled) return;
+            const items = (rs || []).map((r, i) => {
+              const it = _toItem(r, r.type || "series");
+              it.id = it.id || `live-${site}-${i}`;
+              return it;
+            });
+            allItems.push(...items);
+            setSiteProgress(prev =>
+              prev.map(p => p.site === site ? { ...p, done: true, count: items.length } : p)
+            );
+          })
+          .catch(() => {
+            if (cancelled) return;
+            setSiteProgress(prev =>
+              prev.map(p => p.site === site ? { ...p, done: true, count: 0, error: true } : p)
+            );
+          })
+      );
+
+      Promise.all(promises).then(() => {
         if (cancelled) return;
-        const items = (rs || []).map((r, i) => {
-          const it = _toItem(r, r.type || "series");
-          it.id = it.id || `live-${i}`;
-          return it;
-        });
-        if (items.length) window.SEARCH_RESULTS = items;
-        setLiveResults(items.length ? items : null);
-        setStatus({ loading: false, error: null });
-      })
-      .catch(err => { if (!cancelled) setStatus({ loading: false, error: err.message }); });
+        if (allItems.length) window.SEARCH_RESULTS = allItems;
+        setLiveResults(allItems.length ? allItems : null);
+        setLoading(false);
+      });
+    });
+
     return () => { cancelled = true; };
   }, [query]);
-  return (
-    <React.Fragment>
-      <V3MobileSearch query={query} liveResults={liveResults} {...props} />
-      {status.loading && <LiveBadge label={`Searching…`} />}
-      {status.error   && <LiveBadge label="Mock data" tone="warn" />}
-    </React.Fragment>
-  );
+
+  if (loading) {
+    const searched = siteProgress.filter(p => p.done).length;
+    const total = siteProgress.length;
+    return (
+      <div style={{
+        width: "100%", height: "100%", background: v3.bg, color: v3.text,
+        fontFamily: "Geist, sans-serif", display: "flex", flexDirection: "column",
+        overflow: "hidden", position: "relative",
+      }}>
+        <StatusBar color={v3.text} />
+        <div style={{ padding: "4px 12px 12px", flexShrink: 0, display: "flex", alignItems: "center", gap: 8 }}>
+          <button onClick={() => props.onNavigate && props.onNavigate("home")} style={{
+            background: "transparent", border: "none", color: v3.textDim, padding: 6, cursor: "pointer",
+          }}>
+            <Icon name="chevron-right" size={18} style={{ transform: "rotate(180deg)" }} />
+          </button>
+          <div style={{
+            flex: 1, display: "flex", alignItems: "center", gap: 9,
+            background: v3.bgRaised, border: `1px solid ${v3.border}`, borderRadius: 10, padding: "9px 12px",
+          }}>
+            <Icon name="search" size={14} style={{ color: v3.textMute }} />
+            <span style={{ flex: 1, color: v3.textDim, fontFamily: "Geist, sans-serif", fontSize: 14 }}>{query}</span>
+          </div>
+        </div>
+        <div style={{
+          flex: 1, display: "flex", flexDirection: "column",
+          alignItems: "center", justifyContent: "center", gap: 20,
+        }}>
+          <style>{`@keyframes v3spin { to { transform: rotate(360deg); } }`}</style>
+          <div style={{
+            width: 28, height: 28, borderRadius: "50%",
+            border: `3px solid ${v3.border}`,
+            borderTop: `3px solid ${v3.active}`,
+            animation: "v3spin 0.8s linear infinite",
+          }} />
+          <div style={{
+            fontFamily: "'Geist Mono', monospace", fontSize: 10,
+            color: v3.textDim, letterSpacing: "0.05em", textTransform: "uppercase",
+          }}>
+            {total > 0 ? `Searched ${searched} / ${total} sites` : `Searching…`}
+          </div>
+          {siteProgress.length > 0 && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 8, minWidth: 200 }}>
+              {siteProgress.map(p => (
+                <div key={p.site} style={{
+                  display: "flex", alignItems: "center", gap: 10,
+                  fontFamily: "'Geist Mono', monospace", fontSize: 10,
+                  color: p.done ? v3.textDim : v3.textMute,
+                  transition: "color 0.2s",
+                }}>
+                  <span style={{
+                    width: 5, height: 5, borderRadius: "50%", flexShrink: 0,
+                    background: p.done ? (p.error ? "oklch(0.65 0.16 30)" : v3.active) : v3.border,
+                    transition: "background 0.2s",
+                  }} />
+                  <span style={{ flex: 1 }}>{p.site}</span>
+                  {p.done && !p.error && (
+                    <span style={{ color: v3.textMute }}>{p.count} result{p.count !== 1 ? "s" : ""}</span>
+                  )}
+                  {p.done && p.error && (
+                    <span style={{ color: "oklch(0.65 0.16 30)" }}>error</span>
+                  )}
+                  {!p.done && (
+                    <span style={{ color: v3.border }}>—</span>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return <V3MobileSearch query={query} liveResults={liveResults} {...props} />;
 }
 
 function LiveV3MobileLibrary(props) {
