@@ -1979,8 +1979,9 @@ return response.json();
                 if (data.success && data.queue) {
                     const activeItems = data.queue.active || [];
                     const completedItems = data.queue.completed || [];
+                    const pendingItems = data.queue.queued || [];
 
-                    if (activeItems.length > 0 || completedItems.length > 0) {
+                    if (activeItems.length > 0 || completedItems.length > 0 || pendingItems.length > 0) {
                         // There are downloads to show, start tracking
                         startQueueTracking();
                     }
@@ -1998,7 +1999,8 @@ return response.json();
                 if (data.success && data.queue) {
                     const activeItems = data.queue.active || [];
                     const completedItems = data.queue.completed || [];
-                    const { queued, active } = splitQueueItems(activeItems);
+                    const { queued: queuedFromActive, active } = splitQueueItems(activeItems);
+                    const queued = [...(data.queue.queued || []), ...queuedFromActive];
                     const successItems = completedItems.filter(i => i.status === 'completed');
                     const failedItems = completedItems.filter(i => i.status === 'error' || i.status === 'failed' || i.status === 'cancelled');
                     const pendingCount = queued.length + active.length;
@@ -2118,11 +2120,13 @@ return response.json();
                 if (!data.success || !data.queue) return;
 
                 const activeItems = data.queue.active || [];
-                const { active } = splitQueueItems(activeItems);
-                if (active.length === 0) return;
+                const pendingItems = data.queue.queued || [];
+                const { queued: queuedFromActive, active } = splitQueueItems(activeItems);
+                const allVisible = [...pendingItems, ...queuedFromActive, ...active];
+                if (allVisible.length === 0) return;
 
                 // Take the last 3 items
-                const items = active.slice(-3);
+                const items = allVisible.slice(-3);
 
                 const popup = document.createElement('div');
                 popup.id = 'queue-mini-popup';
