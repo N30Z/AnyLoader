@@ -1774,18 +1774,21 @@ body[data-theme="dark"] .results-section {
 }
 
 .active-downloads,
-.completed-downloads {
+.completed-downloads,
+.failed-downloads {
     margin-bottom: 1rem;
 }
 
 .active-downloads:last-child,
-.completed-downloads:last-child {
+.completed-downloads:last-child,
+.failed-downloads:last-child {
     margin-bottom: 0;
 }
 
 .queued-downloads h4,
 .active-downloads h4,
-.completed-downloads h4 {
+.completed-downloads h4,
+.failed-downloads h4 {
     color: var(--text-secondary);
     margin-bottom: 0.75rem;
     font-size: 0.95rem;
@@ -1806,6 +1809,10 @@ body[data-theme="dark"] .results-section {
 
 .completed-downloads h4 i {
     color: #4299e1;
+}
+
+.failed-downloads h4 i {
+    color: #f56565;
 }
 
 .queue-list {
@@ -1908,7 +1915,8 @@ body[data-theme="dark"] .results-section {
     color: #4299e1;
 }
 
-.queue-item-status.failed {
+.queue-item-status.failed,
+.queue-item-status.error {
     background: rgba(245, 101, 101, 0.2);
     color: #f56565;
 }
@@ -5523,6 +5531,13 @@ body[data-theme="dark"] .episode-progress-text {
 
 .download-badge.completed {
     background: #48bb78;
+    min-width: 18px;
+    padding: 0;
+    font-size: 0.6rem;
+}
+
+.download-badge.failed {
+    background: #f56565;
     min-width: 18px;
     padding: 0;
     font-size: 0.6rem;
