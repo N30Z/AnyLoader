@@ -417,6 +417,10 @@ def register_routes(app) -> None:
     def preferences():
         return render_template("preferences.html", preferences=_load_prefs())
 
+    @app.route("/offline")
+    def offline():
+        return render_template("offline.html")
+
     # ── API: info ─────────────────────────────────────────────────────────────
 
     @app.route("/api/info")

@@ -1,12 +1,10 @@
 // AnyLoader Service Worker — app-shell caching strategy
-// NOTE: The Flask backend must send the response header
-//   Service-Worker-Allowed: /
-// for requests to /static/js/sw.js so this SW can control the full app scope.
 
-const CACHE = 'anyloader-shell-v1';
+const CACHE = 'anyloader-shell-v2';
 
 const SHELL = [
   '/',
+  '/offline',
   '/static/css/style.css',
   '/static/js/app.js',
   '/static/manifest.json',
@@ -42,12 +40,11 @@ self.addEventListener('fetch', event => {
   // Never intercept cross-origin requests
   if (url.origin !== self.location.origin) return;
 
-  // Navigation requests (HTML pages): network-first, fall back to cached shell
+  // Navigation requests (HTML pages): network-first, fall back to /offline page
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request)
         .then(response => {
-          // Opportunistically update the cache
           if (response.ok) {
             const clone = response.clone();
             caches.open(CACHE).then(cache => cache.put(request, clone));
@@ -55,7 +52,8 @@ self.addEventListener('fetch', event => {
           return response;
         })
         .catch(() =>
-          caches.match(request).then(cached => cached || caches.match('/'))
+          caches.match(request)
+            .then(cached => cached || caches.match('/offline'))
         )
     );
     return;
