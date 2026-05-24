@@ -1,16 +1,12 @@
 import re
-import requests
 from bs4 import BeautifulSoup
+from curl_cffi import requests
 from urllib.parse import quote, urlparse
 
 NAME = "movie4k.sx"
 BASE_URL = "https://movie4k.sx"
 
-_HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-    "Accept": "application/json, text/plain, */*",
-    "Accept-Encoding": "gzip, deflate",
-}
+_IMPERSONATE = "chrome120"
 
 # Lang codes returned by the /data/watch/ and /data/langList/ APIs
 _LANG_MAP = {
@@ -33,7 +29,7 @@ def search(query: str) -> list[dict]:
     try:
         resp = requests.get(
             f"{BASE_URL}/browse?keyword={quote(query)}&type=movies",
-            headers=_HEADERS,
+            impersonate=_IMPERSONATE,
             timeout=10,
         )
         resp.raise_for_status()
@@ -92,7 +88,7 @@ def get_links(url: str) -> list[dict]:
 
         resp = requests.get(
             f"{BASE_URL}/data/watch/?_id={movie_id}",
-            headers=_HEADERS,
+            impersonate=_IMPERSONATE,
             timeout=10,
         )
         resp.raise_for_status()
@@ -134,7 +130,7 @@ def get_episodes(movie_url: str) -> dict:
     languages = ["Deutsch", "English"]
 
     try:
-        resp = requests.get(movie_url, headers=_HEADERS, timeout=15)
+        resp = requests.get(movie_url, impersonate=_IMPERSONATE, timeout=15)
         resp.raise_for_status()
         soup = BeautifulSoup(resp.text, "html.parser")
 
@@ -153,7 +149,8 @@ def get_episodes(movie_url: str) -> dict:
         if movie_id:
             lang_resp = requests.get(
                 f"{BASE_URL}/data/langList/?_id={movie_id}",
-                headers=_HEADERS, timeout=8,
+                impersonate=_IMPERSONATE,
+                timeout=8,
             )
             lang_data = lang_resp.json()
             _label = {"de": "Deutsch", "en": "English", "de-sub": "German Sub"}
@@ -172,16 +169,14 @@ def get_episodes(movie_url: str) -> dict:
 
 def get_popular() -> dict:
     """Fetch trending movies from the movie4k.sx browse API."""
-    headers = {
-        **_HEADERS,
-        "Referer": f"{BASE_URL}/browse?c=movie&m=filter&order_by=Trending&lang=&type=movies",
-        "Sec-Fetch-Dest": "empty",
-        "Sec-Fetch-Mode": "cors",
-        "Sec-Fetch-Site": "same-origin",
-    }
     api_url = f"{BASE_URL}/data/browse/?lang=2&keyword=&year=&rating=&votes=&genre=&country=&cast=&directors=&type=movies&order_by=trending&page=1&limit=20"
 
-    resp = requests.get(api_url, headers=headers, timeout=15)
+    resp = requests.get(
+        api_url,
+        impersonate=_IMPERSONATE,
+        headers={"Referer": f"{BASE_URL}/browse?c=movie&m=filter&order_by=Trending&lang=&type=movies"},
+        timeout=15,
+    )
     resp.raise_for_status()
     data = resp.json()
 

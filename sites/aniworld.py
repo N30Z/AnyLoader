@@ -1,13 +1,13 @@
 import html
 import re
-import requests
 from bs4 import BeautifulSoup
+from curl_cffi import requests
 from urllib.parse import quote, urlparse
 
 NAME = "aniworld.to"
 BASE_URL = "https://aniworld.to"
 
-_HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+_IMPERSONATE = "chrome120"
 _LANG_MAP = {"1": "de-dub", "2": "en-sub", "3": "de-sub"}
 _LANGKEY_TO_LABEL = {"1": "German Dub", "2": "English Sub", "3": "German Sub"}
 
@@ -16,7 +16,7 @@ def search(query: str) -> list[dict]:
     try:
         resp = requests.get(
             f"{BASE_URL}/ajax/seriesSearch?keyword={quote(query)}",
-            headers=_HEADERS,
+            impersonate=_IMPERSONATE,
             timeout=10,
         )
         resp.raise_for_status()
@@ -48,7 +48,7 @@ def search(query: str) -> list[dict]:
 
 def get_links(url: str) -> list[dict]:
     try:
-        resp = requests.get(url, headers=_HEADERS, timeout=10)
+        resp = requests.get(url, impersonate=_IMPERSONATE, timeout=10)
         resp.raise_for_status()
         soup = BeautifulSoup(resp.text, "html.parser")
 
@@ -72,7 +72,8 @@ def get_links(url: str) -> list[dict]:
             try:
                 r = requests.head(
                     href,
-                    headers={**_HEADERS, "Referer": url},
+                    impersonate=_IMPERSONATE,
+                    headers={"Referer": url},
                     allow_redirects=True,
                     timeout=8,
                 )
@@ -108,7 +109,7 @@ def _img_cover(item, base_url: str) -> str | None:
 
 def get_episodes(series_url: str) -> dict:
     """Scrape the full season/episode tree from an aniworld.to series page."""
-    resp = requests.get(series_url, headers=_HEADERS, timeout=15)
+    resp = requests.get(series_url, impersonate=_IMPERSONATE, timeout=15)
     resp.raise_for_status()
     soup = BeautifulSoup(resp.text, "html.parser")
 
@@ -138,7 +139,7 @@ def get_episodes(series_url: str) -> dict:
     for season_num in sorted(season_nums):
         season_url = series_url.rstrip("/") + f"/staffel-{season_num}"
         try:
-            s_resp = requests.get(season_url, headers=_HEADERS, timeout=15)
+            s_resp = requests.get(season_url, impersonate=_IMPERSONATE, timeout=15)
             s_resp.raise_for_status()
             s_soup = BeautifulSoup(s_resp.text, "html.parser")
         except Exception:
@@ -198,7 +199,7 @@ def get_episodes(series_url: str) -> dict:
     if has_movies:
         movie_url = series_url.rstrip("/") + "/filme"
         try:
-            m_resp = requests.get(movie_url, headers=_HEADERS, timeout=15)
+            m_resp = requests.get(movie_url, impersonate=_IMPERSONATE, timeout=15)
             m_resp.raise_for_status()
             m_soup = BeautifulSoup(m_resp.text, "html.parser")
 
@@ -241,7 +242,7 @@ def get_episodes(series_url: str) -> dict:
 
 def get_popular() -> dict:
     """Fetch popular and newly added series from the aniworld.to homepage."""
-    resp = requests.get(BASE_URL, headers=_HEADERS, timeout=15)
+    resp = requests.get(BASE_URL, impersonate=_IMPERSONATE, timeout=15)
     resp.raise_for_status()
     soup = BeautifulSoup(resp.text, "html.parser")
 

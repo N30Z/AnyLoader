@@ -17,7 +17,7 @@ environment variable (falls back to the project-wide default).
 
 import os
 import re
-import requests
+from curl_cffi import requests
 
 NAME = "aether.mom"
 BASE_URL = "https://aether.mom"
@@ -25,14 +25,10 @@ _TMDB_BASE = "https://api.themoviedb.org/3"
 _TIK_BASE = "https://tik.aether.mom"
 _IMG_BASE = "https://image.tmdb.org/t/p/w342"
 
-_HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-    "Accept": "application/json",
-}
+_IMPERSONATE = "chrome120"
 
 # tik.aether.mom enforces CORS — Origin + Referer are required
 _TIK_HEADERS = {
-    **_HEADERS,
     "Origin": BASE_URL,
     "Referer": BASE_URL + "/",
 }
@@ -51,7 +47,7 @@ def search(query: str) -> list[dict]:
                 "page": 1,
                 "language": "de-DE",
             },
-            headers=_HEADERS,
+            impersonate=_IMPERSONATE,
             timeout=10,
         )
         resp.raise_for_status()
@@ -105,7 +101,8 @@ def get_popular() -> dict:
         resp = requests.get(
             f"{_TMDB_BASE}/trending/movie/week",
             params={"api_key": _API_KEY, "language": "de-DE"},
-            headers=_HEADERS, timeout=10,
+            impersonate=_IMPERSONATE,
+            timeout=10,
         )
         resp.raise_for_status()
         for item in resp.json().get("results", []):
@@ -125,7 +122,8 @@ def get_popular() -> dict:
         resp = requests.get(
             f"{_TMDB_BASE}/movie/now_playing",
             params={"api_key": _API_KEY, "language": "de-DE", "region": "DE"},
-            headers=_HEADERS, timeout=10,
+            impersonate=_IMPERSONATE,
+            timeout=10,
         )
         resp.raise_for_status()
         for item in resp.json().get("results", []):
@@ -152,7 +150,8 @@ def get_popular_series() -> dict:
         resp = requests.get(
             f"{_TMDB_BASE}/trending/tv/week",
             params={"api_key": _API_KEY, "language": "de-DE"},
-            headers=_HEADERS, timeout=10,
+            impersonate=_IMPERSONATE,
+            timeout=10,
         )
         resp.raise_for_status()
         for item in resp.json().get("results", []):
@@ -172,7 +171,8 @@ def get_popular_series() -> dict:
         resp = requests.get(
             f"{_TMDB_BASE}/tv/on_the_air",
             params={"api_key": _API_KEY, "language": "de-DE"},
-            headers=_HEADERS, timeout=10,
+            impersonate=_IMPERSONATE,
+            timeout=10,
         )
         resp.raise_for_status()
         for item in resp.json().get("results", []):
@@ -207,7 +207,7 @@ def get_links(url: str) -> list[dict]:
                 return []
             tik_url = f"{_TIK_BASE}/movie/{m.group(1)}"
 
-        resp = requests.get(tik_url, headers=_TIK_HEADERS, timeout=15)
+        resp = requests.get(tik_url, impersonate=_IMPERSONATE, headers=_TIK_HEADERS, timeout=15)
         resp.raise_for_status()
         stream_url = resp.json().get("stream", "")
         if not stream_url:
@@ -240,7 +240,7 @@ def _get_series_detail(tmdb_id: int) -> dict:
         resp = requests.get(
             f"{_TMDB_BASE}/tv/{tmdb_id}",
             params={"api_key": _API_KEY, "language": "de-DE"},
-            headers=_HEADERS,
+            impersonate=_IMPERSONATE,
             timeout=15,
         )
         resp.raise_for_status()
@@ -255,7 +255,7 @@ def _get_series_detail(tmdb_id: int) -> dict:
                 sresp = requests.get(
                     f"{_TMDB_BASE}/tv/{tmdb_id}/season/{s}",
                     params={"api_key": _API_KEY, "language": "de-DE"},
-                    headers=_HEADERS,
+                    impersonate=_IMPERSONATE,
                     timeout=10,
                 )
                 sresp.raise_for_status()
@@ -291,7 +291,7 @@ def _get_movie_detail(tmdb_id: int) -> dict:
         resp = requests.get(
             f"{_TMDB_BASE}/movie/{tmdb_id}",
             params={"api_key": _API_KEY, "language": "de-DE"},
-            headers=_HEADERS,
+            impersonate=_IMPERSONATE,
             timeout=15,
         )
         resp.raise_for_status()
