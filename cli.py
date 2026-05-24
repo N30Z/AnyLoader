@@ -228,6 +228,7 @@ def cmd_download(url: str, language: str | None, download_dir: str, chunks: int)
     _STATUS_LABELS = {
         "pending":        "Waiting ...",
         "fetching_links": "Fetching hoster links ...",
+        "resolving":      "Resolving hoster link ...",
         "extracting":     "Extracting media URL ...",
         "downloading":    "Downloading",
         "completed":      "Done",
@@ -297,7 +298,7 @@ def cmd_download(url: str, language: str | None, download_dir: str, chunks: int)
 
 
 def cmd_test_site(query: str, site: str | None, limit: int):
-    from core.module_loader import get_all_site_modules, get_extractor_for_url
+    from core.module_loader import get_all_site_modules, get_extractor_for_url, has_extractor_for_name
 
     modules = get_all_site_modules()
     if not modules:
@@ -397,7 +398,9 @@ def cmd_test_site(query: str, site: str | None, limit: int):
                 raw = module.get_links(ep_url)
                 for lk in raw:
                     ext = get_extractor_for_url(lk["url"])
-                    links.append({**lk, "known": ext is not None})
+                    if ext is None:
+                        ext = has_extractor_for_name(lk.get("hoster", ""))
+                    links.append({**lk, "known": bool(ext)})
             except Exception as e:
                 links_error = f"{type(e).__name__}: {e}"
             if not links and not links_error:

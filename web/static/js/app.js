@@ -78,7 +78,7 @@ document.addEventListener('DOMContentLoaded', function() {
     let modalWatchProgress = {}; // watch progress for episodes in download modal
     let progressPollInterval = null;
 
-    const QUEUED_STATUSES = new Set(['pending', 'fetching_links', 'extracting', 'queued']);
+    const QUEUED_STATUSES = new Set(['pending', 'fetching_links', 'resolving', 'extracting', 'queued']);
 
     function splitQueueItems(items) {
         const queued = items.filter(item => QUEUED_STATUSES.has(item.status));
@@ -2204,6 +2204,7 @@ return response.json();
         const statusLabels = {
             pending: 'Waiting in queue',
             fetching_links: 'Fetching links...',
+            resolving: 'Resolving hoster...',
             extracting: 'Extracting stream...',
             downloading: `Downloading ${overallProgressClamped.toFixed(1)}%`,
             completed: 'Download completed',

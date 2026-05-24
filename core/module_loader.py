@@ -49,6 +49,17 @@ def get_extractor_for_url(url: str):
     return _load_extractors().get(domain)
 
 
+def has_extractor_for_name(name: str) -> bool:
+    """
+    Return True if any registered extractor domain starts with or contains name.
+    Used to check unresolved hoster names (e.g. "voe" → matches "voe.sx").
+    """
+    name = name.lower().strip()
+    if not name:
+        return False
+    return any(name in domain or domain.startswith(name) for domain in _load_extractors())
+
+
 def log_unknown_provider(url: str):
     """Log an unrecognised hoster URL: increment count and collect example links."""
     domain = _strip_www(_netloc(url))

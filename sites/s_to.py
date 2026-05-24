@@ -1,23 +1,39 @@
+import logging
 import re
+import time
 from bs4 import BeautifulSoup
-from curl_cffi import requests
-from urllib.parse import quote, urlparse
+from curl_cffi import requests as cffi_requests
+from urllib.parse import quote
+
+logger = logging.getLogger(__name__)
 
 NAME = "s.to"
 BASE_URL = "https://s.to"
 
-_IMPERSONATE = "chrome120"
+_IMPERSONATE = "chrome124"
 _LANG_MAP = {"1": "de-dub", "2": "en-sub", "3": "de-sub"}
 _LANGKEY_TO_LABEL = {"1": "German Dub", "2": "English Sub", "3": "German Sub"}
+
+# Persistent session so DDoS-Guard session cookies (e.g. __ddg2_) are kept
+# across calls — losing them causes a fresh challenge on every request.
+_session = cffi_requests.Session(impersonate=_IMPERSONATE)
+_session.headers.update({
+    "accept-language": "de-DE,de;q=0.9,en;q=0.8",
+    "cache-control": "no-cache",
+    "pragma": "no-cache",
+    "sec-gpc": "1",
+    "upgrade-insecure-requests": "1",
+})
+
+
+def _get(url: str, **kwargs):
+    return _session.get(url, timeout=15, **kwargs)
+
 
 
 def search(query: str) -> list[dict]:
     try:
-        resp = requests.get(
-            f"{BASE_URL}/suche?term={quote(query)}",
-            impersonate=_IMPERSONATE,
-            timeout=10,
-        )
+        resp = _get(f"{BASE_URL}/suche?term={quote(query)}")
         resp.raise_for_status()
         soup = BeautifulSoup(resp.text, "html.parser")
 
@@ -73,7 +89,7 @@ def search(query: str) -> list[dict]:
 
 def get_links(url: str) -> list[dict]:
     try:
-        resp = requests.get(url, impersonate=_IMPERSONATE, timeout=10)
+        resp = _get(url, headers={"Referer": BASE_URL})
         resp.raise_for_status()
         soup = BeautifulSoup(resp.text, "html.parser")
 
@@ -81,30 +97,30 @@ def get_links(url: str) -> list[dict]:
         seen = set()
 
         for btn in soup.select("button.link-box[data-play-url]"):
-            play_url = btn.get("data-play-url", "")
-            if not play_url or play_url == "#":
+            raw_play = str(btn.get("data-play-url", ""))
+            if not raw_play or raw_play == "#":
                 continue
+
+            provider = str(btn.get("data-provider-name", "")).strip()
+            if not provider:
+                provider = btn.get_text(strip=True)
+            hoster = provider.lower().replace(" ", "")
+            if not hoster:
+                continue
+
+            fallback = raw_play if raw_play.startswith("http") else BASE_URL + raw_play
+
+            if fallback in seen:
+                continue
+            seen.add(fallback)
+
             lang_id = str(btn.get("data-language-id", "1"))
             language = _LANG_MAP.get(lang_id, "de-dub")
-            if play_url.startswith("/"):
-                play_url = BASE_URL + play_url
-            if play_url in seen:
-                continue
-            seen.add(play_url)
-            try:
-                r = requests.head(
-                    play_url,
-                    impersonate=_IMPERSONATE,
-                    headers={"Referer": url},
-                    allow_redirects=True,
-                    timeout=8,
-                )
-                final = r.url
-            except Exception:
-                final = play_url
-            domain = urlparse(final).netloc.lstrip("www.")
-            if domain and "s.to" not in domain:
-                links.append({"hoster": domain, "url": final, "language": language})
+
+            final = fallback
+            hoster_label = hoster
+
+            links.append({"hoster": hoster_label, "url": final, "language": language})
 
         return links
     except Exception:
@@ -113,7 +129,7 @@ def get_links(url: str) -> list[dict]:
 
 def get_episodes(series_url: str) -> dict:
     """Scrape the full season/episode tree from an s.to series page."""
-    resp = requests.get(series_url, impersonate=_IMPERSONATE, timeout=15)
+    resp = _get(series_url)
     resp.raise_for_status()
     soup = BeautifulSoup(resp.text, "html.parser")
 
@@ -137,10 +153,12 @@ def get_episodes(series_url: str) -> dict:
     episodes: dict[str, list] = {}
     available_languages: set[str] = set()
 
-    for season_num in sorted(season_nums):
+    for i, season_num in enumerate(sorted(season_nums)):
+        if i > 0:
+            time.sleep(0.8)  # avoid rate-trigger on rapid sequential hits
         season_url = series_url.rstrip("/") + f"/staffel-{season_num}"
         try:
-            s_resp = requests.get(season_url, impersonate=_IMPERSONATE, timeout=15)
+            s_resp = _get(season_url, headers={"Referer": series_url})
             s_resp.raise_for_status()
             s_soup = BeautifulSoup(s_resp.text, "html.parser")
         except Exception:
@@ -168,15 +186,15 @@ def get_episodes(series_url: str) -> dict:
 
         de_tags = s_soup.select("strong.episode-title-ger")
         en_tags = s_soup.select("span.episode-title-eng")
-        for i, (de_tag, en_tag) in enumerate(zip(de_tags, en_tags), start=1):
+        for j, (de_tag, en_tag) in enumerate(zip(de_tags, en_tags), start=1):
             de_text = de_tag.get_text(strip=True)
             en_text = en_tag.get_text(strip=True)
             if de_text and en_text:
-                ep_titles[i] = f"{de_text} / {en_text}"
+                ep_titles[j] = f"{de_text} / {en_text}"
             elif de_text:
-                ep_titles[i] = de_text
+                ep_titles[j] = de_text
             elif en_text:
-                ep_titles[i] = en_text
+                ep_titles[j] = en_text
 
         eps = []
         for ep_num in sorted(ep_links):
@@ -200,7 +218,7 @@ def get_episodes(series_url: str) -> dict:
 
 def get_popular() -> dict:
     """Fetch trending and new series from the s.to homepage."""
-    resp = requests.get(BASE_URL, impersonate=_IMPERSONATE, timeout=15)
+    resp = _get(BASE_URL)
     resp.raise_for_status()
     soup = BeautifulSoup(resp.text, "html.parser")
 

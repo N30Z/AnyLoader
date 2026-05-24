@@ -1,0 +1,286 @@
+"""
+sto_resolve.py — resolves s.to /r?t=... redirect URLs via camoufox.
+
+Two resolution paths, depending on how the server responds:
+
+Fast path (server trusts browser session):
+  The episode page loads, the player-iframe auto-submits the /r form, and
+  the server returns a 302 redirect directly to the hoster URL. The iframe
+  navigates to the hoster without any user interaction.
+
+Turnstile path (server challenges browser):
+  The episode page shows a "Verify you are human" Cloudflare Turnstile modal.
+  We click the checkbox, wait for the cf-turnstile-response token, submit the
+  form, and wait for the iframe to navigate to the hoster URL.
+
+camoufox (patched Firefox) passes DDoS-Guard's JS fingerprinting.
+headless=False is used so the Turnstile checkbox renders and can be clicked.
+"""
+
+from __future__ import annotations
+
+import atexit
+import logging
+import threading
+import time
+from urllib.parse import parse_qs, urlparse
+
+logger = logging.getLogger(__name__)
+
+TARGET_DOMAIN = "s.to"
+BASE_URL = f"https://{TARGET_DOMAIN}"
+
+_PHASE1_WAIT_MS = 15_000   # wait for fast-path or modal (ms)
+_TURNSTILE_INIT_MS = 5_000  # wait for Turnstile to render after modal (ms)
+_TURNSTILE_TOKEN_MS = 20_000  # wait for cf-turnstile-response (ms)
+_HOSTER_NAV_MS = 45_000    # wait for iframe to navigate after form submit (ms)
+
+_lock = threading.Lock()
+_browser = None
+_camoufox_ctx = None
+
+
+def _ensure_browser() -> None:
+    global _browser, _camoufox_ctx
+    if _browser is not None:
+        return
+    from camoufox.sync_api import Camoufox
+
+    logger.info("[sto_resolve] Starting camoufox (headless=False for Turnstile) ...")
+    _camoufox_ctx = Camoufox(headless=False)
+    _browser = _camoufox_ctx.__enter__()
+    atexit.register(_shutdown)
+    logger.info("[sto_resolve] camoufox ready")
+
+
+def _shutdown() -> None:
+    global _browser, _camoufox_ctx
+    try:
+        if _camoufox_ctx:
+            _camoufox_ctx.__exit__(None, None, None)
+    except Exception:
+        pass
+    _browser = None
+    _camoufox_ctx = None
+
+
+def _session_cookies(session) -> list[dict]:
+    if session is None:
+        return []
+    try:
+        return [
+            {"name": name, "value": str(value), "domain": "s.to", "path": "/"}
+            for name, value in session.cookies.items()
+        ]
+    except Exception:
+        return []
+
+
+def _extract_t_param(play_url: str) -> str:
+    full = play_url if play_url.startswith("http") else BASE_URL + play_url
+    params = parse_qs(urlparse(full).query)
+    tokens = params.get("t", [])
+    return tokens[0] if tokens else ""
+
+
+def resolve_link(play_url: str, session=None, episode_url: str | None = None) -> str:
+    """
+    Resolve a s.to /r?t=... URL to the actual hoster URL.
+
+    Parameters
+    ----------
+    play_url : str
+        The /r?t=... URL from the episode page (relative or absolute).
+    session : curl_cffi.requests.Session, optional
+        Active s.to session — its __ddg*_ cookies seed the browser context.
+    episode_url : str, optional
+        The episode page URL. Required for the player-iframe to be present
+        and trigger the resolution flow.
+
+    Returns
+    -------
+    str
+        Resolved hoster URL, e.g. "https://voe.sx/e/l3upr1xmo8lu".
+        Raises RuntimeError on failure.
+    """
+    t_param = _extract_t_param(play_url)
+    if not t_param:
+        raise ValueError(f"[sto_resolve] No t= parameter in play_url: {play_url!r}")
+
+    load_url = episode_url or BASE_URL
+    cookies = _session_cookies(session)
+
+    with _lock:
+        _ensure_browser()
+        ctx = _browser.new_context(viewport={"width": 1280, "height": 720})
+
+        if cookies:
+            ctx.add_cookies(cookies)
+            logger.debug("[sto_resolve] Injected %d cookies from session", len(cookies))
+
+        page = ctx.new_page()
+        hoster_url: str | None = None
+
+        def _on_framenavigated(frame):
+            nonlocal hoster_url
+            if frame.name != "player-iframe":
+                return
+            url = frame.url
+            if (
+                TARGET_DOMAIN not in url
+                and "cloudflare.com" not in url
+                and url.startswith("http")
+                and hoster_url is None
+            ):
+                hoster_url = url
+                logger.debug("[sto_resolve] player-iframe → %s", url)
+
+        page.on("framenavigated", _on_framenavigated)
+
+        try:
+            # Visit homepage to satisfy DDoS-Guard JS challenge
+            logger.debug("[sto_resolve] Visiting homepage ...")
+            try:
+                page.goto(BASE_URL, wait_until="domcontentloaded", timeout=30_000)
+            except Exception:
+                pass
+
+            # Load episode page — player-iframe fires frameBridge → modal or auto-submit
+            logger.debug("[sto_resolve] Loading episode page: %s", load_url)
+            try:
+                page.goto(load_url, wait_until="domcontentloaded", timeout=30_000)
+            except Exception:
+                pass
+
+            # Phase 1: wait up to 15s for EITHER:
+            #   (a) fast path — player-iframe navigates directly to hoster URL, OR
+            #   (b) Turnstile modal appears
+            # Use wait_for_timeout (asyncio-aware) so events can fire between checks.
+            modal_appeared = False
+            elapsed_ms = 0
+            step_ms = 500
+            while elapsed_ms < _PHASE1_WAIT_MS:
+                page.wait_for_timeout(step_ms)
+                elapsed_ms += step_ms
+
+                if hoster_url is not None:
+                    logger.debug("[sto_resolve] Fast path: hoster URL captured without Turnstile")
+                    return hoster_url
+
+                if page.is_visible("#playerPrepareModal.show"):
+                    modal_appeared = True
+                    logger.debug("[sto_resolve] Turnstile modal appeared (%dms)", elapsed_ms)
+                    break
+
+            # If still no result after phase 1
+            if hoster_url is not None:
+                return hoster_url
+
+            if not modal_appeared:
+                ts = int(time.time())
+                try:
+                    page.screenshot(path=f"debug_sto_{ts}.png", full_page=True)
+                except Exception:
+                    pass
+                raise RuntimeError(
+                    "[sto_resolve] Neither fast-path resolution nor Turnstile modal "
+                    f"appeared within {_PHASE1_WAIT_MS // 1000}s. episode_url={load_url!r}"
+                )
+
+            # Inject our specific t token into the form
+            try:
+                page.eval_on_selector(
+                    "#player-prepare-token",
+                    f"el => el.value = {t_param!r}",
+                )
+                logger.debug("[sto_resolve] Injected t token into form")
+            except Exception as exc:
+                logger.warning("[sto_resolve] Could not inject t token: %s", exc)
+
+            # Wait for the Turnstile widget to fully render (checkbox appears)
+            logger.debug("[sto_resolve] Waiting %dms for Turnstile widget ...", _TURNSTILE_INIT_MS)
+            page.wait_for_timeout(_TURNSTILE_INIT_MS)
+
+            if hoster_url is not None:
+                return hoster_url
+
+            # Click the center of the Turnstile container to trigger the checkbox
+            try:
+                bb = page.locator("#player-prepare-turnstile").bounding_box()
+                if bb and bb["width"] > 0 and bb["height"] > 0:
+                    cx = bb["x"] + bb["width"] / 2
+                    cy = bb["y"] + bb["height"] / 2
+                    logger.debug("[sto_resolve] Clicking Turnstile at (%.0f, %.0f)", cx, cy)
+                    page.mouse.click(cx, cy)
+                else:
+                    logger.warning("[sto_resolve] Turnstile widget has zero bbox: %s", bb)
+                    # Fallback: click where modal content would be
+                    page.click("#player-prepare-turnstile", force=True)
+            except Exception as exc:
+                logger.warning("[sto_resolve] Could not click Turnstile: %s", exc)
+
+            # Wait for the cf-turnstile-response token
+            cf_val = ""
+            elapsed_ms = 0
+            while elapsed_ms < _TURNSTILE_TOKEN_MS and not cf_val:
+                page.wait_for_timeout(500)
+                elapsed_ms += 500
+                if hoster_url is not None:
+                    return hoster_url
+                try:
+                    cf_val = page.eval_on_selector(
+                        "#player-prepare-form input[name='cf-turnstile-response']",
+                        "el => el.value",
+                    )
+                except Exception:
+                    pass
+
+            if cf_val:
+                logger.debug("[sto_resolve] Turnstile token obtained")
+            else:
+                logger.warning("[sto_resolve] Turnstile token not received — submitting anyway")
+
+            # Submit the form
+            try:
+                page.click("#player-prepare-form button[type='submit']")
+                logger.debug("[sto_resolve] Form submitted")
+            except Exception as exc:
+                raise RuntimeError(f"[sto_resolve] Could not click submit: {exc}") from exc
+
+            # Wait for the iframe to navigate to the hoster URL
+            elapsed_ms = 0
+            while elapsed_ms < _HOSTER_NAV_MS and hoster_url is None:
+                page.wait_for_timeout(500)
+                elapsed_ms += 500
+
+            if hoster_url is None:
+                ts = int(time.time())
+                try:
+                    page.screenshot(path=f"debug_sto_{ts}.png", full_page=True)
+                    logger.warning("[sto_resolve] Screenshot saved: debug_sto_%d.png", ts)
+                except Exception:
+                    pass
+                raise RuntimeError(
+                    f"[sto_resolve] Hoster URL not captured after form submit. "
+                    f"play_url={play_url!r}"
+                )
+
+            logger.debug("[sto_resolve] %s → %s", play_url[:60], hoster_url)
+            return hoster_url
+
+        finally:
+            ctx.close()
+
+
+if __name__ == "__main__":
+    import sys
+
+    logging.basicConfig(level=logging.DEBUG)
+    if len(sys.argv) >= 3:
+        url, ep = sys.argv[1], sys.argv[2]
+    elif len(sys.argv) == 2:
+        url, ep = sys.argv[1], None
+    else:
+        url = input("play_url: ").strip()
+        ep = input("episode_url (optional): ").strip() or None
+    print("Resolved:", resolve_link(url, episode_url=ep))

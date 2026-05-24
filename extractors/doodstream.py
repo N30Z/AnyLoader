@@ -9,6 +9,7 @@ import requests
 DOMAINS = [
     "dood.li", "dood.la", "dood.to", "dood.watch",
     "doodstream.com", "dood.wf", "dood.cx", "dood.sh",
+    "playmogo.com",
 ]
 
 _BASE = "https://dood.li"

@@ -6,3 +6,5 @@ lxml
 jsbeautifier
 urllib3
 yt-dlp
+playwright
+camoufox

@@ -307,6 +307,7 @@ def _worker(download_id: str, url: str, language: str | None, preferences: dict,
                     hoster_url = link.get("url", "")
                     if hoster_url and hoster_url not in seen_hoster_urls:
                         seen_hoster_urls.add(hoster_url)
+                        link["_episode_url"] = src_url
                         links.append(link)
             except Exception as exc:
                 logger.debug("get_links failed for %s: %s", src_url, exc)
@@ -340,6 +341,19 @@ def _worker(download_id: str, url: str, language: str | None, preferences: dict,
             if _is_cancelled(download_id):
                 return
             hoster_url = link.get("url", "")
+
+            # Resolve s.to /r?t=... redirect tokens on-demand (only for the chosen link)
+            if "s.to/r" in hoster_url and "?t=" in hoster_url:
+                from sites.sto_resolve import resolve_link as _sto_resolve
+                episode_url = link.get("_episode_url") or url
+                _set(download_id, status="resolving")
+                try:
+                    hoster_url = _sto_resolve(hoster_url, episode_url=episode_url)
+                except Exception as exc:
+                    logger.warning("s.to resolve_link failed for %s: %s", hoster_url[:60], exc)
+                    unknown_links.append(link)
+                    continue
+
             extractor = get_extractor_for_url(hoster_url)
             if not extractor:
                 unknown_links.append(link)

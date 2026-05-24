@@ -4,7 +4,7 @@ from typing import Optional
 import requests
 from bs4 import BeautifulSoup
 
-DOMAINS = ["vidoza.net", "vidoza.org"]
+DOMAINS = ["vidoza.net", "vidoza.org", "videzz.net"]
 
 _UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
 _SRC_RE = re.compile(r'src:\s*"([^"]+)"')
