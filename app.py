@@ -121,5 +121,39 @@ def _after_request(response):
 # ── entry point ───────────────────────────────────────────────────────────────
 
 if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(description="AnyLoader web server")
+    parser.add_argument("--host",  default="0.0.0.0")
+    parser.add_argument("--port",  type=int, default=5000)
+    parser.add_argument("--cert",  default=os.environ.get("SSL_CERT"), metavar="cert.pem",
+                        help="TLS certificate file (enables HTTPS, required for PWA on Android)")
+    parser.add_argument("--key",   default=os.environ.get("SSL_KEY"),  metavar="key.pem",
+                        help="TLS private key file")
+    parser.add_argument("--debug", action="store_true", default=True)
+    args = parser.parse_args()
+
+    ssl_context = None
+    scheme = "http"
+    if args.cert and args.key:
+        ssl_context = (args.cert, args.key)
+        scheme = "https"
+    elif args.cert or args.key:
+        parser.error("--cert and --key must both be provided to enable HTTPS")
+
     start_subscription_checker()
-    app.run(host="0.0.0.0", port=5000, debug=True, threaded=True)
+
+    logger.info("Starting AnyLoader on %s://%s:%d", scheme, args.host, args.port)
+    if ssl_context is None:
+        logger.warning(
+            "Running over plain HTTP — PWA install (Add to Home Screen as app) "
+            "requires HTTPS. Generate a local cert with mkcert and pass --cert / --key."
+        )
+
+    app.run(
+        host=args.host,
+        port=args.port,
+        debug=args.debug,
+        threaded=True,
+        ssl_context=ssl_context,
+    )
