@@ -1,12 +1,12 @@
 import re
-import requests
 from bs4 import BeautifulSoup
+from curl_cffi import requests
 from urllib.parse import urlparse
 
 NAME = "filmpalast.to"
 BASE_URL = "https://filmpalast.to"
 
-_HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+_IMPERSONATE = "chrome120"
 
 # Matches SxxExx patterns in URL slugs/titles (e.g. s01e08, S1E3)
 _SE_CODE_RE = re.compile(r's(\d{1,2})e(\d{1,2})', re.IGNORECASE)
@@ -46,7 +46,7 @@ def _fetch_raw(query: str) -> list[dict]:
     try:
         resp = requests.get(
             f"{BASE_URL}/search/title/{query.replace(' ', '+')}",
-            headers=_HEADERS,
+            impersonate=_IMPERSONATE,
             timeout=10,
         )
         resp.raise_for_status()
@@ -94,7 +94,7 @@ def search(query: str) -> list[dict]:
 
 def get_links(url: str) -> list[dict]:
     try:
-        resp = requests.get(url, headers=_HEADERS, timeout=10)
+        resp = requests.get(url, impersonate=_IMPERSONATE, timeout=10)
         resp.raise_for_status()
         soup = BeautifulSoup(resp.text, "html.parser")
 
@@ -183,7 +183,7 @@ def _get_movie_episodes(movie_url: str) -> dict:
     title = ""
     description = ""
     try:
-        resp = requests.get(movie_url, headers=_HEADERS, timeout=15)
+        resp = requests.get(movie_url, impersonate=_IMPERSONATE, timeout=15)
         resp.raise_for_status()
         soup = BeautifulSoup(resp.text, "html.parser")
 
@@ -209,7 +209,7 @@ def _get_movie_episodes(movie_url: str) -> dict:
 
 
 def get_popular() -> dict:
-    resp = requests.get(BASE_URL, headers=_HEADERS, timeout=15)
+    resp = requests.get(BASE_URL, impersonate=_IMPERSONATE, timeout=15)
     resp.raise_for_status()
     soup = BeautifulSoup(resp.text, "html.parser")
 

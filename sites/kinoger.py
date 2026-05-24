@@ -21,17 +21,14 @@ incvideo1.online extractor resolves the MP4 URL from the PlayerJS embed.
 """
 
 import re
-import requests
 from bs4 import BeautifulSoup
+from curl_cffi import requests
 from urllib.parse import quote, urlparse, parse_qs
 
 NAME = "kinoger.com"
 BASE_URL = "https://kinoger.com"
 
-_HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-    "Accept-Language": "de-DE,de;q=0.9,en;q=0.8",
-}
+_IMPERSONATE = "chrome120"
 
 # Regex to extract the JS array argument from pw.show(N, [...]) or fsst.show(N, [...])
 _SHOW_RE = re.compile(
@@ -75,7 +72,7 @@ def search(query: str) -> list[dict]:
     try:
         resp = requests.get(
             f"{BASE_URL}/index.php?do=search&story={quote(query)}&subaction=search",
-            headers=_HEADERS,
+            impersonate=_IMPERSONATE,
             timeout=12,
         )
         resp.raise_for_status()
@@ -153,7 +150,7 @@ def get_links(url: str) -> list[dict]:
         e_idx = int(params.get("pw_e", ["0"])[0])
 
         base_url = url.split("?")[0]
-        resp = requests.get(base_url, headers=_HEADERS, timeout=15)
+        resp = requests.get(base_url, impersonate=_IMPERSONATE, timeout=15)
         resp.raise_for_status()
 
         pw_seasons, fsst_seasons = _parse_player_arrays(resp.text)
@@ -182,7 +179,7 @@ def get_links(url: str) -> list[dict]:
 def get_episodes(series_url: str) -> dict:
     """Parse the kinoger series page and return the full episode tree."""
     try:
-        resp = requests.get(series_url, headers=_HEADERS, timeout=15)
+        resp = requests.get(series_url, impersonate=_IMPERSONATE, timeout=15)
         resp.raise_for_status()
         soup = BeautifulSoup(resp.text, "html.parser")
 

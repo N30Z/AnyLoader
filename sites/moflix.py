@@ -25,18 +25,15 @@ moflix.upns.xyz (yt-dlp fallback).
 """
 
 import re
-import requests
+from curl_cffi import requests
 from urllib.parse import quote, urlparse
 
 NAME = "moflix-stream.xyz"
 BASE_URL = "https://moflix-stream.xyz"
 _API = f"{BASE_URL}/api/v1"
 
-_HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-    "Accept": "application/json, text/plain, */*",
-    "Referer": BASE_URL + "/",
-}
+_IMPERSONATE = "chrome120"
+_REFERER = BASE_URL + "/"
 
 # Map moflix language codes → AnyLoader language codes
 _LANG_MAP = {
@@ -50,7 +47,8 @@ def search(query: str) -> list[dict]:
     try:
         resp = requests.get(
             f"{_API}/search/{quote(query)}?loader=searchPage",
-            headers=_HEADERS,
+            impersonate=_IMPERSONATE,
+            headers={"Referer": _REFERER},
             timeout=12,
         )
         resp.raise_for_status()
@@ -112,7 +110,8 @@ def get_links(url: str) -> list[dict]:
 
         resp = requests.get(
             api_url + "?loader=episodePage",
-            headers=_HEADERS,
+            impersonate=_IMPERSONATE,
+            headers={"Referer": _REFERER},
             timeout=15,
         )
         resp.raise_for_status()
@@ -126,7 +125,8 @@ def _get_movie_links(title_id: int) -> list[dict]:
     try:
         resp = requests.get(
             f"{_API}/titles/{title_id}?loader=titlePage",
-            headers=_HEADERS,
+            impersonate=_IMPERSONATE,
+            headers={"Referer": _REFERER},
             timeout=15,
         )
         resp.raise_for_status()
@@ -176,7 +176,8 @@ def get_episodes(series_url: str) -> dict:
 
         resp = requests.get(
             f"{_API}/titles/{title_id}?loader=titlePage",
-            headers=_HEADERS,
+            impersonate=_IMPERSONATE,
+            headers={"Referer": _REFERER},
             timeout=15,
         )
         resp.raise_for_status()

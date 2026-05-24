@@ -21,17 +21,14 @@ and stores each episode as:
 """
 
 import re
-import requests
 from bs4 import BeautifulSoup
+from curl_cffi import requests
 from urllib.parse import quote, urlparse, parse_qs
 
 NAME = "megakino4.org"
 BASE_URL = "https://megakino4.org"
 
-_HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-    "Accept-Language": "de-DE,de;q=0.9,en;q=0.8",
-}
+_IMPERSONATE = "chrome120"
 
 # Matches: /serials/6248-from-4-staffel.html  →  base="6248-from", season=4
 _SEASON_URL_RE = re.compile(r'/serials/(.+)-(\d+)-staffel\.html', re.I)
@@ -51,7 +48,7 @@ def _season_urls_for(series_url: str) -> list[tuple[int, str]]:
     for n in range(1, 20):
         url = f"{BASE_URL}/serials/{base_slug}-{n}-staffel.html"
         try:
-            r = requests.head(url, headers=_HEADERS, allow_redirects=True, timeout=8)
+            r = requests.head(url, impersonate=_IMPERSONATE, allow_redirects=True, timeout=8)
             if r.status_code == 200:
                 results.append((n, url))
             elif r.status_code == 404:
@@ -65,7 +62,8 @@ def search(query: str) -> list[dict]:
     try:
         resp = requests.post(
             f"{BASE_URL}/index.php?do=search",
-            headers={**_HEADERS, "Content-Type": "application/x-www-form-urlencoded"},
+            impersonate=_IMPERSONATE,
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
             data=f"do=search&subaction=search&story={quote(query)}",
             timeout=12,
         )
@@ -133,7 +131,7 @@ def get_links(url: str) -> list[dict]:
         ep_idx = int(params.get("ep", ["1"])[0])
 
         base_url = url.split("?")[0]
-        resp = requests.get(base_url, headers=_HEADERS, timeout=15)
+        resp = requests.get(base_url, impersonate=_IMPERSONATE, timeout=15)
         resp.raise_for_status()
         soup = BeautifulSoup(resp.text, "html.parser")
 
@@ -166,7 +164,7 @@ def get_episodes(series_url: str) -> dict:
 
         season_pages = _season_urls_for(series_url)
         for season_num, season_url in season_pages:
-            resp = requests.get(season_url, headers=_HEADERS, timeout=15)
+            resp = requests.get(season_url, impersonate=_IMPERSONATE, timeout=15)
             if resp.status_code != 200:
                 continue
             soup = BeautifulSoup(resp.text, "html.parser")
