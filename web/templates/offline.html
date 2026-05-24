@@ -9,22 +9,12 @@
 <style>
   *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
-  :root {
-    --bg:      oklch(0.135 0.005 270);
-    --card:    oklch(0.18  0.008 270);
-    --border:  oklch(0.28  0.012 270);
-    --accent:  #7c3aed;
-    --accent2: #4338ca;
-    --text:    #f1f0ff;
-    --muted:   oklch(0.62  0.012 270);
-    --wifi:    #a78bfa;
-  }
-
   html, body {
     height: 100%;
-    background: var(--bg);
-    color: var(--text);
-    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+    /* Exact tokens from v3-editorial-hero.jsx */
+    background: oklch(0.135 0.005 270);
+    color: oklch(0.97 0.005 270);
+    font-family: 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
   }
 
@@ -34,194 +24,162 @@
     align-items: center;
     justify-content: center;
     min-height: 100dvh;
-    padding: max(24px, env(safe-area-inset-top)) 24px max(24px, env(safe-area-inset-bottom));
+    padding: max(32px, env(safe-area-inset-top)) 24px max(32px, env(safe-area-inset-bottom));
     text-align: center;
   }
 
-  /* Subtle grid background */
-  body::before {
-    content: '';
-    position: fixed;
-    inset: 0;
-    background-image:
-      linear-gradient(oklch(0.25 0.01 270 / 0.4) 1px, transparent 1px),
-      linear-gradient(90deg, oklch(0.25 0.01 270 / 0.4) 1px, transparent 1px);
-    background-size: 40px 40px;
-    pointer-events: none;
-  }
-
   .card {
-    position: relative;
-    background: var(--card);
-    border: 1px solid var(--border);
-    border-radius: 20px;
-    padding: 40px 32px 36px;
-    max-width: 400px;
+    background: oklch(0.18 0.006 270);
+    border: 1px solid oklch(0.26 0.008 270);
+    border-radius: 16px;
+    padding: 44px 32px 36px;
+    max-width: 380px;
     width: 100%;
-    box-shadow: 0 24px 64px oklch(0 0 0 / 0.5);
   }
 
-  /* Glow behind icon */
+  /* WiFi icon — crossed out */
   .icon-wrap {
-    position: relative;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 80px;
-    height: 80px;
+    width: 64px;
+    height: 64px;
+    background: oklch(0.10 0.005 270);
+    border: 1px solid oklch(0.22 0.006 270);
+    border-radius: 16px;
     margin-bottom: 24px;
   }
-  .icon-wrap::before {
-    content: '';
-    position: absolute;
-    inset: -16px;
-    border-radius: 50%;
-    background: radial-gradient(circle, oklch(0.5 0.25 290 / 0.25) 0%, transparent 70%);
-  }
-
-  svg.icon-main { width: 80px; height: 80px; }
 
   h1 {
-    font-size: 22px;
-    font-weight: 700;
-    letter-spacing: -0.3px;
+    font-size: 18px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
     margin-bottom: 10px;
-    line-height: 1.3;
+    color: oklch(0.97 0.005 270);
   }
 
   .subtitle {
-    font-size: 14px;
-    line-height: 1.6;
-    color: var(--muted);
+    font-size: 13.5px;
+    line-height: 1.65;
+    color: oklch(0.60 0.008 270);
     margin-bottom: 28px;
   }
 
-  /* WiFi badge */
+  /* WiFi name badge — uses the one accent: mossy green (same as active download) */
   .wifi-badge {
     display: inline-flex;
     align-items: center;
-    gap: 7px;
-    background: oklch(0.22 0.015 270);
-    border: 1px solid oklch(0.5 0.18 290 / 0.4);
+    gap: 6px;
+    background: oklch(0.10 0.005 270);
+    border: 1px solid oklch(0.78 0.16 142 / 0.35);
     border-radius: 999px;
-    padding: 7px 14px;
+    padding: 6px 14px;
     margin-bottom: 28px;
-    font-size: 13px;
-    color: var(--wifi);
-    font-weight: 500;
+    font-size: 12.5px;
+    font-family: 'Geist Mono', 'Fira Mono', monospace;
+    color: oklch(0.78 0.16 142);
+    letter-spacing: 0.03em;
   }
-  .wifi-badge svg { flex-shrink: 0; }
 
   /* Status line */
   .status-line {
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 6px;
-    font-size: 12px;
-    color: var(--muted);
+    gap: 7px;
+    font-size: 11.5px;
+    font-family: 'Geist Mono', 'Fira Mono', monospace;
+    letter-spacing: 0.04em;
+    color: oklch(0.50 0.008 270);
     margin-bottom: 24px;
   }
+
   .dot {
-    width: 7px;
-    height: 7px;
+    width: 6px;
+    height: 6px;
     border-radius: 50%;
-    background: #ef4444;
+    background: oklch(0.50 0.008 270);
     flex-shrink: 0;
-    animation: pulse 2s ease-in-out infinite;
+    animation: blink 2.2s ease-in-out infinite;
   }
-  .dot.online { background: #f59e0b; }
-  @keyframes pulse {
+  /* Green dot when we have a network but server is unreachable */
+  .dot.has-network { background: oklch(0.78 0.16 142); }
+
+  @keyframes blink {
     0%, 100% { opacity: 1; }
-    50%       { opacity: 0.4; }
+    50%       { opacity: 0.3; }
   }
 
-  /* Retry button */
+  /* Retry — inverted button matching the app's style (text-on-bg) */
   .btn-retry {
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    background: linear-gradient(135deg, var(--accent), var(--accent2));
-    color: #fff;
+    background: oklch(0.97 0.005 270);
+    color: oklch(0.135 0.005 270);
     border: none;
-    border-radius: 12px;
-    padding: 13px 28px;
-    font-size: 15px;
+    border-radius: 999px;
+    padding: 11px 24px;
+    font-size: 13px;
     font-weight: 600;
+    font-family: inherit;
     cursor: pointer;
-    transition: opacity 0.15s, transform 0.15s;
-    box-shadow: 0 4px 20px oklch(0.5 0.25 290 / 0.35);
+    transition: opacity 0.15s, transform 0.12s;
   }
-  .btn-retry:active { opacity: 0.8; transform: scale(0.97); }
-  .btn-retry:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+  .btn-retry:active    { opacity: 0.85; transform: scale(0.97); }
+  .btn-retry:disabled  { opacity: 0.35; cursor: not-allowed; transform: none; }
 
-  /* Logo wordmark */
+  /* Top wordmark */
   .logo {
-    position: absolute;
-    top: 20px;
-    left: 50%;
-    transform: translateX(-50%);
-    font-size: 12px;
+    font-size: 11px;
     font-weight: 700;
-    letter-spacing: 2px;
+    letter-spacing: 0.15em;
     text-transform: uppercase;
-    color: oklch(0.45 0.018 270);
-  }
-
-  @media (prefers-color-scheme: light) {
-    :root {
-      --bg:   #f4f3ff;
-      --card: #ffffff;
-      --border: #e2e0f7;
-      --text: #1e1b4b;
-      --muted: #6b7280;
-    }
+    color: oklch(0.40 0.006 270);
+    margin-bottom: 36px;
   }
 </style>
 </head>
 <body>
 
-<div class="card">
-  <div class="logo">AnyLoader</div>
+<div class="logo">AnyLoader</div>
 
-  <!-- Icon -->
+<div class="card">
+  <!-- No-signal icon -->
   <div class="icon-wrap">
-    <!-- Disconnected plug / no-signal icon -->
-    <svg class="icon-main" viewBox="0 0 80 80" fill="none" xmlns="http://www.w3.org/2000/svg">
-      <circle cx="40" cy="40" r="38" fill="oklch(0.22 0.02 270)" stroke="oklch(0.35 0.03 270)" stroke-width="1.5"/>
-      <!-- WiFi arcs (faded/broken) -->
-      <path d="M16 38 Q40 14 64 38" stroke="oklch(0.4 0.05 270)" stroke-width="3.5" stroke-linecap="round" fill="none"/>
-      <path d="M23 46 Q40 28 57 46" stroke="oklch(0.4 0.05 270)" stroke-width="3.5" stroke-linecap="round" fill="none"/>
-      <!-- Center dot (signal indicator) -->
-      <circle cx="40" cy="55" r="4.5" fill="oklch(0.4 0.05 270)"/>
-      <!-- Red X slash across -->
-      <line x1="24" y1="24" x2="56" y2="56" stroke="#ef4444" stroke-width="3.5" stroke-linecap="round"/>
-      <line x1="56" y1="24" x2="24" y2="56" stroke="#ef4444" stroke-width="3.5" stroke-linecap="round"/>
+    <svg width="30" height="30" viewBox="0 0 30 30" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <!-- WiFi arcs, dimmed -->
+      <path d="M4 11.5 Q15 1 26 11.5"  stroke="oklch(0.30 0.006 270)" stroke-width="2.2" stroke-linecap="round" fill="none"/>
+      <path d="M7.5 16  Q15 8  22.5 16" stroke="oklch(0.30 0.006 270)" stroke-width="2.2" stroke-linecap="round" fill="none"/>
+      <path d="M11 20  Q15 16 19 20"   stroke="oklch(0.30 0.006 270)" stroke-width="2.2" stroke-linecap="round" fill="none"/>
+      <circle cx="15" cy="24.5" r="2"  fill="oklch(0.30 0.006 270)"/>
+      <!-- Diagonal strike-through -->
+      <line x1="5" y1="5" x2="25" y2="25" stroke="oklch(0.65 0.005 270)" stroke-width="2" stroke-linecap="round"/>
     </svg>
   </div>
 
   <h1 id="heading">Cannot reach AnyLoader</h1>
   <p class="subtitle" id="subtitle">Checking your connection…</p>
 
-  <!-- WiFi hint -->
+  <!-- WiFi name hint — the one colored element -->
   <div class="wifi-badge">
-    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
       <path d="M5 12.55a11 11 0 0 1 14 0"/>
       <path d="M1.42 9a16 16 0 0 1 21.16 0"/>
       <path d="M8.53 16.11a6 6 0 0 1 6.95 0"/>
       <circle cx="12" cy="20" r="1" fill="currentColor"/>
     </svg>
-    Connect to <strong style="margin-left:3px;">FeBu</strong>
+    FeBu
   </div>
 
-  <!-- Status line -->
+  <!-- Status -->
   <div class="status-line">
     <div class="dot" id="dot"></div>
-    <span id="status-text">Offline</span>
+    <span id="status-text">—</span>
   </div>
 
   <button class="btn-retry" id="btn-retry" onclick="retry()">
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
       <polyline points="1 4 1 10 7 10"/>
       <path d="M3.51 15a9 9 0 1 0 .49-3.5"/>
     </svg>
@@ -231,22 +189,22 @@
 
 <script>
 (function () {
-  var heading  = document.getElementById('heading');
-  var subtitle = document.getElementById('subtitle');
-  var dot      = document.getElementById('dot');
+  var dot       = document.getElementById('dot');
+  var heading   = document.getElementById('heading');
+  var subtitle  = document.getElementById('subtitle');
   var statusTxt = document.getElementById('status-text');
 
   function update() {
     if (!navigator.onLine) {
-      heading.textContent  = 'No network connection';
-      subtitle.textContent = 'Your device is not connected to any network. Join the FeBu WiFi to access AnyLoader.';
-      dot.className        = 'dot';
-      statusTxt.textContent = 'No network';
+      heading.textContent   = 'No network connection';
+      subtitle.textContent  = 'Your device is not connected to any network. Join the FeBu WiFi to use AnyLoader.';
+      dot.className         = 'dot';
+      statusTxt.textContent = 'NO NETWORK';
     } else {
-      heading.textContent  = 'AnyLoader is unreachable';
-      subtitle.textContent = 'You\'re online, but the AnyLoader server can\'t be reached. Make sure you\'re connected to the FeBu network — or the server may be down for maintenance.';
-      dot.className        = 'dot online';
-      statusTxt.textContent = 'Connected to a network, but server unreachable';
+      heading.textContent   = 'Server unreachable';
+      subtitle.textContent  = 'You\'re online, but the AnyLoader server can\'t be reached. Make sure you\'re on the FeBu network — or the server may be down for maintenance.';
+      dot.className         = 'dot has-network';
+      statusTxt.textContent = 'ONLINE · SERVER DOWN';
     }
   }
 
@@ -257,26 +215,21 @@
 
 function retry() {
   var btn = document.getElementById('btn-retry');
-  btn.disabled = true;
-  btn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg> Checking…';
+  btn.disabled     = true;
+  btn.textContent  = 'Checking…';
 
   fetch('/', { method: 'HEAD', cache: 'no-store' })
-    .then(function(r) {
-      if (r.ok) {
-        window.location.replace('/');
-      } else {
-        resetBtn();
-      }
+    .then(function (r) {
+      if (r.ok) { window.location.replace('/'); }
+      else       { reset(); }
     })
-    .catch(function() {
-      resetBtn();
-    });
+    .catch(function () { reset(); });
 }
 
-function resetBtn() {
+function reset() {
   var btn = document.getElementById('btn-retry');
-  btn.disabled = false;
-  btn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 .49-3.5"/></svg> Try again';
+  btn.disabled  = false;
+  btn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 .49-3.5"/></svg> Try again';
 }
 </script>
 </body>
