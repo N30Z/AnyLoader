@@ -103,6 +103,9 @@ def _before_request():
 
 @app.after_request
 def _after_request(response):
+    # Allow the service worker (served from /static/js/) to control the full app scope.
+    if request.path == "/static/js/sw.js":
+        response.headers["Service-Worker-Allowed"] = "/"
     if request.path in _SILENT_PATHS:
         return response
     elapsed_ms = (time.monotonic() - g._start_time) * 1000

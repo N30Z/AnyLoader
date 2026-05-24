@@ -1,0 +1,21 @@
+{
+  "name": "AnyLoader",
+  "short_name": "AnyLoader",
+  "description": "Content download manager and streaming aggregator",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#171620",
+  "theme_color": "#171620",
+  "icons": [
+    {
+      "src": "/favicon.ico",
+      "sizes": "1254x1254",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
+  "categories": ["utilities", "entertainment"],
+  "prefer_related_applications": false
+}
