@@ -17,7 +17,7 @@ from urllib.parse import quote, urlparse
 
 import requests
 from bs4 import BeautifulSoup
-from flask import abort, jsonify, render_template, request, send_file
+from flask import abort, jsonify, render_template, request, send_file, send_from_directory
 
 from core import download_manager, search_manager
 from core.cover_downloader import download_cover, get_cover_url
@@ -394,6 +394,14 @@ def register_routes(app) -> None:
     """Attach all route handlers to the given Flask app instance."""
 
     # ── template routes ───────────────────────────────────────────────────────
+
+    @app.route("/favicon.ico")
+    def favicon():
+        return send_from_directory(
+            str(_APP_ROOT / "web" / "templates"),
+            "favicon.ico",
+            mimetype="image/png",
+        )
 
     @app.route("/")
     @app.route("/v3")
