@@ -9,7 +9,7 @@ const SUBSCRIPTIONS = [];
 
 const PREFS = {
   general:       { downloadPath: "~/Downloads/AnyLoader", autoStart: true, animations: false },
-  downloads:     { chunks: 10, defaultLang: "de-dub", preferredHoster: "VOE", retries: 3 },
+  downloads:     { chunks: 10, defaultLang: "de-dub", preferredHoster: "VOE", retries: 3, staggerDelay: 1 },
   subscriptions: { checkInterval: 6 },
   providers:     { aniworld: true, sto: true, movie4k: true, filmpalast: true },
   appearance:    { theme: "dark", density: "comfortable", accent: "moss" },
@@ -766,11 +766,12 @@ function DirBrowserModal({ initialPath, onSelect, onClose }) {
 }
 
 function V3PrefDownloads() {
-  const [path, setPath]       = React.useState(PREFS.general.downloadPath);
-  const [chunks, setChunks]   = React.useState(PREFS.downloads.chunks);
-  const [lang, setLang]       = React.useState(PREFS.downloads.defaultLang);
-  const [hoster, setHoster]   = React.useState(PREFS.downloads.preferredHoster);
-  const [retries, setRetries] = React.useState(PREFS.downloads.retries);
+  const [path, setPath]               = React.useState(PREFS.general.downloadPath);
+  const [chunks, setChunks]           = React.useState(PREFS.downloads.chunks);
+  const [lang, setLang]               = React.useState(PREFS.downloads.defaultLang);
+  const [hoster, setHoster]           = React.useState(PREFS.downloads.preferredHoster);
+  const [retries, setRetries]         = React.useState(PREFS.downloads.retries);
+  const [staggerDelay, setStaggerDelay] = React.useState(PREFS.downloads.staggerDelay ?? 1);
   const [showBrowser, setShowBrowser] = React.useState(false);
 
   const save = React.useCallback((updates) => {
@@ -841,6 +842,15 @@ function V3PrefDownloads() {
         <input type="number" value={retries} onChange={e => setRetries(+e.target.value)}
           onBlur={() => { PREFS.downloads.retries = retries; save({ retries }); }}
           style={{ ...inputStyle, width: 60, textAlign: "center" }} />
+      </PrefRow>
+      <PrefRow label="Episode stagger delay" sub="Seconds between download starts when queuing multiple episodes. 0 = start simultaneously.">
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <input type="range" min={0} max={30} value={staggerDelay}
+            onChange={e => setStaggerDelay(+e.target.value)}
+            onMouseUp={() => { PREFS.downloads.staggerDelay = staggerDelay; save({ stagger_delay: staggerDelay }); }}
+            style={{ width: 140, accentColor: v3.text }} />
+          <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 12, color: v3.text, width: 36, textAlign: "right" }}>{staggerDelay}s</span>
+        </div>
       </PrefRow>
     </div>
     </>
