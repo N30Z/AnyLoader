@@ -15,14 +15,26 @@ Turnstile path (server challenges browser):
 
 camoufox (patched Firefox) passes DDoS-Guard's JS fingerprinting.
 headless=False is used so the Turnstile checkbox renders and can be clicked.
+
+Concurrency model
+-----------------
+Each download runs in its own OS thread. Playwright's sync_api pins its
+internal event loop to the thread that created the browser; calling it from
+a different thread raises "Cannot switch to a different thread". To prevent
+this, ALL browser work is submitted to a single-thread ThreadPoolExecutor
+(_browser_executor). Download threads queue here and block until their turn.
+
+When a caller's turn comes, it first retries the HTTP fast path — a previous
+browser resolve may have already synced valid DDoS-Guard cookies into the
+shared session, making the browser unnecessary for the queued call.
 """
 
 from __future__ import annotations
 
 import atexit
+import concurrent.futures
 import logging
 import random
-import threading
 import time
 from urllib.parse import parse_qs, urlparse
 
@@ -36,9 +48,16 @@ _TURNSTILE_INIT_MS = 5_000  # wait for Turnstile to render after modal (ms)
 _TURNSTILE_TOKEN_MS = 20_000  # wait for cf-turnstile-response (ms)
 _HOSTER_NAV_MS = 45_000    # wait for iframe to navigate after form submit (ms)
 
-_lock = threading.Lock()
 _browser = None
 _camoufox_ctx = None
+
+# Single-thread executor for all Playwright operations.
+# max_workers=1 guarantees every browser call runs in the same OS thread,
+# which satisfies Playwright's sync_api threading requirement. Callers that
+# arrive while a browser resolve is in progress are queued automatically.
+_browser_executor = concurrent.futures.ThreadPoolExecutor(
+    max_workers=1, thread_name_prefix="sto-browser"
+)
 
 
 def _ensure_browser() -> None:
@@ -158,251 +177,272 @@ def resolve_link(play_url: str, session=None, episode_url: str | None = None) ->
 
     # Fast path: try a plain HTTP redirect follow with the existing curl_cffi session.
     # When DDoS-Guard trusts the session this returns a 302 immediately (~200ms).
-    # Only fall through to the Camoufox browser if the server issues a challenge.
     fast = _try_http_resolve(play_url, session)
     if fast:
         return fast
 
-    load_url = episode_url or BASE_URL
+    # Fast path blocked — submit to dedicated browser thread.
+    # Concurrent callers queue here; when their turn arrives they retry the
+    # fast path first (a previous resolve may have already synced cookies).
+    logger.debug("[sto_resolve] Fast path blocked — queuing for browser resolve")
+    future = _browser_executor.submit(
+        _browser_resolve, play_url, session, episode_url or BASE_URL
+    )
+    return future.result()
+
+
+def _browser_resolve(play_url: str, session, load_url: str) -> str:
+    """
+    Runs in the dedicated browser thread (single-thread executor).
+
+    Called after the HTTP fast path fails.  May run immediately or after
+    waiting while a previous browser resolve was in progress.  Always retries
+    the fast path first before launching the full browser session.
+    """
+    # Retry fast path — the browser resolve that ran just before us may have
+    # synced valid DDoS-Guard cookies into the shared session already.
+    fast = _try_http_resolve(play_url, session)
+    if fast:
+        logger.debug("[sto_resolve] Fast path succeeded after queue wait")
+        return fast
+
+    t_param = _extract_t_param(play_url)
     cookies = _session_cookies(session)
 
-    with _lock:
-        _ensure_browser()
-        ctx = _browser.new_context(viewport={"width": 1280, "height": 720})
+    _ensure_browser()
+    ctx = _browser.new_context(viewport={"width": 1280, "height": 720})
 
-        if cookies:
-            ctx.add_cookies(cookies)
-            logger.debug("[sto_resolve] Injected %d cookies from session", len(cookies))
+    if cookies:
+        ctx.add_cookies(cookies)
+        logger.debug("[sto_resolve] Injected %d cookies from session", len(cookies))
 
-        page = ctx.new_page()
-        hoster_url: str | None = None
+    page = ctx.new_page()
+    hoster_url: str | None = None
 
-        def _on_framenavigated(frame):
-            nonlocal hoster_url
-            if frame.name != "player-iframe":
-                return
-            url = frame.url
-            if (
-                TARGET_DOMAIN not in url
-                and "cloudflare.com" not in url
-                and url.startswith("http")
-                and hoster_url is None
-            ):
-                hoster_url = url
-                logger.debug("[sto_resolve] player-iframe → %s", url)
+    def _on_framenavigated(frame):
+        nonlocal hoster_url
+        if frame.name != "player-iframe":
+            return
+        url = frame.url
+        if (
+            TARGET_DOMAIN not in url
+            and "cloudflare.com" not in url
+            and url.startswith("http")
+            and hoster_url is None
+        ):
+            hoster_url = url
+            logger.debug("[sto_resolve] player-iframe → %s", url)
 
-        page.on("framenavigated", _on_framenavigated)
+    page.on("framenavigated", _on_framenavigated)
 
+    try:
+        # Visit homepage to satisfy DDoS-Guard JS challenge
+        logger.debug("[sto_resolve] Visiting homepage ...")
         try:
-            # Visit homepage to satisfy DDoS-Guard JS challenge
-            logger.debug("[sto_resolve] Visiting homepage ...")
-            try:
-                page.goto(BASE_URL, wait_until="domcontentloaded", timeout=30_000)
-            except Exception:
-                pass
+            page.goto(BASE_URL, wait_until="domcontentloaded", timeout=30_000)
+        except Exception:
+            pass
 
-            # Sync cookies earned from DDoS-Guard challenge back to curl_cffi session
-            # so future calls can use the HTTP fast path instead of Camoufox.
-            _sync_browser_cookies(ctx, session)
+        # Sync cookies earned from DDoS-Guard challenge back to curl_cffi session
+        # so future calls can use the HTTP fast path instead of Camoufox.
+        _sync_browser_cookies(ctx, session)
 
-            # Load episode page — player-iframe fires frameBridge → modal or auto-submit
-            logger.debug("[sto_resolve] Loading episode page: %s", load_url)
-            try:
-                page.goto(load_url, wait_until="domcontentloaded", timeout=30_000)
-            except Exception:
-                pass
+        # Load episode page — player-iframe fires frameBridge → modal or auto-submit
+        logger.debug("[sto_resolve] Loading episode page: %s", load_url)
+        try:
+            page.goto(load_url, wait_until="domcontentloaded", timeout=30_000)
+        except Exception:
+            pass
 
-            # Phase 1: wait up to 15s for EITHER:
-            #   (a) fast path — player-iframe navigates directly to hoster URL, OR
-            #   (b) Turnstile modal appears
-            # Use wait_for_timeout (asyncio-aware) so events can fire between checks.
-            modal_appeared = False
-            elapsed_ms = 0
-            step_ms = 500
-            while elapsed_ms < _PHASE1_WAIT_MS:
-                page.wait_for_timeout(step_ms)
-                elapsed_ms += step_ms
-
-                if hoster_url is not None:
-                    logger.debug("[sto_resolve] Fast path: hoster URL captured without Turnstile")
-                    return hoster_url
-
-                if page.is_visible("#playerPrepareModal.show"):
-                    modal_appeared = True
-                    logger.debug("[sto_resolve] Turnstile modal appeared (%dms)", elapsed_ms)
-                    break
-
-            # If still no result after phase 1
-            if hoster_url is not None:
-                return hoster_url
-
-            if not modal_appeared:
-                ts = int(time.time())
-                try:
-                    page.screenshot(path=f"debug_sto_{ts}.png", full_page=True)
-                except Exception:
-                    pass
-                raise RuntimeError(
-                    "[sto_resolve] Neither fast-path resolution nor Turnstile modal "
-                    f"appeared within {_PHASE1_WAIT_MS // 1000}s. episode_url={load_url!r}"
-                )
-
-            # Inject our specific t token into the form
-            try:
-                page.eval_on_selector(
-                    "#player-prepare-token",
-                    f"el => el.value = {t_param!r}",
-                )
-                logger.debug("[sto_resolve] Injected t token into form")
-            except Exception as exc:
-                logger.warning("[sto_resolve] Could not inject t token: %s", exc)
-
-            # Wait for the Turnstile widget to fully render (checkbox appears)
-            logger.debug("[sto_resolve] Waiting %dms for Turnstile widget ...", _TURNSTILE_INIT_MS)
-            page.wait_for_timeout(_TURNSTILE_INIT_MS)
+        # Phase 1: wait up to 15s for EITHER:
+        #   (a) fast path — player-iframe navigates directly to hoster URL, OR
+        #   (b) Turnstile modal appears
+        modal_appeared = False
+        elapsed_ms = 0
+        step_ms = 500
+        while elapsed_ms < _PHASE1_WAIT_MS:
+            page.wait_for_timeout(step_ms)
+            elapsed_ms += step_ms
 
             if hoster_url is not None:
+                logger.debug("[sto_resolve] Fast path: hoster URL captured without Turnstile")
                 return hoster_url
 
-            # Click the Turnstile checkbox. CF renders the widget inside a sandboxed
-            # iframe; the actual checkbox is on the LEFT side of that iframe (~24px
-            # from its left edge), not at the center of the outer container div.
-            #
-            # Strategy A: find the CF frame by URL via page.frames — this is more
-            # reliable than a DOM selector because the src attr may not be set yet.
-            # Strategy B: DOM locator with an explicit wait.
-            # Fallback: outer container, but click its LEFT edge, not center.
-            try:
-                iframe_bb = None
+            if page.is_visible("#playerPrepareModal.show"):
+                modal_appeared = True
+                logger.debug("[sto_resolve] Turnstile modal appeared (%dms)", elapsed_ms)
+                break
 
-                # Strategy A: search all page frames by URL
-                try:
-                    for frame in page.frames:
-                        if "challenges.cloudflare.com" in frame.url:
-                            try:
-                                elem = frame.frame_element()
-                                bb = elem.bounding_box()
-                                if bb and bb["width"] > 0:
-                                    iframe_bb = bb
-                                    break
-                            except Exception:
-                                pass
-                except Exception:
-                    pass
-
-                # Strategy B: DOM locator with explicit wait
-                if not (iframe_bb and iframe_bb["width"] > 0):
-                    try:
-                        loc = page.locator(
-                            "#player-prepare-turnstile iframe,"
-                            " iframe[src*='challenges.cloudflare.com']"
-                        ).first
-                        loc.wait_for(state="attached", timeout=3_000)
-                        iframe_bb = loc.bounding_box()
-                    except Exception:
-                        pass
-
-                if iframe_bb and iframe_bb["width"] > 0 and iframe_bb["height"] > 0:
-                    # Checkbox is ~24px from the left edge of the widget
-                    checkbox_x = iframe_bb["x"] + min(24, iframe_bb["width"] * 0.1)
-                    checkbox_y = iframe_bb["y"] + iframe_bb["height"] / 2
-                    # Human-like: drift mouse toward the widget before clicking
-                    page.mouse.move(
-                        iframe_bb["x"] + iframe_bb["width"] / 2,
-                        iframe_bb["y"] + iframe_bb["height"] / 2,
-                    )
-                    page.wait_for_timeout(200 + random.randint(0, 150))
-                    page.mouse.move(checkbox_x, checkbox_y)
-                    page.wait_for_timeout(80 + random.randint(0, 70))
-                    logger.debug(
-                        "[sto_resolve] Clicking Turnstile checkbox at (%.0f, %.0f)",
-                        checkbox_x,
-                        checkbox_y,
-                    )
-                    page.mouse.click(checkbox_x, checkbox_y)
-                else:
-                    # Fallback: use the container div but click its LEFT edge (~24px
-                    # in) where the checkbox lives — NOT the center of the container.
-                    container_bb = page.locator("#player-prepare-turnstile").bounding_box()
-                    if container_bb and container_bb["width"] > 0 and container_bb["height"] > 0:
-                        cx = container_bb["x"] + 24
-                        cy = container_bb["y"] + container_bb["height"] / 2
-                        logger.debug(
-                            "[sto_resolve] Clicking Turnstile (container left) at (%.0f, %.0f)",
-                            cx, cy,
-                        )
-                        page.mouse.click(cx, cy)
-                    else:
-                        logger.warning(
-                            "[sto_resolve] Turnstile widget has zero bbox: %s", container_bb
-                        )
-                        page.click("#player-prepare-turnstile", force=True)
-            except Exception as exc:
-                logger.warning("[sto_resolve] Could not click Turnstile: %s", exc)
-
-            # Wait for the cf-turnstile-response token
-            cf_val = ""
-            elapsed_ms = 0
-            _mid_screenshot_taken = False
-            while elapsed_ms < _TURNSTILE_TOKEN_MS and not cf_val:
-                page.wait_for_timeout(500)
-                elapsed_ms += 500
-                if hoster_url is not None:
-                    return hoster_url
-                try:
-                    cf_val = page.eval_on_selector(
-                        "#player-prepare-form input[name='cf-turnstile-response']",
-                        "el => el.value",
-                    )
-                except Exception:
-                    pass
-                # Capture a mid-wait screenshot to debug whether the click landed
-                if not _mid_screenshot_taken and elapsed_ms >= _TURNSTILE_TOKEN_MS // 2:
-                    _mid_screenshot_taken = True
-                    try:
-                        ts = int(time.time())
-                        page.screenshot(path=f"debug_sto_turnstile_{ts}.png")
-                        logger.debug(
-                            "[sto_resolve] Mid-wait screenshot: debug_sto_turnstile_%d.png", ts
-                        )
-                    except Exception:
-                        pass
-
-            if cf_val:
-                logger.debug("[sto_resolve] Turnstile token obtained")
-            else:
-                logger.warning("[sto_resolve] Turnstile token not received — submitting anyway")
-
-            # Submit the form
-            try:
-                page.click("#player-prepare-form button[type='submit']")
-                logger.debug("[sto_resolve] Form submitted")
-            except Exception as exc:
-                raise RuntimeError(f"[sto_resolve] Could not click submit: {exc}") from exc
-
-            # Wait for the iframe to navigate to the hoster URL
-            elapsed_ms = 0
-            while elapsed_ms < _HOSTER_NAV_MS and hoster_url is None:
-                page.wait_for_timeout(500)
-                elapsed_ms += 500
-
-            if hoster_url is None:
-                ts = int(time.time())
-                try:
-                    page.screenshot(path=f"debug_sto_{ts}.png", full_page=True)
-                    logger.warning("[sto_resolve] Screenshot saved: debug_sto_%d.png", ts)
-                except Exception:
-                    pass
-                raise RuntimeError(
-                    f"[sto_resolve] Hoster URL not captured after form submit. "
-                    f"play_url={play_url!r}"
-                )
-
-            logger.debug("[sto_resolve] %s → %s", play_url[:60], hoster_url)
+        if hoster_url is not None:
             return hoster_url
 
-        finally:
-            ctx.close()
+        if not modal_appeared:
+            ts = int(time.time())
+            try:
+                page.screenshot(path=f"debug_sto_{ts}.png", full_page=True)
+            except Exception:
+                pass
+            raise RuntimeError(
+                "[sto_resolve] Neither fast-path resolution nor Turnstile modal "
+                f"appeared within {_PHASE1_WAIT_MS // 1000}s. episode_url={load_url!r}"
+            )
+
+        # Inject our specific t token into the form
+        try:
+            page.eval_on_selector(
+                "#player-prepare-token",
+                f"el => el.value = {t_param!r}",
+            )
+            logger.debug("[sto_resolve] Injected t token into form")
+        except Exception as exc:
+            logger.warning("[sto_resolve] Could not inject t token: %s", exc)
+
+        # Wait for the Turnstile widget to fully render (checkbox appears)
+        logger.debug("[sto_resolve] Waiting %dms for Turnstile widget ...", _TURNSTILE_INIT_MS)
+        page.wait_for_timeout(_TURNSTILE_INIT_MS)
+
+        if hoster_url is not None:
+            return hoster_url
+
+        # Click the Turnstile checkbox. CF renders the widget inside a sandboxed
+        # iframe; the actual checkbox is on the LEFT side of that iframe (~24px
+        # from its left edge), not at the center of the outer container div.
+        #
+        # Strategy A: find the CF frame by URL via page.frames — this is more
+        # reliable than a DOM selector because the src attr may not be set yet.
+        # Strategy B: DOM locator with an explicit wait.
+        # Fallback: outer container, but click its LEFT edge, not center.
+        try:
+            iframe_bb = None
+
+            # Strategy A: search all page frames by URL
+            try:
+                for frame in page.frames:
+                    if "challenges.cloudflare.com" in frame.url:
+                        try:
+                            elem = frame.frame_element()
+                            bb = elem.bounding_box()
+                            if bb and bb["width"] > 0:
+                                iframe_bb = bb
+                                break
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+
+            # Strategy B: DOM locator with explicit wait
+            if not (iframe_bb and iframe_bb["width"] > 0):
+                try:
+                    loc = page.locator(
+                        "#player-prepare-turnstile iframe,"
+                        " iframe[src*='challenges.cloudflare.com']"
+                    ).first
+                    loc.wait_for(state="attached", timeout=3_000)
+                    iframe_bb = loc.bounding_box()
+                except Exception:
+                    pass
+
+            if iframe_bb and iframe_bb["width"] > 0 and iframe_bb["height"] > 0:
+                # Checkbox is ~24px from the left edge of the widget
+                checkbox_x = iframe_bb["x"] + min(24, iframe_bb["width"] * 0.1)
+                checkbox_y = iframe_bb["y"] + iframe_bb["height"] / 2
+                # Human-like: drift mouse toward the widget before clicking
+                page.mouse.move(
+                    iframe_bb["x"] + iframe_bb["width"] / 2,
+                    iframe_bb["y"] + iframe_bb["height"] / 2,
+                )
+                page.wait_for_timeout(200 + random.randint(0, 150))
+                page.mouse.move(checkbox_x, checkbox_y)
+                page.wait_for_timeout(80 + random.randint(0, 70))
+                logger.debug(
+                    "[sto_resolve] Clicking Turnstile checkbox at (%.0f, %.0f)",
+                    checkbox_x,
+                    checkbox_y,
+                )
+                page.mouse.click(checkbox_x, checkbox_y)
+            else:
+                # Fallback: use the container div but click its LEFT edge (~24px
+                # in) where the checkbox lives — NOT the center of the container.
+                container_bb = page.locator("#player-prepare-turnstile").bounding_box()
+                if container_bb and container_bb["width"] > 0 and container_bb["height"] > 0:
+                    cx = container_bb["x"] + 24
+                    cy = container_bb["y"] + container_bb["height"] / 2
+                    logger.debug(
+                        "[sto_resolve] Clicking Turnstile (container left) at (%.0f, %.0f)",
+                        cx, cy,
+                    )
+                    page.mouse.click(cx, cy)
+                else:
+                    logger.warning(
+                        "[sto_resolve] Turnstile widget has zero bbox: %s", container_bb
+                    )
+                    page.click("#player-prepare-turnstile", force=True)
+        except Exception as exc:
+            logger.warning("[sto_resolve] Could not click Turnstile: %s", exc)
+
+        # Wait for the cf-turnstile-response token
+        cf_val = ""
+        elapsed_ms = 0
+        _mid_screenshot_taken = False
+        while elapsed_ms < _TURNSTILE_TOKEN_MS and not cf_val:
+            page.wait_for_timeout(500)
+            elapsed_ms += 500
+            if hoster_url is not None:
+                return hoster_url
+            try:
+                cf_val = page.eval_on_selector(
+                    "#player-prepare-form input[name='cf-turnstile-response']",
+                    "el => el.value",
+                )
+            except Exception:
+                pass
+            # Capture a mid-wait screenshot to debug whether the click landed
+            if not _mid_screenshot_taken and elapsed_ms >= _TURNSTILE_TOKEN_MS // 2:
+                _mid_screenshot_taken = True
+                try:
+                    ts = int(time.time())
+                    page.screenshot(path=f"debug_sto_turnstile_{ts}.png")
+                    logger.debug(
+                        "[sto_resolve] Mid-wait screenshot: debug_sto_turnstile_%d.png", ts
+                    )
+                except Exception:
+                    pass
+
+        if cf_val:
+            logger.debug("[sto_resolve] Turnstile token obtained")
+        else:
+            logger.warning("[sto_resolve] Turnstile token not received — submitting anyway")
+
+        # Submit the form
+        try:
+            page.click("#player-prepare-form button[type='submit']")
+            logger.debug("[sto_resolve] Form submitted")
+        except Exception as exc:
+            raise RuntimeError(f"[sto_resolve] Could not click submit: {exc}") from exc
+
+        # Wait for the iframe to navigate to the hoster URL
+        elapsed_ms = 0
+        while elapsed_ms < _HOSTER_NAV_MS and hoster_url is None:
+            page.wait_for_timeout(500)
+            elapsed_ms += 500
+
+        if hoster_url is None:
+            ts = int(time.time())
+            try:
+                page.screenshot(path=f"debug_sto_{ts}.png", full_page=True)
+                logger.warning("[sto_resolve] Screenshot saved: debug_sto_%d.png", ts)
+            except Exception:
+                pass
+            raise RuntimeError(
+                f"[sto_resolve] Hoster URL not captured after form submit. "
+                f"play_url={play_url!r}"
+            )
+
+        logger.debug("[sto_resolve] %s → %s", play_url[:60], hoster_url)
+        return hoster_url
+
+    finally:
+        ctx.close()
 
 
 if __name__ == "__main__":
