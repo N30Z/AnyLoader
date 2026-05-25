@@ -6017,6 +6017,150 @@ body[data-theme="dark"] .episode-progress-text {
     background: #dd6b20 !important;
 }
 
+/* Subscription language + push rows */
+.sub-lang-row {
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    margin-bottom: 0.5rem;
+}
+
+.sub-lang-label {
+    color: var(--text-tertiary);
+    font-size: 0.85rem;
+    white-space: nowrap;
+}
+
+.sub-lang-buttons {
+    display: flex;
+    gap: 0.35rem;
+    flex-wrap: wrap;
+}
+
+.sub-lang-buttons .language-btn img {
+    height: 22px !important;
+}
+
+.sub-push-row {
+    align-items: center;
+    gap: 0.6rem;
+    flex-wrap: wrap;
+    margin-bottom: 0.25rem;
+}
+
+.sub-push-hint {
+    font-size: 0.78rem;
+    color: var(--text-tertiary);
+}
+
+.push-enable-btn {
+    font-size: 0.8rem;
+    padding: 0.3rem 0.7rem !important;
+    height: auto !important;
+    white-space: nowrap;
+}
+
+.push-enable-btn.active {
+    background: var(--accent-primary) !important;
+    border-color: var(--accent-primary) !important;
+    color: #fff !important;
+}
+
+/* Quick-select bar in download modal */
+.quick-select-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 6px 10px;
+    flex-wrap: wrap;
+    border-bottom: 1px solid var(--border-color);
+    background: var(--bg-secondary);
+}
+
+.qs-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 26px;
+    padding: 0 9px;
+    border-radius: 5px;
+    border: 1px solid var(--border-color);
+    background: var(--tree-header-bg);
+    color: var(--text-secondary);
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    white-space: nowrap;
+}
+
+.qs-btn:hover {
+    background: var(--accent-primary);
+    border-color: var(--accent-primary);
+    color: #fff;
+    transform: translateY(-1px);
+    box-shadow: 0 3px 8px rgba(var(--accent-primary-rgb), 0.35);
+}
+
+.qs-btn-clear {
+    color: var(--text-tertiary);
+    border-style: dashed;
+}
+
+.qs-btn-clear:hover {
+    background: #e53e3e;
+    border-color: #e53e3e;
+    color: #fff;
+}
+
+/* Per-episode language availability tags */
+.ep-lang-tags {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    margin-left: 6px;
+    vertical-align: middle;
+}
+
+.ep-lang-tag {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 3px;
+    padding: 0 2px;
+    font-size: 0.65rem;
+    font-weight: 700;
+    line-height: 1;
+}
+
+.ep-lang-tag img {
+    height: 12px;
+    width: auto;
+    display: block;
+}
+
+.ep-lang-has img {
+    opacity: 1;
+}
+
+.ep-lang-missing img {
+    opacity: 0.3;
+    filter: grayscale(1);
+}
+
+.ep-lang-missing {
+    position: relative;
+}
+
+.ep-lang-missing::after {
+    content: '';
+    position: absolute;
+    inset: -1px;
+    border-radius: 3px;
+    border: 1px solid rgba(229, 62, 62, 0.6);
+    pointer-events: none;
+}
+
 /* Continue Watching section on home page */
 .cw-stats-row {
     display: flex;
