@@ -183,7 +183,7 @@ function V3MobileLibrary({ onNavigate = () => {}, onOpenSeries = () => {}, onOpe
             background: "transparent", border: "none", cursor: "pointer", textAlign: "left",
             borderBottom: `1px solid ${v3.borderSoft}`, alignItems: "center",
           }}>
-            <MediaCover title={sr.title} hue={sr.hue} kind={sr.kind || "movie"} width={48} />
+            <MediaCover title={sr.title} cover={sr.cover} hue={sr.hue} kind={sr.kind || "movie"} width={48} />
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ fontFamily: "Geist, sans-serif", fontSize: 13.5, fontWeight: 600, color: v3.text, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                 {sr.title}
@@ -299,7 +299,7 @@ function V3MobileSubs({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQu
             padding: "14px 0", borderBottom: `1px solid ${v3.borderSoft}`,
             display: "flex", alignItems: "center", gap: 12, cursor: "pointer",
           }}>
-            <MediaCover title={s.title} hue={s.hue} kind={s.kind} width={44} />
+            <MediaCover title={s.title} cover={s.cover} hue={s.hue} kind={s.kind} width={44} />
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ fontFamily: "Geist, sans-serif", fontSize: 13, fontWeight: 600, color: v3.text }}>
                 {s.title}
@@ -874,7 +874,7 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
         padding: "4px 20px 16px", flexShrink: 0, display: "flex", gap: 12, alignItems: "flex-start",
         borderBottom: `1px solid ${v3.borderSoft}`,
       }}>
-        <MediaCover title={s.title} hue={s.hue} kind={s.kind} width={80} />
+        <MediaCover title={s.title} cover={s.cover} hue={s.hue} kind={s.kind} width={80} />
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 9, letterSpacing: "0.14em", textTransform: "uppercase", color: v3.textMute, marginBottom: 6 }}>
             {s.kind} · {s.site || "aniworld.to"} · {s.year || "2024"}
