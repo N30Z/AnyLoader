@@ -267,18 +267,40 @@ def resolve_link(play_url: str, session=None, episode_url: str | None = None) ->
             # Click the Turnstile checkbox. CF renders the widget inside a sandboxed
             # iframe; the actual checkbox is on the LEFT side of that iframe (~24px
             # from its left edge), not at the center of the outer container div.
+            #
+            # Strategy A: find the CF frame by URL via page.frames — this is more
+            # reliable than a DOM selector because the src attr may not be set yet.
+            # Strategy B: DOM locator with an explicit wait.
+            # Fallback: outer container, but click its LEFT edge, not center.
             try:
-                # Try to locate the CF Turnstile iframe directly so we click at the
-                # checkbox position rather than somewhere in the outer container.
-                iframe_loc = page.locator(
-                    "#player-prepare-turnstile iframe[src*='challenges.cloudflare'],"
-                    "#player-prepare-turnstile iframe[src*='turnstile'],"
-                    "#player-prepare-turnstile iframe"
-                ).first
+                iframe_bb = None
+
+                # Strategy A: search all page frames by URL
                 try:
-                    iframe_bb = iframe_loc.bounding_box(timeout=2_000)
+                    for frame in page.frames:
+                        if "challenges.cloudflare.com" in frame.url:
+                            try:
+                                elem = frame.frame_element()
+                                bb = elem.bounding_box()
+                                if bb and bb["width"] > 0:
+                                    iframe_bb = bb
+                                    break
+                            except Exception:
+                                pass
                 except Exception:
-                    iframe_bb = None
+                    pass
+
+                # Strategy B: DOM locator with explicit wait
+                if not (iframe_bb and iframe_bb["width"] > 0):
+                    try:
+                        loc = page.locator(
+                            "#player-prepare-turnstile iframe,"
+                            " iframe[src*='challenges.cloudflare.com']"
+                        ).first
+                        loc.wait_for(state="attached", timeout=3_000)
+                        iframe_bb = loc.bounding_box()
+                    except Exception:
+                        pass
 
                 if iframe_bb and iframe_bb["width"] > 0 and iframe_bb["height"] > 0:
                     # Checkbox is ~24px from the left edge of the widget
@@ -299,13 +321,15 @@ def resolve_link(play_url: str, session=None, episode_url: str | None = None) ->
                     )
                     page.mouse.click(checkbox_x, checkbox_y)
                 else:
-                    # Fallback: click the center of the outer container
+                    # Fallback: use the container div but click its LEFT edge (~24px
+                    # in) where the checkbox lives — NOT the center of the container.
                     container_bb = page.locator("#player-prepare-turnstile").bounding_box()
                     if container_bb and container_bb["width"] > 0 and container_bb["height"] > 0:
-                        cx = container_bb["x"] + container_bb["width"] / 2
+                        cx = container_bb["x"] + 24
                         cy = container_bb["y"] + container_bb["height"] / 2
                         logger.debug(
-                            "[sto_resolve] Clicking Turnstile container at (%.0f, %.0f)", cx, cy
+                            "[sto_resolve] Clicking Turnstile (container left) at (%.0f, %.0f)",
+                            cx, cy,
                         )
                         page.mouse.click(cx, cy)
                     else:
