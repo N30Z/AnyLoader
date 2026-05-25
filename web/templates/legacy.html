@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>AnyLoader - Web Interface</title>
-    <!-- Smartphone redirect → mobile_v2 (runs before CSS to avoid flash) -->
+    <!-- Smartphone redirect → main app (runs before CSS to avoid flash) -->
     <script>
     (function() {
         // ?desktop=1 lets the user permanently opt out for this session
@@ -19,7 +19,7 @@
             && /Android|iPhone|iPod/i.test(navigator.userAgent)
             && !/iPad/i.test(navigator.userAgent);
 
-        if (isMobile) location.replace('/mobile_v2');
+        if (isMobile) location.replace('/');
     })();
     </script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
