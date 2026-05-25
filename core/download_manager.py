@@ -345,10 +345,15 @@ def _worker(download_id: str, url: str, language: str | None, preferences: dict,
             # Resolve s.to /r?t=... redirect tokens on-demand (only for the chosen link)
             if "s.to/r" in hoster_url and "?t=" in hoster_url:
                 from sites.sto_resolve import resolve_link as _sto_resolve
+                from sites import s_to as _s_to_module
                 episode_url = link.get("_episode_url") or url
                 _set(download_id, status="resolving")
                 try:
-                    hoster_url = _sto_resolve(hoster_url, episode_url=episode_url)
+                    hoster_url = _sto_resolve(
+                        hoster_url,
+                        session=_s_to_module._session,
+                        episode_url=episode_url,
+                    )
                 except Exception as exc:
                     logger.warning("s.to resolve_link failed for %s: %s", hoster_url[:60], exc)
                     unknown_links.append(link)
