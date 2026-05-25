@@ -380,10 +380,13 @@ def _browser_resolve(play_url: str, session, load_url: str) -> str:
         except Exception as exc:
             logger.warning("[sto_resolve] Could not click Turnstile: %s", exc)
 
-        # Wait for the cf-turnstile-response token
+        # Wait for the cf-turnstile-response token.
+        # If no token arrives within 5 s the first click likely fired before
+        # the widget's internal JS finished initializing — retry once.
         cf_val = ""
         elapsed_ms = 0
         _mid_screenshot_taken = False
+        _click_retried = False
         while elapsed_ms < _TURNSTILE_TOKEN_MS and not cf_val:
             page.wait_for_timeout(500)
             elapsed_ms += 500
@@ -396,6 +399,35 @@ def _browser_resolve(play_url: str, session, load_url: str) -> str:
                 )
             except Exception:
                 pass
+            # One retry at 5 s — re-locate the iframe so stale coordinates
+            # from a layout shift don't cause the click to miss again.
+            if not _click_retried and elapsed_ms >= 5_000 and not cf_val:
+                _click_retried = True
+                try:
+                    retry_bb = None
+                    for frame in page.frames:
+                        if "challenges.cloudflare.com" in frame.url:
+                            try:
+                                elem = frame.frame_element()
+                                bb = elem.bounding_box()
+                                if bb and bb["width"] > 0:
+                                    retry_bb = bb
+                                    break
+                            except Exception:
+                                pass
+                    if retry_bb:
+                        rx = retry_bb["x"] + min(24, retry_bb["width"] * 0.1)
+                        ry = retry_bb["y"] + retry_bb["height"] / 2
+                        page.mouse.move(rx + 8, ry - 4)
+                        page.wait_for_timeout(100 + random.randint(0, 80))
+                        page.mouse.move(rx, ry)
+                        page.wait_for_timeout(60 + random.randint(0, 40))
+                        logger.debug(
+                            "[sto_resolve] Retry Turnstile click at (%.0f, %.0f)", rx, ry
+                        )
+                        page.mouse.click(rx, ry)
+                except Exception as exc:
+                    logger.debug("[sto_resolve] Retry click failed: %s", exc)
             # Capture a mid-wait screenshot to debug whether the click landed
             if not _mid_screenshot_taken and elapsed_ms >= _TURNSTILE_TOKEN_MS // 2:
                 _mid_screenshot_taken = True
