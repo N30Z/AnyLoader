@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import atexit
 import logging
+import random
 import threading
 import time
 from urllib.parse import parse_qs, urlparse
@@ -263,24 +264,62 @@ def resolve_link(play_url: str, session=None, episode_url: str | None = None) ->
             if hoster_url is not None:
                 return hoster_url
 
-            # Click the center of the Turnstile container to trigger the checkbox
+            # Click the Turnstile checkbox. CF renders the widget inside a sandboxed
+            # iframe; the actual checkbox is on the LEFT side of that iframe (~24px
+            # from its left edge), not at the center of the outer container div.
             try:
-                bb = page.locator("#player-prepare-turnstile").bounding_box()
-                if bb and bb["width"] > 0 and bb["height"] > 0:
-                    cx = bb["x"] + bb["width"] / 2
-                    cy = bb["y"] + bb["height"] / 2
-                    logger.debug("[sto_resolve] Clicking Turnstile at (%.0f, %.0f)", cx, cy)
-                    page.mouse.click(cx, cy)
+                # Try to locate the CF Turnstile iframe directly so we click at the
+                # checkbox position rather than somewhere in the outer container.
+                iframe_loc = page.locator(
+                    "#player-prepare-turnstile iframe[src*='challenges.cloudflare'],"
+                    "#player-prepare-turnstile iframe[src*='turnstile'],"
+                    "#player-prepare-turnstile iframe"
+                ).first
+                try:
+                    iframe_bb = iframe_loc.bounding_box(timeout=2_000)
+                except Exception:
+                    iframe_bb = None
+
+                if iframe_bb and iframe_bb["width"] > 0 and iframe_bb["height"] > 0:
+                    # Checkbox is ~24px from the left edge of the widget
+                    checkbox_x = iframe_bb["x"] + min(24, iframe_bb["width"] * 0.1)
+                    checkbox_y = iframe_bb["y"] + iframe_bb["height"] / 2
+                    # Human-like: drift mouse toward the widget before clicking
+                    page.mouse.move(
+                        iframe_bb["x"] + iframe_bb["width"] / 2,
+                        iframe_bb["y"] + iframe_bb["height"] / 2,
+                    )
+                    page.wait_for_timeout(200 + random.randint(0, 150))
+                    page.mouse.move(checkbox_x, checkbox_y)
+                    page.wait_for_timeout(80 + random.randint(0, 70))
+                    logger.debug(
+                        "[sto_resolve] Clicking Turnstile checkbox at (%.0f, %.0f)",
+                        checkbox_x,
+                        checkbox_y,
+                    )
+                    page.mouse.click(checkbox_x, checkbox_y)
                 else:
-                    logger.warning("[sto_resolve] Turnstile widget has zero bbox: %s", bb)
-                    # Fallback: click where modal content would be
-                    page.click("#player-prepare-turnstile", force=True)
+                    # Fallback: click the center of the outer container
+                    container_bb = page.locator("#player-prepare-turnstile").bounding_box()
+                    if container_bb and container_bb["width"] > 0 and container_bb["height"] > 0:
+                        cx = container_bb["x"] + container_bb["width"] / 2
+                        cy = container_bb["y"] + container_bb["height"] / 2
+                        logger.debug(
+                            "[sto_resolve] Clicking Turnstile container at (%.0f, %.0f)", cx, cy
+                        )
+                        page.mouse.click(cx, cy)
+                    else:
+                        logger.warning(
+                            "[sto_resolve] Turnstile widget has zero bbox: %s", container_bb
+                        )
+                        page.click("#player-prepare-turnstile", force=True)
             except Exception as exc:
                 logger.warning("[sto_resolve] Could not click Turnstile: %s", exc)
 
             # Wait for the cf-turnstile-response token
             cf_val = ""
             elapsed_ms = 0
+            _mid_screenshot_taken = False
             while elapsed_ms < _TURNSTILE_TOKEN_MS and not cf_val:
                 page.wait_for_timeout(500)
                 elapsed_ms += 500
@@ -293,6 +332,17 @@ def resolve_link(play_url: str, session=None, episode_url: str | None = None) ->
                     )
                 except Exception:
                     pass
+                # Capture a mid-wait screenshot to debug whether the click landed
+                if not _mid_screenshot_taken and elapsed_ms >= _TURNSTILE_TOKEN_MS // 2:
+                    _mid_screenshot_taken = True
+                    try:
+                        ts = int(time.time())
+                        page.screenshot(path=f"debug_sto_turnstile_{ts}.png")
+                        logger.debug(
+                            "[sto_resolve] Mid-wait screenshot: debug_sto_turnstile_%d.png", ts
+                        )
+                    except Exception:
+                        pass
 
             if cf_val:
                 logger.debug("[sto_resolve] Turnstile token obtained")
