@@ -76,6 +76,20 @@ def _session_cookies(session) -> list[dict]:
         return []
 
 
+def _sync_browser_cookies(ctx, session) -> None:
+    """Copy DDoS-Guard cookies from the browser context back into the curl_cffi session."""
+    if session is None:
+        return
+    try:
+        for cookie in ctx.cookies(BASE_URL):
+            name = cookie.get("name", "")
+            if name.startswith("__ddg") or name in ("PHPSESSID", "laravel_session"):
+                session.cookies.set(name, cookie["value"])
+                logger.debug("[sto_resolve] Synced cookie %s to curl_cffi session", name)
+    except Exception as exc:
+        logger.debug("[sto_resolve] Cookie sync failed: %s", exc)
+
+
 def _extract_t_param(play_url: str) -> str:
     full = play_url if play_url.startswith("http") else BASE_URL + play_url
     params = parse_qs(urlparse(full).query)
@@ -185,6 +199,10 @@ def resolve_link(play_url: str, session=None, episode_url: str | None = None) ->
                 page.goto(BASE_URL, wait_until="domcontentloaded", timeout=30_000)
             except Exception:
                 pass
+
+            # Sync cookies earned from DDoS-Guard challenge back to curl_cffi session
+            # so future calls can use the HTTP fast path instead of Camoufox.
+            _sync_browser_cookies(ctx, session)
 
             # Load episode page — player-iframe fires frameBridge → modal or auto-submit
             logger.debug("[sto_resolve] Loading episode page: %s", load_url)
