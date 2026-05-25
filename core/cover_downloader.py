@@ -92,19 +92,27 @@ def get_cover_url(
     size: str = HD_SIZE,
 ) -> str | None:
     """
-    Return an HD cover URL, preferring TMDB over *fallback_url*.
+    Return the best available cover URL.
+
+    Priority: site cover (*fallback_url*) → TMDB.  TMDB is only queried when
+    no site cover is available, avoiding unnecessary API calls.
 
     Args:
         title:        Show or movie title to look up.
         year:         Release/air year (improves match accuracy).
         media_type:   "movie", "series", "tv", or "anime". None searches both.
-        fallback_url: URL to return when TMDB finds nothing usable.
+        fallback_url: Site-scraped cover URL; returned immediately when set.
         size:         TMDB image size token (default: HD_SIZE = w780).
 
     Returns:
-        HTTPS poster URL, or *fallback_url*, or None.
+        HTTPS poster URL, or None.
     """
     if not title:
+        return fallback_url
+
+    # Site cover is primary — return it immediately without hitting TMDB.
+    if fallback_url:
+        logger.log(COVER, "Using site cover for %r: %s", title, fallback_url)
         return fallback_url
 
     title = html.unescape(title)
@@ -137,20 +145,17 @@ def get_cover_url(
     if best:
         url = _poster_url(best, size)
         if url:
-            logger.log(COVER, "Cover resolved via TMDB for %r: %s", title, url)
+            logger.log(COVER, "Cover resolved via TMDB fallback for %r: %s", title, url)
             return url
 
-    if fallback_url:
-        logger.log(COVER, "Cover falling back to source URL for %r: %s", title, fallback_url)
-    else:
-        logger.log(COVER, "No cover found for %r", title)
-    return fallback_url
+    logger.log(COVER, "No cover found for %r", title)
+    return None
 
 
 def enrich_results(results: list[dict], size: str = HD_SIZE) -> list[dict]:
     """
-    Return *results* with each entry's ``cover`` upgraded to an HD TMDB poster.
-    Falls back to the original cover URL when TMDB has no match.
+    Return *results* with each entry's ``cover`` set to the best available
+    image: the site's own cover when present, TMDB poster when not.
     Lookups run in parallel (up to 10 threads).
     """
     if not results:
