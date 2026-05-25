@@ -66,6 +66,7 @@ DEFAULT_PREFS: dict = {
     "default_language": "",
     "preferred_hoster": "",
     "chunks": 10,
+    "stagger_delay": 1,
     "animations_enabled": True,
     "plex_enabled": False,
     "plex_token": "",

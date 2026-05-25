@@ -82,7 +82,8 @@ def enqueue(
         entry = _make_entry(url, anime_title, language, season, episode, all_urls, series_url, site)
         with _lock:
             _queue[entry["id"]] = entry
-        start_delay = i * 6 if stagger else 0
+        stagger_delay = int(preferences.get("stagger_delay", 1))
+        start_delay = i * stagger_delay if stagger else 0
         t = threading.Thread(
             target=_worker,
             args=(entry["id"], url, language, preferences, start_delay),

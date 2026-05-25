@@ -335,10 +335,11 @@ function V3MobileSubs({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQu
 function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProviders = null }) {
   const [showBrowser, setShowBrowser] = React.useState(false);
   const [downloadPath, setDownloadPath] = React.useState(PREFS.general.downloadPath);
-  const [chunks, setChunks]   = React.useState(PREFS.downloads.chunks);
-  const [hoster, setHoster]   = React.useState(PREFS.downloads.preferredHoster);
-  const [retries, setRetries] = React.useState(PREFS.downloads.retries);
-  const [lang, setLang]       = React.useState(PREFS.downloads.defaultLang);
+  const [chunks, setChunks]               = React.useState(PREFS.downloads.chunks);
+  const [hoster, setHoster]               = React.useState(PREFS.downloads.preferredHoster);
+  const [retries, setRetries]             = React.useState(PREFS.downloads.retries);
+  const [lang, setLang]                   = React.useState(PREFS.downloads.defaultLang);
+  const [staggerDelay, setStaggerDelay]   = React.useState(PREFS.downloads.staggerDelay ?? 1);
   const [theme, setTheme]     = React.useState(PREFS.appearance.theme);
   const [density, setDensity] = React.useState(PREFS.appearance.density);
   const [accent, setAccent]   = React.useState(PREFS.appearance.accent);
@@ -427,6 +428,11 @@ function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
             onClick={() => {
               const v = +window.prompt("Retries", String(retries));
               if (v >= 0 && v <= 10) { setRetries(v); PREFS.downloads.retries = v; save({ retries: v }); }
+            }} />
+          <MobilePrefRow label="Episode stagger (s)" value={String(staggerDelay)} action
+            onClick={() => {
+              const v = +window.prompt("Seconds between download starts (0–30)", String(staggerDelay));
+              if (!isNaN(v) && v >= 0 && v <= 30) { setStaggerDelay(v); PREFS.downloads.staggerDelay = v; save({ stagger_delay: v }); }
             }} />
         </MobilePrefGroup>
 

@@ -80,7 +80,8 @@ try {
     window.PREFS = window.PREFS || PREFS;
     PREFS.general.downloadPath = bootstrap.download_dir || PREFS.general.downloadPath;
     PREFS.general.animations   = !!bootstrap.animations_enabled;
-    PREFS.downloads.chunks     = bootstrap.chunks ?? PREFS.downloads.chunks;
+    PREFS.downloads.chunks        = bootstrap.chunks        ?? PREFS.downloads.chunks;
+    PREFS.downloads.staggerDelay  = bootstrap.stagger_delay ?? PREFS.downloads.staggerDelay;
     PREFS.downloads.defaultLang = bootstrap.default_language || PREFS.downloads.defaultLang;
     PREFS.downloads.preferredHoster = bootstrap.preferred_hoster || PREFS.downloads.preferredHoster;
     PREFS.appearance.theme = bootstrap.theme || PREFS.appearance.theme;
