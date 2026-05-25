@@ -8,7 +8,8 @@
  *
  * Globals exposed:
  *   LiveV3HomePage, LiveV3SearchResults, LiveV3FileBrowser,
- *   LiveV3Subscriptions, LiveV3Preferences, LiveV3MobileHomePage, …
+ *   LiveV3Subscriptions, LiveV3Preferences, LiveV3MobileSearch,
+ *   LiveV3Queue — all accept a mobile={bool} prop to pick the right screen.
  *
  * Backend endpoints used: see api.jsx.
  */
@@ -98,7 +99,7 @@ function useLiveData(fetcher, applyToGlobals, deps = []) {
 
 /* ── Live wrappers ───────────────────────────────────────────────── */
 
-function LiveV3HomePage(props) {
+function LiveV3HomePage({ mobile = false, ...props }) {
   const live = useLiveData(
     () => Promise.all([
       api.popularAniworld().catch(() => ({ popular: [], new: [] })),
@@ -106,8 +107,9 @@ function LiveV3HomePage(props) {
       api.popularMovie4k().catch(() => ({ popular: [], new: [] })),
       api.mediaStats().catch(() => null),
       api.watchProgress().catch(() => ({})),
+      api.subscriptions().catch(() => ({ subscriptions: [] })),
     ]),
-    ([aw, sto, m4k, stats, wp]) => {
+    ([aw, sto, m4k, stats, wp, subsData]) => {
       if (aw.popular?.length)  window.SAMPLE_TITLES.anime  = aw.popular.slice(0, 30).map(x => _toItem(x, "anime"));
       if (sto.popular?.length) window.SAMPLE_TITLES.series = sto.popular.slice(0, 30).map(x => _toItem(x, "series"));
       if (m4k.popular?.length) window.SAMPLE_TITLES.movies = m4k.popular.slice(0, 30).map(x => _toItem(x, "movie"));
@@ -116,14 +118,15 @@ function LiveV3HomePage(props) {
         window.STATS.episodes = stats.episodes ?? window.STATS.episodes;
         window.STATS.size     = stats.size     ?? window.STATS.size;
       }
+      window.STATS.subscriptions = (subsData?.subscriptions || []).length;
       const cw = _toContinueWatching(wp);
       if (cw && cw.length) window.SAMPLE_TITLES.continueWatching = cw;
     }
   );
-
+  const Screen = mobile ? V3MobileHomePage : V3HomePage;
   return (
     <React.Fragment>
-      <V3HomePage key={live.tick} {...props} />
+      <Screen key={live.tick} {...props} />
       {live.loading && <LiveBadge label="Loading library…" />}
       {live.error   && <LiveBadge label="Mock data (backend offline)" tone="warn" />}
     </React.Fragment>
@@ -260,7 +263,7 @@ function LiveV3SearchResults({ query, ...props }) {
   return <V3SearchResults key={`${query}-${resultKey}`} query={query} {...props} />;
 }
 
-function LiveV3FileBrowser(props) {
+function LiveV3FileBrowser({ mobile = false, ...props }) {
   const live = useLiveData(
     () => api.files(),
     data => {
@@ -271,11 +274,12 @@ function LiveV3FileBrowser(props) {
           title: s.name,
           cover: s.local_cover || s.cover || "",
           episodes: s.video_count || 0,
-          size: "—",
+          size: s.size ? `${(s.size / 1e9).toFixed(1)} GB` : "—",
           hue: _hueFromTitle(s.name),
           kind: "series",
-          modified: "—",
+          modified: s.modified || "—",
           series_url: s.series_url || "",
+          url: s.series_url || "",
           site: s.site || "",
         }));
       }
@@ -286,23 +290,23 @@ function LiveV3FileBrowser(props) {
           cover: m.local_cover || m.cover || "",
           size: m.size ? `${(m.size / 1e9).toFixed(1)} GB` : "—",
           hue: _hueFromTitle(m.name),
-          duration: "—",
-          modified: "—",
+          duration: m.duration || "—",
+          modified: m.modified || "—",
         }));
       }
     }
   );
-
+  const Screen = mobile ? V3MobileLibrary : V3FileBrowser;
   return (
     <React.Fragment>
-      <V3FileBrowser key={live.tick} {...props} />
+      <Screen key={live.tick} {...props} />
       {live.loading && <LiveBadge label="Loading files…" />}
       {live.error   && <LiveBadge label="Mock data (backend offline)" tone="warn" />}
     </React.Fragment>
   );
 }
 
-function LiveV3Subscriptions(props) {
+function LiveV3Subscriptions({ mobile = false, ...props }) {
   const live = useLiveData(
     () => api.subscriptions(),
     data => {
@@ -337,17 +341,17 @@ function LiveV3Subscriptions(props) {
       }
     }
   );
-
+  const Screen = mobile ? V3MobileSubs : V3Subscriptions;
   return (
     <React.Fragment>
-      <V3Subscriptions key={live.tick} {...props} />
+      <Screen key={live.tick} {...props} />
       {live.loading && <LiveBadge label="Loading subscriptions…" />}
       {live.error   && <LiveBadge label="Mock data (backend offline)" tone="warn" />}
     </React.Fragment>
   );
 }
 
-function LiveV3Preferences(props) {
+function LiveV3Preferences({ mobile = false, ...props }) {
   const live = useLiveData(
     () => api.getPreferences(),
     p => {
@@ -369,7 +373,6 @@ function LiveV3Preferences(props) {
     }
   );
 
-  // Independent fetch for the provider catalogue (so users see actually-loaded modules).
   const [providers, setProviders] = React.useState(null);
   React.useEffect(() => {
     let cancelled = false;
@@ -381,48 +384,17 @@ function LiveV3Preferences(props) {
     return () => { cancelled = true; };
   }, []);
 
+  const Screen = mobile ? V3MobilePrefs : V3Preferences;
   return (
     <React.Fragment>
-      <V3Preferences key={live.tick} liveProviders={providers} {...props} />
+      <Screen key={live.tick} liveProviders={providers} {...props} />
       {live.loading && <LiveBadge label="Loading preferences…" />}
       {live.error   && <LiveBadge label="Mock data (backend offline)" tone="warn" />}
     </React.Fragment>
   );
 }
 
-/* Mobile equivalents — same wrappers, different screen */
-function LiveV3MobileHomePage(props) {
-  const live = useLiveData(
-    () => Promise.all([
-      api.popularAniworld().catch(() => ({ popular: [], new: [] })),
-      api.popularSto().catch(() => ({ popular: [], new: [] })),
-      api.popularMovie4k().catch(() => ({ popular: [], new: [] })),
-      api.mediaStats().catch(() => null),
-      api.watchProgress().catch(() => ({})),
-      api.subscriptions().catch(() => ({ subscriptions: [] })),
-    ]),
-    ([aw, sto, m4k, stats, wp, subsData]) => {
-      if (aw.popular?.length)  window.SAMPLE_TITLES.anime  = aw.popular.slice(0, 30).map(x => _toItem(x, "anime"));
-      if (sto.popular?.length) window.SAMPLE_TITLES.series = sto.popular.slice(0, 30).map(x => _toItem(x, "series"));
-      if (m4k.popular?.length) window.SAMPLE_TITLES.movies = m4k.popular.slice(0, 30).map(x => _toItem(x, "movie"));
-      if (stats) {
-        window.STATS.series   = stats.series   ?? window.STATS.series;
-        window.STATS.episodes = stats.episodes ?? window.STATS.episodes;
-        window.STATS.size     = stats.size     ?? window.STATS.size;
-      }
-      window.STATS.subscriptions = (subsData?.subscriptions || []).length;
-      const cw = _toContinueWatching(wp);
-      if (cw && cw.length) window.SAMPLE_TITLES.continueWatching = cw;
-    }
-  );
-  return (
-    <React.Fragment>
-      <V3MobileHomePage key={live.tick} {...props} />
-      {live.loading && <LiveBadge label="Loading…" />}
-      {live.error   && <LiveBadge label="Mock data (backend offline)" tone="warn" />}
-    </React.Fragment>
-  );
-}
+/* Mobile search still has its own loading UI — kept separate */
 
 function LiveV3MobileSearch({ query, ...props }) {
   const [siteProgress, setSiteProgress] = React.useState([]);
@@ -552,136 +524,17 @@ function LiveV3MobileSearch({ query, ...props }) {
   return <V3MobileSearch query={query} liveResults={liveResults} {...props} />;
 }
 
-function LiveV3MobileLibrary(props) {
-  // Fetch the same /api/files data, then render the mobile library shell.
-  const live = useLiveData(
-    () => api.files(),
-    data => {
-      if (data.series?.length) {
-        window.LIBRARY.series = data.series.map((s, i) => ({
-          id: s.path || `live-s-${i}`,
-          path: s.path,
-          title: s.name,
-          cover: s.local_cover || s.cover || "",
-          episodes: s.video_count || 0,
-          size: s.size ? `${(s.size / 1e9).toFixed(1)} GB` : "—",
-          hue: _hueFromTitle(s.name),
-          kind: "series",
-          modified: s.modified || "",
-          series_url: s.series_url || "",
-          url: s.series_url || "",
-          site: s.site || "",
-        }));
-      }
-      if (data.movies?.length) {
-        window.LIBRARY.movies = data.movies.map((m, i) => ({
-          id: m.path || `live-m-${i}`,
-          title: m.name.replace(/\.[a-z0-9]+$/i, ""),
-          cover: m.local_cover || m.cover || "",
-          size: m.size ? `${(m.size / 1e9).toFixed(1)} GB` : "—",
-          hue: _hueFromTitle(m.name),
-          duration: m.duration || "",
-          modified: m.modified || "",
-        }));
-      }
-    }
-  );
-  return (
-    <React.Fragment>
-      <V3MobileLibrary key={live.tick} {...props} />
-      {live.loading && <LiveBadge label="Loading library…" />}
-      {live.error   && <LiveBadge label="Mock data (backend offline)" tone="warn" />}
-    </React.Fragment>
-  );
-}
-
-function LiveV3MobileSubs(props) {
-  const live = useLiveData(
-    () => api.subscriptions(),
-    data => {
-      const subs = data.subscriptions || [];
-      if (subs.length) {
-        window.SUBSCRIPTIONS = subs.map(s => {
-          let lastChecked = "Never";
-          if (s.last_checked) {
-            try {
-              const d = new Date(typeof s.last_checked === "number" ? s.last_checked * 1000 : s.last_checked);
-              lastChecked = d.toLocaleDateString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-            } catch (_) {}
-          }
-          return {
-            id: s.id,
-            title: s.title,
-            site: s.site || "",
-            cover: s.cover || "",
-            hue: _hueFromTitle(s.title),
-            kind: s.type || s.kind || "series",
-            auto: !!s.auto_download,
-            notify: !!s.notify,
-            lastChecked,
-            latest: `${s.last_episode_count || 0} eps tracked`,
-            missed: 0,
-            series_url: s.series_url || s.url || "",
-            langs: s.langs || s.languages || ["de-dub", "en-sub", "de-sub"],
-            hosters: s.hosters || [],
-            year: s.year || "",
-          };
-        });
-      }
-    }
-  );
-  return (
-    <React.Fragment>
-      <V3MobileSubs key={live.tick} {...props} />
-      {live.loading && <LiveBadge label="Loading subscriptions…" />}
-      {live.error   && <LiveBadge label="Mock data (backend offline)" tone="warn" />}
-    </React.Fragment>
-  );
-}
-
-function LiveV3MobilePrefs(props) {
-  const live = useLiveData(
-    () => api.getPreferences(),
-    p => {
-      if (!p) return;
-      window.PREFS.general.downloadPath = p.download_dir || window.PREFS.general.downloadPath;
-      window.PREFS.general.animations   = !!p.animations_enabled;
-      window.PREFS.downloads.chunks     = p.chunks ?? window.PREFS.downloads.chunks;
-      window.PREFS.downloads.defaultLang = p.default_language || window.PREFS.downloads.defaultLang;
-      window.PREFS.downloads.preferredHoster = p.preferred_hoster || window.PREFS.downloads.preferredHoster;
-      window.PREFS.appearance.theme = p.theme || window.PREFS.appearance.theme;
-      window.PREFS.appearance.density = p.density || window.PREFS.appearance.density;
-      window.PREFS.appearance.accent  = p.accent  || window.PREFS.appearance.accent;
-      if (p.check_interval) {
-        window.PREFS.subscriptions = { ...window.PREFS.subscriptions, checkInterval: p.check_interval };
-      }
-      if (p.providers && typeof p.providers === "object") {
-        window.PREFS.providers = { ...window.PREFS.providers, ...p.providers };
-      }
-    }
-  );
-
-  const [providers, setProviders] = React.useState(null);
-  React.useEffect(() => {
-    let cancelled = false;
-    if (window.api?.providers) {
-      window.api.providers()
-        .then(list => { if (!cancelled) setProviders(list || []); })
-        .catch(err => { if (!cancelled) { console.warn("[live] providers:", err.message); setProviders(null); } });
-    }
-    return () => { cancelled = true; };
-  }, []);
-
-  return (
-    <React.Fragment>
-      <V3MobilePrefs key={live.tick} liveProviders={providers} {...props} />
-      {live.loading && <LiveBadge label="Loading preferences…" />}
-      {live.error   && <LiveBadge label="Mock data (backend offline)" tone="warn" />}
-    </React.Fragment>
-  );
-}
 
 /* ── Live queue wrappers ─────────────────────────────────────────── */
+
+const _PENDING_STATUSES = new Set(["pending", "fetching_links", "resolving", "extracting", "queued"]);
+
+function _normalizeStatus(s) {
+  if (_PENDING_STATUSES.has(s)) return "queued";
+  if (s === "completed") return "complete";
+  if (s === "cancelled") return "error";
+  return s || "queued"; // "downloading" and "error" pass through
+}
 
 function _normalizeQueueItem(item) {
   return {
@@ -689,7 +542,7 @@ function _normalizeQueueItem(item) {
     title:  item.title || item.anime_title || "Unknown",
     ep:     item.episode ? `S${String(item.season || 1).padStart(2,"0")}E${String(item.episode).padStart(2,"0")}` : "—",
     kind:   item.kind || (item.episode ? "series" : "movie"),
-    status: item.status || "queued",
+    status: _normalizeStatus(item.status),
     pct:    item.progress || item.pct || 0,
     speed:  item.speed ? `${item.speed} MB/s` : "—",
     eta:    item.eta || "—",
@@ -724,16 +577,12 @@ function _startQueuePoll(setItems) {
   return () => { cancelled = true; clearInterval(id); };
 }
 
-function LiveV3Queue({ onClose = () => {} }) {
+function LiveV3Queue({ mobile = false, onClose = () => {} }) {
   const [items, setItems] = React.useState(window.SAMPLE_QUEUE || []);
   React.useEffect(() => _startQueuePoll(setItems), []);
-  return <V3QueueModal onClose={onClose} items={items} />;
-}
-
-function LiveV3MobileQueue({ onClose = () => {} }) {
-  const [items, setItems] = React.useState(window.SAMPLE_QUEUE || []);
-  React.useEffect(() => _startQueuePoll(setItems), []);
-  return <V3MobileQueueSheet onClose={onClose} items={items} />;
+  return mobile
+    ? <V3MobileQueueSheet onClose={onClose} items={items} />
+    : <V3QueueModal       onClose={onClose} items={items} />;
 }
 
 /* ── Tiny corner badge that appears while loading or on error ────── */
@@ -791,7 +640,7 @@ const liveActions = {
 
 Object.assign(window, {
   LiveV3HomePage, LiveV3SearchResults, LiveV3FileBrowser, LiveV3Subscriptions, LiveV3Preferences,
-  LiveV3MobileHomePage, LiveV3MobileSearch, LiveV3MobileLibrary, LiveV3MobileSubs, LiveV3MobilePrefs,
-  LiveV3Queue, LiveV3MobileQueue,
+  LiveV3MobileSearch,
+  LiveV3Queue,
   LiveBadge, liveActions,
 });

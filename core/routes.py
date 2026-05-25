@@ -412,15 +412,11 @@ def register_routes(app) -> None:
 
     @app.route("/legacy")
     def legacy():
-        return render_template("index.html", preferences=_load_prefs())
+        return render_template("legacy.html", preferences=_load_prefs())
 
     @app.route("/mobile")
     def mobile():
         return render_template("mobile.html", preferences=_load_prefs())
-
-    @app.route("/mobile_v2")
-    def mobile_v2():
-        return render_template("mobile_v2.html", preferences=_load_prefs())
 
     @app.route("/preferences")
     def preferences():
