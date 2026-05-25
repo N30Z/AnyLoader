@@ -83,6 +83,40 @@ def _extract_t_param(play_url: str) -> str:
     return tokens[0] if tokens else ""
 
 
+_BLOCKED_HOSTS = {"s.to", "www.s.to", "cloudflare.com", "challenges.cloudflare.com"}
+
+def _try_http_resolve(play_url: str, session) -> str | None:
+    """
+    Fast path: follow the /r?t=... redirect with the existing curl_cffi session.
+    Returns the hoster URL if the session cookies are still trusted by DDoS-Guard
+    (i.e. the server issues a plain 302 to the hoster), or None if a challenge
+    page was returned instead.
+    """
+    if session is None:
+        return None
+    full = play_url if play_url.startswith("http") else BASE_URL + play_url
+    try:
+        resp = session.get(full, timeout=10, allow_redirects=True)
+        final = resp.url
+        host = urlparse(final).hostname or ""
+        if host in _BLOCKED_HOSTS or host.endswith(".s.to"):
+            logger.debug("[sto_resolve] HTTP fast-path blocked (landed on %s)", host)
+            return None
+        # Sanity-check: challenge pages are HTML; a real hoster embed is also HTML,
+        # so check the content for cloudflare/ddos-guard fingerprints instead.
+        ct = resp.headers.get("content-type", "")
+        if "text/html" in ct:
+            body_snip = resp.text[:2048].lower()
+            if any(kw in body_snip for kw in ("ddos-guard", "cf-turnstile", "cloudflare", "checking your browser")):
+                logger.debug("[sto_resolve] HTTP fast-path got challenge page")
+                return None
+        logger.debug("[sto_resolve] HTTP fast-path succeeded → %s", final)
+        return final
+    except Exception as exc:
+        logger.debug("[sto_resolve] HTTP fast-path error: %s", exc)
+        return None
+
+
 def resolve_link(play_url: str, session=None, episode_url: str | None = None) -> str:
     """
     Resolve a s.to /r?t=... URL to the actual hoster URL.
@@ -106,6 +140,13 @@ def resolve_link(play_url: str, session=None, episode_url: str | None = None) ->
     t_param = _extract_t_param(play_url)
     if not t_param:
         raise ValueError(f"[sto_resolve] No t= parameter in play_url: {play_url!r}")
+
+    # Fast path: try a plain HTTP redirect follow with the existing curl_cffi session.
+    # When DDoS-Guard trusts the session this returns a 302 immediately (~200ms).
+    # Only fall through to the Camoufox browser if the server issues a challenge.
+    fast = _try_http_resolve(play_url, session)
+    if fast:
+        return fast
 
     load_url = episode_url or BASE_URL
     cookies = _session_cookies(session)
