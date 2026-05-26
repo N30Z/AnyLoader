@@ -371,6 +371,7 @@ function V3FileBrowser({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQ
 /* Subscriptions                                                    */
 /* ---------------------------------------------------------------- */
 function V3Subscriptions({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQueue = () => {} }) {
+  const isServerMode = !!window.SERVER_MODE;
   const [subs, setSubs]       = React.useState([...SUBSCRIPTIONS]);
   const [checking, setChecking]   = React.useState(false);
   const [checkDone, setCheckDone] = React.useState(false);
@@ -443,7 +444,7 @@ function V3Subscriptions({ onNavigate = () => {}, onOpenSeries = () => {}, onOpe
       }}>
         {[
           { l: "Active",          v: subs.length },
-          { l: "Auto-downloading", v: subs.filter(s => s.auto).length, accent: true },
+          ...(!isServerMode ? [{ l: "Auto-downloading", v: subs.filter(s => s.auto).length, accent: true }] : []),
           { l: "Notify only",     v: subs.filter(s => s.notify && !s.auto).length },
           { l: "Missed checks",   v: subs.reduce((a, s) => a + (s.missed || 0), 0) },
         ].map((s, i) => (
@@ -490,6 +491,7 @@ function V3Subscriptions({ onNavigate = () => {}, onOpenSeries = () => {}, onOpe
 
               {/* Options */}
               <div onClick={e => e.stopPropagation()} style={{ display: "flex", alignItems: "center", gap: 10, fontFamily: "Geist, sans-serif", fontSize: 11.5 }}>
+                {!isServerMode && (
                 <label onClick={() => patchSub(s.id, { auto: !s.auto })} style={{ display: "flex", alignItems: "center", gap: 6, color: s.auto ? v3.text : v3.textMute, cursor: "pointer" }}>
                   <div style={{
                     width: 26, height: 14, borderRadius: 10, background: s.auto ? v3.active : v3.borderSoft,
@@ -502,6 +504,7 @@ function V3Subscriptions({ onNavigate = () => {}, onOpenSeries = () => {}, onOpe
                   </div>
                   Auto-download
                 </label>
+                )}
                 <label onClick={() => patchSub(s.id, { notify: !s.notify })} style={{ display: "flex", alignItems: "center", gap: 6, color: s.notify ? v3.text : v3.textMute, cursor: "pointer" }}>
                   <div style={{
                     width: 26, height: 14, borderRadius: 10, background: s.notify ? v3.text : v3.borderSoft,

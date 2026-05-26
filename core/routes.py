@@ -18,7 +18,7 @@ from urllib.parse import quote, urlparse
 
 import requests
 from bs4 import BeautifulSoup
-from flask import abort, jsonify, redirect, render_template, request, send_file, send_from_directory, session, url_for
+from flask import Response, abort, jsonify, redirect, render_template, request, send_file, send_from_directory, session, stream_with_context, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from core import download_manager, search_manager
@@ -767,7 +767,28 @@ def register_routes(app) -> None:
                 "episode": episode_num,
                 "downloaded_at": datetime.now().isoformat(),
             })
-            return redirect(direct_url, 302)
+            # Proxy the file to the client with Content-Disposition: attachment so the
+            # browser saves it to disk rather than playing it inline. The file is never
+            # written to the server — it streams straight through to the client.
+            s_str = str(season or 1).zfill(2)
+            e_str = str(episode_num or 1).zfill(2)
+            safe_title = re.sub(r'[\\/:*?"<>|]', "", anime_title)
+            filename = f"{safe_title} S{s_str}E{e_str}.mp4"
+            upstream = requests.get(direct_url, stream=True, timeout=30,
+                                    headers={"User-Agent": "Mozilla/5.0"})
+            upstream.raise_for_status()
+            content_type = upstream.headers.get("Content-Type", "video/mp4")
+            content_length = upstream.headers.get("Content-Length")
+            resp_headers = {
+                "Content-Disposition": f'attachment; filename="{filename}"',
+                "Content-Type": content_type,
+            }
+            if content_length:
+                resp_headers["Content-Length"] = content_length
+            def _generate():
+                for chunk in upstream.iter_content(chunk_size=65536):
+                    yield chunk
+            return Response(stream_with_context(_generate()), headers=resp_headers, status=200)
         except Exception as exc:
             logger.error("download-direct error: %s", exc)
             return f"Extraction failed: {exc}", 500

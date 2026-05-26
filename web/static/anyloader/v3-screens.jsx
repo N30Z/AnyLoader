@@ -350,7 +350,6 @@ function V3DownloadModal({ series, onClose = () => {} }) {
   };
 
   const isServerMode = !!window.SERVER_MODE;
-  const [dlLinks, setDlLinks] = React.useState(null);
 
   const onStartDownload = async () => {
     const eps = [];
@@ -361,21 +360,32 @@ function V3DownloadModal({ series, onClose = () => {} }) {
     setDl(true);
 
     if (isServerMode) {
-      // Build /api/download-direct links for the user to click
       const seriesUrl = s.url || s.series_url || "";
       const links = eps.map(ep => {
         const params = new URLSearchParams({
-          url: ep.url,
-          lang,
-          title: s.title,
+          url: ep.url, lang, title: s.title,
           season: ep.season ?? ep.n,
           episode: ep.episode ?? ep.n,
           series_url: seriesUrl,
         });
-        return { ...ep, href: `/api/download-direct?${params}` };
+        return { href: `/api/download-direct?${params}`, ep };
       });
-      setDlLinks(links);
+      // Trigger browser downloads directly — backend proxies with Content-Disposition: attachment.
+      // 5+ episodes: 5 s stagger so browsers don't throttle simultaneous download prompts.
+      const stagger = links.length >= 5 ? 5000 : 400;
+      (async () => {
+        for (let i = 0; i < links.length; i++) {
+          if (i > 0) await new Promise(r => setTimeout(r, stagger));
+          const a = document.createElement("a");
+          a.href = links[i].href;
+          a.download = "";
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+        }
+      })();
       setDl(false);
+      onClose();
       return;
     }
 
@@ -624,37 +634,6 @@ function V3DownloadModal({ series, onClose = () => {} }) {
           ))}
         </div>
 
-        {/* Server mode: download links panel */}
-        {dlLinks && dlLinks.length > 0 && (
-          <div style={{
-            padding: "14px 32px", borderTop: `1px solid ${v3.borderSoft}`,
-            background: "oklch(0.14 0.008 270)",
-          }}>
-            <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, textTransform: "uppercase", letterSpacing: "0.1em", color: v3.textMute, marginBottom: 10 }}>
-              Ready to download — click each episode to save to your device
-            </div>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-              {dlLinks.map((lk, i) => (
-                <a key={i} href={lk.href} target="_blank" rel="noopener noreferrer" style={{
-                  display: "inline-flex", alignItems: "center", gap: 6,
-                  background: "transparent", border: `1px solid ${v3.active}`,
-                  color: v3.active, borderRadius: 5, padding: "6px 12px",
-                  fontFamily: "Geist, sans-serif", fontSize: 12, textDecoration: "none", cursor: "pointer",
-                }}>
-                  <Icon name="download" size={11} />
-                  S{String(lk.season ?? 1).padStart(2,"0")}E{String(lk.episode ?? lk.n ?? i+1).padStart(2,"0")}
-                </a>
-              ))}
-            </div>
-            <button onClick={() => setDlLinks(null)} style={{
-              marginTop: 10, background: "transparent", border: "none", color: v3.textMute,
-              fontFamily: "Geist, sans-serif", fontSize: 11.5, cursor: "pointer", padding: 0,
-            }}>
-              Dismiss
-            </button>
-          </div>
-        )}
-
         {/* Footer */}
         <div style={{
           padding: "16px 32px", borderTop: `1px solid ${v3.borderSoft}`,
@@ -729,7 +708,7 @@ function V3DownloadModal({ series, onClose = () => {} }) {
             opacity: total === 0 ? 0.5 : 1,
             display: "flex", alignItems: "center", gap: 6,
           }}>
-            <Icon name="download" size={13} /> {downloading ? "Queuing…" : isServerMode ? "Get download links" : "Start download"}
+            <Icon name="download" size={13} /> {downloading ? "Preparing…" : "Download"}
           </button>
         </div>
       </div>
