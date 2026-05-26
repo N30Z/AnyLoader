@@ -49,6 +49,20 @@
 <body>
 <div id="root"></div>
 
+{# Globals must be set before Babel processes any JSX — use a plain script, not text/babel. #}
+<script>
+(function () {
+  try {
+    var ctx = JSON.parse(document.getElementById("bootstrap-server").textContent || "{}");
+    window.SERVER_MODE  = !!ctx.server_mode;
+    window.CURRENT_USER = ctx.current_user || null;
+    window.IS_ADMIN     = !!ctx.is_admin;
+  } catch (e) {
+    window.SERVER_MODE = false; window.CURRENT_USER = null; window.IS_ADMIN = false;
+  }
+})();
+</script>
+
 {# JSX modules — load order matters: shared base → API → screens → live wrappers. #}
 <script type="text/babel" src="{{ url_for('static', filename='anyloader/shared.jsx') }}"></script>
 <script type="text/babel" src="{{ url_for('static', filename='anyloader/api.jsx') }}"></script>
@@ -73,14 +87,6 @@ function isSmartphone() {
     && /Android|iPhone|iPod/i.test(navigator.userAgent)
     && !/iPad/i.test(navigator.userAgent);
 }
-
-// Hydrate server mode context
-try {
-  const srvCtx = JSON.parse(document.getElementById("bootstrap-server").textContent || "{}");
-  window.SERVER_MODE   = !!srvCtx.server_mode;
-  window.CURRENT_USER  = srvCtx.current_user || null;
-  window.IS_ADMIN      = !!srvCtx.is_admin;
-} catch (e) { window.SERVER_MODE = false; window.CURRENT_USER = null; window.IS_ADMIN = false; }
 
 // Hydrate server-side preferences onto the shared PREFS object so the
 // screens render with real values on first paint.
@@ -138,6 +144,7 @@ function App() {
   }, []);
 
   const onNavigate = (t, p) => {
+    if (window.SERVER_MODE && t === "files") return;
     if (t === "search") { if (p) setQuery(p); setScreen("search"); }
     else setScreen(t);
   };
@@ -147,16 +154,18 @@ function App() {
 
   const isMovie = (item) => item && (item.kind === "movie" || item.kind === "film");
 
+  const isServerMode = !!window.SERVER_MODE;
+
   const screens = isMobile ? {
     home:   <LiveV3HomePage      mobile={true} onNavigate={onNavigate} onOpenSeries={onOpenSeries} onOpenQueue={onOpenQueue} />,
     search: <LiveV3MobileSearch  query={query} onNavigate={onNavigate} onOpenSeries={onOpenSeries} onSearch={onSearch} />,
-    files:  <LiveV3FileBrowser   mobile={true} onNavigate={onNavigate} onOpenSeries={onOpenSeries} onOpenQueue={onOpenQueue} />,
+    ...(isServerMode ? {} : { files: <LiveV3FileBrowser mobile={true} onNavigate={onNavigate} onOpenSeries={onOpenSeries} onOpenQueue={onOpenQueue} /> }),
     subs:   <LiveV3Subscriptions mobile={true} onNavigate={onNavigate} onOpenSeries={onOpenSeries} onOpenQueue={onOpenQueue} />,
     prefs:  <LiveV3Preferences   mobile={true} onNavigate={onNavigate} onOpenQueue={onOpenQueue} />,
   } : {
     home:   <LiveV3HomePage       onNavigate={onNavigate} onOpenSeries={onOpenSeries} onOpenQueue={onOpenQueue} />,
     search: <LiveV3SearchResults  query={query || "anime"} onNavigate={onNavigate} onSearch={onSearch} onOpenSeries={onOpenSeries} onOpenQueue={onOpenQueue} />,
-    files:  <LiveV3FileBrowser    onNavigate={onNavigate} onOpenSeries={onOpenSeries} onOpenQueue={onOpenQueue} />,
+    ...(isServerMode ? {} : { files: <LiveV3FileBrowser onNavigate={onNavigate} onOpenSeries={onOpenSeries} onOpenQueue={onOpenQueue} /> }),
     subs:   <LiveV3Subscriptions  onNavigate={onNavigate} onOpenSeries={onOpenSeries} onOpenQueue={onOpenQueue} />,
     prefs:  <LiveV3Preferences    onNavigate={onNavigate} onOpenQueue={onOpenQueue} />,
   };

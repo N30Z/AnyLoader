@@ -771,6 +771,7 @@ function DirBrowserModal({ initialPath, onSelect, onClose }) {
 }
 
 function V3PrefDownloads() {
+  const isServerMode = !!window.SERVER_MODE;
   const [path, setPath]               = React.useState(PREFS.general.downloadPath);
   const [chunks, setChunks]           = React.useState(PREFS.downloads.chunks);
   const [lang, setLang]               = React.useState(PREFS.downloads.defaultLang);
@@ -801,29 +802,33 @@ function V3PrefDownloads() {
       />
     )}
     <div>
-      <SectionHeader title="Downloads" subtitle="How files are pulled, chunked, and routed." />
-      <PrefRow label="Download directory" sub="Where files land. Subfolders per series are created automatically.">
-        <div style={{ display: "flex", gap: 6 }}>
-          <input
-            value={path}
-            onChange={e => setPath(e.target.value)}
-            onBlur={() => { PREFS.general.downloadPath = path; save({ download_dir: path }); }}
-            style={{ ...inputStyle, width: 280 }}
-          />
-          <button onClick={onBrowse} style={{ ...inputStyle, cursor: "pointer", padding: "8px 14px" }}>
-            Browse
-          </button>
-        </div>
-      </PrefRow>
-      <PrefRow label="Parallel chunks" sub="Number of simultaneous HTTP range requests per file. Higher is faster but heavier on the host.">
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <input type="range" min={1} max={32} value={chunks}
-            onChange={e => setChunks(+e.target.value)}
-            onMouseUp={() => { PREFS.downloads.chunks = chunks; save({ chunks }); }}
-            style={{ width: 180, accentColor: v3.text }} />
-          <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 12, color: v3.text, width: 28, textAlign: "right" }}>{chunks}</span>
-        </div>
-      </PrefRow>
+      <SectionHeader title="Downloads" subtitle={isServerMode ? "Language and hoster preferences for browser downloads." : "How files are pulled, chunked, and routed."} />
+      {!isServerMode && (
+        <PrefRow label="Download directory" sub="Where files land. Subfolders per series are created automatically.">
+          <div style={{ display: "flex", gap: 6 }}>
+            <input
+              value={path}
+              onChange={e => setPath(e.target.value)}
+              onBlur={() => { PREFS.general.downloadPath = path; save({ download_dir: path }); }}
+              style={{ ...inputStyle, width: 280 }}
+            />
+            <button onClick={onBrowse} style={{ ...inputStyle, cursor: "pointer", padding: "8px 14px" }}>
+              Browse
+            </button>
+          </div>
+        </PrefRow>
+      )}
+      {!isServerMode && (
+        <PrefRow label="Parallel chunks" sub="Number of simultaneous HTTP range requests per file. Higher is faster but heavier on the host.">
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <input type="range" min={1} max={32} value={chunks}
+              onChange={e => setChunks(+e.target.value)}
+              onMouseUp={() => { PREFS.downloads.chunks = chunks; save({ chunks }); }}
+              style={{ width: 180, accentColor: v3.text }} />
+            <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 12, color: v3.text, width: 28, textAlign: "right" }}>{chunks}</span>
+          </div>
+        </PrefRow>
+      )}
       <PrefRow label="Default language" sub="Pre-selected in the download modal. You can always override.">
         <div style={{ display: "flex", gap: 6 }}>
           {["de-dub", "en-sub", "de-sub"].map(l => (
@@ -843,20 +848,24 @@ function V3PrefDownloads() {
           {["VOE", "Vidoza", "Doodstream", "Streamtape", "Filemoon", "Vidmoly"].map(h => <option key={h}>{h}</option>)}
         </select>
       </PrefRow>
-      <PrefRow label="Retry on failure" sub="Retries per file before marking as failed.">
-        <input type="number" value={retries} onChange={e => setRetries(+e.target.value)}
-          onBlur={() => { PREFS.downloads.retries = retries; save({ retries }); }}
-          style={{ ...inputStyle, width: 60, textAlign: "center" }} />
-      </PrefRow>
-      <PrefRow label="Episode stagger delay" sub="Seconds between download starts when queuing multiple episodes. 0 = start simultaneously.">
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <input type="range" min={0} max={30} value={staggerDelay}
-            onChange={e => setStaggerDelay(+e.target.value)}
-            onMouseUp={() => { PREFS.downloads.staggerDelay = staggerDelay; save({ stagger_delay: staggerDelay }); }}
-            style={{ width: 140, accentColor: v3.text }} />
-          <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 12, color: v3.text, width: 36, textAlign: "right" }}>{staggerDelay}s</span>
-        </div>
-      </PrefRow>
+      {!isServerMode && (
+        <PrefRow label="Retry on failure" sub="Retries per file before marking as failed.">
+          <input type="number" value={retries} onChange={e => setRetries(+e.target.value)}
+            onBlur={() => { PREFS.downloads.retries = retries; save({ retries }); }}
+            style={{ ...inputStyle, width: 60, textAlign: "center" }} />
+        </PrefRow>
+      )}
+      {!isServerMode && (
+        <PrefRow label="Episode stagger delay" sub="Seconds between download starts when queuing multiple episodes. 0 = start simultaneously.">
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <input type="range" min={0} max={30} value={staggerDelay}
+              onChange={e => setStaggerDelay(+e.target.value)}
+              onMouseUp={() => { PREFS.downloads.staggerDelay = staggerDelay; save({ stagger_delay: staggerDelay }); }}
+              style={{ width: 140, accentColor: v3.text }} />
+            <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 12, color: v3.text, width: 36, textAlign: "right" }}>{staggerDelay}s</span>
+          </div>
+        </PrefRow>
+      )}
     </div>
     </>
   );
