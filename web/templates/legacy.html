@@ -477,6 +477,18 @@
                         <input type="checkbox" id="sub-opt-auto-download">
                         <span>Auto-download new episodes</span>
                     </label>
+                    <!-- Language selection for auto-download (shown when auto-download is checked) -->
+                    <div class="sub-option-row sub-lang-row" id="sub-lang-section" style="display: none;">
+                        <span class="sub-lang-label">Language:</span>
+                        <div id="sub-language-select" class="language-buttons sub-lang-buttons"></div>
+                    </div>
+                    <!-- Browser / PWA push notifications -->
+                    <div class="sub-option-row sub-push-row">
+                        <button class="push-enable-btn secondary-btn">
+                            <i class="fas fa-bell"></i> Enable notifications
+                        </button>
+                        <span class="sub-push-hint">Get browser notifications when new episodes arrive</span>
+                    </div>
                     <div class="sub-option-actions">
                         <button id="sub-confirm-btn" class="primary-btn sub-save-btn">
                             <i class="fas fa-star"></i> Save Subscription

@@ -1,6 +1,6 @@
 // AnyLoader Service Worker — app-shell caching strategy
 
-const CACHE = 'anyloader-shell-v2';
+const CACHE = 'anyloader-shell-v3';
 
 const SHELL = [
   '/',
@@ -8,7 +8,7 @@ const SHELL = [
   '/static/css/style.css',
   '/static/js/app.js',
   '/static/manifest.json',
-  '/static/icons/icon.svg',
+  '/favicon.ico',
 ];
 
 // --- Install: pre-cache app shell ---
@@ -27,6 +27,34 @@ self.addEventListener('activate', event => {
     )
   );
   self.clients.claim();
+});
+
+// --- Push notifications ---
+self.addEventListener('push', event => {
+    let data = { title: 'AnyLoader', body: 'New activity' };
+    try { if (event.data) data = event.data.json(); } catch (e) {}
+    event.waitUntil(
+        self.registration.showNotification(data.title || 'AnyLoader', {
+            body: data.body || '',
+            icon: '/favicon.ico',
+            badge: '/favicon.ico',
+            tag: data.tag || 'anyloader-notification',
+            data: { url: data.url || '/' }
+        })
+    );
+});
+
+self.addEventListener('notificationclick', event => {
+    event.notification.close();
+    const url = (event.notification.data && event.notification.data.url) || '/';
+    event.waitUntil(
+        clients.matchAll({ type: 'window', includeUncontrolled: true }).then(clientList => {
+            for (const client of clientList) {
+                if (client.url.includes(self.location.origin) && 'focus' in client) return client.focus();
+            }
+            if (clients.openWindow) return clients.openWindow(url);
+        })
+    );
 });
 
 // --- Fetch ---

@@ -6,6 +6,16 @@ function escapeHtml(text) {
     return div.innerHTML;
 }
 
+// Shared language constants (used across multiple scopes)
+const LANGUAGE_FLAGS_GLOBAL = {
+    "German Dub": "https://aniworld.to/public/img/german.svg",
+    "Deutsch": "https://aniworld.to/public/img/german.svg",
+    "English Sub": "https://aniworld.to/public/img/japanese-english.svg",
+    "German Sub": "https://aniworld.to/public/img/japanese-german.svg",
+    "English Dub": "https://upload.wikimedia.org/wikipedia/commons/0/0b/English_language.svg",
+    "English": "https://upload.wikimedia.org/wikipedia/commons/0/0b/English_language.svg",
+};
+
 document.addEventListener('DOMContentLoaded', function() {
     console.log('AnyLoader Web Interface loaded');
 
@@ -77,6 +87,7 @@ document.addEventListener('DOMContentLoaded', function() {
     let currentDescription = '';
     let modalWatchProgress = {}; // watch progress for episodes in download modal
     let progressPollInterval = null;
+    let seriesLanguages = []; // available languages for current series in modal
 
     const QUEUED_STATUSES = new Set(['pending', 'fetching_links', 'resolving', 'extracting', 'queued']);
 
@@ -101,6 +112,12 @@ document.addEventListener('DOMContentLoaded', function() {
         "German Sub": "https://aniworld.to/public/img/japanese-german.svg",
         "English Dub": "https://upload.wikimedia.org/wikipedia/commons/0/0b/English_language.svg",
         "English": "https://upload.wikimedia.org/wikipedia/commons/0/0b/English_language.svg",
+    };
+
+    // Short abbreviations for per-episode language indicators
+    const LANGUAGE_ABBR = {
+        "German Dub": "GD", "Deutsch": "DE", "German Sub": "GS",
+        "English Sub": "ES", "English Dub": "ED", "English": "EN",
     };
 
     // Track which queue groups are expanded (persists across poll updates)
@@ -770,6 +787,7 @@ return response.json();
                 availableEpisodes = data.episodes;
                 availableMovies = data.movies || [];
                 currentDescription = data.description || '';
+                seriesLanguages = data.available_languages || [];
                 renderEpisodeTree();
 
                 // Start polling watch progress while modal is open
@@ -779,8 +797,11 @@ return response.json();
                 // Populate language buttons
                 populateLanguageDropdown(
                     currentDownloadData.site,
-                    data.available_languages || []
+                    seriesLanguages
                 );
+
+                // Populate subscription language buttons (if panel is open)
+                if (window.populateSubLanguageButtons) window.populateSubLanguageButtons(seriesLanguages);
 
                 // Show description
                 if (currentDescription && descriptionSection && descriptionText) {
@@ -928,6 +949,22 @@ return response.json();
             if (subUnsubscribeBtn) {
                 subUnsubscribeBtn.style.display = subscribeBtn.classList.contains('is-subscribed') ? 'inline-flex' : 'none';
             }
+            if (!isVisible) {
+                if (window.populateSubLanguageButtons) window.populateSubLanguageButtons(seriesLanguages);
+                // Show lang section only if auto-download is checked
+                const subLangSection = document.getElementById('sub-lang-section');
+                if (subLangSection && subOptAutoDownload) {
+                    subLangSection.style.display = subOptAutoDownload.checked ? 'flex' : 'none';
+                }
+            }
+        });
+    }
+
+    // Toggle sub-language section when auto-download checkbox changes
+    if (subOptAutoDownload) {
+        subOptAutoDownload.addEventListener('change', () => {
+            const subLangSection = document.getElementById('sub-lang-section');
+            if (subLangSection) subLangSection.style.display = subOptAutoDownload.checked ? 'flex' : 'none';
         });
     }
 
@@ -942,6 +979,7 @@ return response.json();
             if (!currentDownloadData) return;
             const notify = subOptNotify ? subOptNotify.checked : true;
             const autoDownload = subOptAutoDownload ? subOptAutoDownload.checked : false;
+            const subLang = (window.getSubSelectedLanguage ? window.getSubSelectedLanguage() : '') || getSelectedLanguage() || currentDownloadData.language || '';
             const isCurrentlySubscribed = subscribeBtn && subscribeBtn.classList.contains('is-subscribed');
 
             if (isCurrentlySubscribed) {
@@ -957,7 +995,7 @@ return response.json();
                         return fetch(`/api/subscriptions/${d.subscription.id}`, {
                             method: 'PUT',
                             headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ notify, auto_download: autoDownload })
+                            body: JSON.stringify({ notify, auto_download: autoDownload, language: subLang })
                         });
                     }
                 })
@@ -980,7 +1018,7 @@ return response.json();
                         title: currentDownloadData.anime,
                         cover: coverUrl,
                         site: currentDownloadData.site,
-                        language: getSelectedLanguage() || currentDownloadData.language || '',
+                        language: subLang,
                         notify,
                         auto_download: autoDownload
                     })
@@ -1104,26 +1142,6 @@ return response.json();
             seasonNav.className = 'season-nav';
             seasonNav.id = 'season-nav';
 
-            // Series-level select-all toggle checkbox
-            const allLabel = document.createElement('label');
-            allLabel.className = 'season-all-toggle';
-            allLabel.title = 'Select / deselect all';
-            const allCheckbox = document.createElement('input');
-            allCheckbox.type = 'checkbox';
-            allCheckbox.id = 'series-select-all';
-            allCheckbox.addEventListener('change', () => {
-                if (allCheckbox.checked) {
-                    selectAllEpisodes();
-                } else {
-                    deselectAllEpisodes();
-                }
-            });
-            allLabel.appendChild(allCheckbox);
-            const allText = document.createElement('span');
-            allText.textContent = 'All';
-            allLabel.appendChild(allText);
-            seasonNav.appendChild(allLabel);
-
             const seasonLabel = document.createElement('span');
             seasonLabel.className = 'season-nav-label';
             seasonLabel.textContent = 'Seasons:';
@@ -1159,6 +1177,29 @@ return response.json();
             }
 
             episodeTree.appendChild(seasonNav);
+
+            // Quick-select action buttons
+            const qsBar = document.createElement('div');
+            qsBar.className = 'quick-select-bar';
+
+            function makeQsBtn(text, onClick, extraClass) {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'qs-btn' + (extraClass ? ' ' + extraClass : '');
+                btn.textContent = text;
+                btn.addEventListener('click', onClick);
+                return btn;
+            }
+
+            qsBar.appendChild(makeQsBtn('All', () => selectAllEpisodes()));
+            qsBar.appendChild(makeQsBtn('Not in Library', () => selectNotInLibrary()));
+            seasonNums.forEach(sNum => {
+                qsBar.appendChild(makeQsBtn(`S${sNum}`, () => selectSeasonEpisodes(sNum)));
+            });
+            qsBar.appendChild(makeQsBtn('First 3', () => selectFirstN(3)));
+            qsBar.appendChild(makeQsBtn('Clear', () => deselectAllEpisodes(), 'qs-btn-clear'));
+
+            episodeTree.appendChild(qsBar);
         }
 
         // No episodes and no movies → show empty state
@@ -1248,12 +1289,34 @@ return response.json();
                     }
                 }
 
+                // Per-episode language availability indicators (shown when episode differs from series)
+                let langHtml = '';
+                if (episode.languages && Array.isArray(episode.languages) && seriesLanguages.length > 0) {
+                    const missing = seriesLanguages.filter(l => !episode.languages.includes(l));
+                    const extra = episode.languages.filter(l => !seriesLanguages.includes(l));
+                    if (missing.length > 0 || extra.length > 0) {
+                        langHtml = '<span class="ep-lang-tags">';
+                        seriesLanguages.forEach(lang => {
+                            const has = episode.languages.includes(lang);
+                            const flag = LANGUAGE_FLAGS[lang];
+                            const abbr = LANGUAGE_ABBR[lang] || lang.slice(0, 2);
+                            const title = has ? lang : `Missing: ${lang}`;
+                            if (flag) {
+                                langHtml += `<span class="ep-lang-tag ${has ? 'ep-lang-has' : 'ep-lang-missing'}" title="${title}"><img src="${flag}" height="12" alt="${abbr}"></span>`;
+                            } else {
+                                langHtml += `<span class="ep-lang-tag ${has ? 'ep-lang-has' : 'ep-lang-missing'}" title="${title}">${abbr}</span>`;
+                            }
+                        });
+                        langHtml += '</span>';
+                    }
+                }
+
                 tr.innerHTML = `
                     <td class="episode-checkbox-cell">
                         <input type="checkbox" class="episode-checkbox" id="episode-${episodeId}" data-local="${isLocal}" ${selectedEpisodes.has(episodeId) ? 'checked' : ''}>
                     </td>
                     <td class="episode-number-cell">${episode.episode}</td>
-                    <td class="episode-title-cell">${formatEpisodeTitle(episode.title)}${localBadge}${progressHtml}</td>
+                    <td class="episode-title-cell">${formatEpisodeTitle(episode.title)}${localBadge}${progressHtml}${langHtml}</td>
                     <td class="episode-actions-cell">${castBtn}${playBtn}</td>
                 `;
 
@@ -1649,38 +1712,98 @@ return response.json();
     }
 
     function selectAllEpisodes() {
-        // Select all episodes
+        // Select all episodes across all seasons (updates Set for hidden seasons too)
         Object.values(availableEpisodes).flat().forEach(episode => {
             const episodeKey = `${episode.season}-${episode.episode}`;
-            const episodeCheckbox = document.getElementById(`episode-${episodeKey}`);
-
-            if (episodeCheckbox) {
-                episodeCheckbox.checked = true;
-                selectedEpisodes.add(episodeKey);
-            }
+            selectedEpisodes.add(episodeKey);
+            const cb = document.getElementById(`episode-${episodeKey}`);
+            if (cb) cb.checked = true;
         });
 
         // Select all movies
         availableMovies.forEach(movie => {
             const movieKey = `movie-${movie.movie}`;
-            const movieCheckbox = document.getElementById(`movie-${movieKey}`);
-
-            if (movieCheckbox) {
-                movieCheckbox.checked = true;
-                selectedEpisodes.add(movieKey);
-            }
+            selectedEpisodes.add(movieKey);
+            const cb = document.getElementById(`movie-${movieKey}`);
+            if (cb) cb.checked = true;
         });
 
-        // Update all season checkboxes
-        Object.keys(availableEpisodes).forEach(seasonNum => {
-            updateSeasonCheckboxState(seasonNum);
-        });
-
-        // Update movies checkbox
+        Object.keys(availableEpisodes).forEach(sNum => updateSeasonCheckboxState(sNum));
         updateMoviesCheckboxState();
-
         updateSeriesCheckboxState();
         updateSelectedCount();
+        updateSelectionMode();
+    }
+
+    function selectNotInLibrary() {
+        selectedEpisodes.clear();
+        document.querySelectorAll('.episode-checkbox').forEach(cb => { cb.checked = false; cb.indeterminate = false; });
+        Object.values(availableEpisodes).flat().forEach(episode => {
+            if (!episode.local) {
+                const key = `${episode.season}-${episode.episode}`;
+                selectedEpisodes.add(key);
+                const cb = document.getElementById(`episode-${key}`);
+                if (cb) cb.checked = true;
+            }
+        });
+        availableMovies.forEach(movie => {
+            if (!movie.local) {
+                const key = `movie-${movie.movie}`;
+                selectedEpisodes.add(key);
+                const cb = document.getElementById(`movie-${key}`);
+                if (cb) cb.checked = true;
+            }
+        });
+        Object.keys(availableEpisodes).forEach(sNum => updateSeasonCheckboxState(sNum));
+        updateMoviesCheckboxState();
+        updateSeriesCheckboxState();
+        updateSelectedCount();
+        updateSelectionMode();
+    }
+
+    function selectSeasonEpisodes(targetSeason) {
+        selectedEpisodes.clear();
+        document.querySelectorAll('.episode-checkbox').forEach(cb => { cb.checked = false; cb.indeterminate = false; });
+        const season = availableEpisodes[targetSeason];
+        if (season) {
+            season.forEach(episode => {
+                if (!episode.local) {
+                    const key = `${episode.season}-${episode.episode}`;
+                    selectedEpisodes.add(key);
+                    const cb = document.getElementById(`episode-${key}`);
+                    if (cb) cb.checked = true;
+                }
+            });
+        }
+        Object.keys(availableEpisodes).forEach(sNum => updateSeasonCheckboxState(sNum));
+        updateMoviesCheckboxState();
+        updateSeriesCheckboxState();
+        updateSelectedCount();
+        updateSelectionMode();
+    }
+
+    function selectFirstN(n) {
+        selectedEpisodes.clear();
+        document.querySelectorAll('.episode-checkbox').forEach(cb => { cb.checked = false; cb.indeterminate = false; });
+        let count = 0;
+        const sortedSeasons = Object.keys(availableEpisodes).sort((a, b) => Number(a) - Number(b));
+        outer: for (const sNum of sortedSeasons) {
+            const sorted = availableEpisodes[sNum].slice().sort((a, b) => a.episode - b.episode);
+            for (const episode of sorted) {
+                if (count >= n) break outer;
+                if (!episode.local) {
+                    const key = `${episode.season}-${episode.episode}`;
+                    selectedEpisodes.add(key);
+                    const cb = document.getElementById(`episode-${key}`);
+                    if (cb) cb.checked = true;
+                    count++;
+                }
+            }
+        }
+        Object.keys(availableEpisodes).forEach(sNum => updateSeasonCheckboxState(sNum));
+        updateSeriesCheckboxState();
+        updateSelectedCount();
+        updateSelectionMode();
     }
 
     function deselectAllEpisodes() {
@@ -2439,15 +2562,26 @@ return response.json();
         return childEl;
     }
 
-    // --- Provider content cache (24-hour localStorage) ---
-    const CACHE_TTL = 24 * 60 * 60 * 1000; // 24 h in ms
+    // --- Provider content cache (daily 6 AM renewal) ---
+
+    function _cacheIsExpired(ts) {
+        const now = Date.now();
+        // Build today's 06:00:00 in local time
+        const d = new Date();
+        d.setHours(6, 0, 0, 0);
+        const today6AM = d.getTime();
+        // Expired if the cache was written before today's 6 AM and it is now at or after 6 AM
+        if (ts < today6AM && now >= today6AM) return true;
+        // Safety fallback: expire after 36 h regardless
+        return now - ts > 36 * 60 * 60 * 1000;
+    }
 
     function _cacheGet(key) {
         try {
             const raw = localStorage.getItem('anyloader_cache_' + key);
             if (!raw) return null;
             const entry = JSON.parse(raw);
-            if (Date.now() - entry.ts > CACHE_TTL) { localStorage.removeItem('anyloader_cache_' + key); return null; }
+            if (_cacheIsExpired(entry.ts)) { localStorage.removeItem('anyloader_cache_' + key); return null; }
             return entry.data;
         } catch (e) { return null; }
     }
@@ -4050,12 +4184,20 @@ document.head.appendChild(style);
     }
 
     function openSubscriptionSettingsModal(sub) {
-        // Simple inline settings overlay
+        // Build language options for this subscription
+        const subLangs = sub.available_languages || [];
+        const subLangButtons = subLangs.map(lang => {
+            const flag = LANGUAGE_FLAGS_GLOBAL[lang];
+            const isActive = lang === (sub.language || '');
+            const img = flag ? `<img src="${flag}" alt="${lang}" height="24">` : lang;
+            return `<button type="button" class="language-btn sub-settings-lang-btn${isActive ? ' active' : ''}" data-language="${lang}" title="${lang}">${img}</button>`;
+        }).join('');
+
         const overlay = document.createElement('div');
         overlay.className = 'modal-overlay';
         overlay.style.display = 'flex';
         overlay.innerHTML = `
-            <div class="modal-content" style="max-width: 380px;">
+            <div class="modal-content" style="max-width: 420px;">
                 <div class="modal-header download-info">
                     <strong>${escapeHtml(sub.title)}</strong>
                     <button class="close-btn" id="sub-settings-close">&times;</button>
@@ -4071,6 +4213,11 @@ document.head.appendChild(style);
                             <input type="checkbox" id="sub-settings-auto" ${sub.auto_download ? 'checked' : ''}>
                             <span>Auto-download new episodes</span>
                         </label>
+                        ${subLangs.length > 0 ? `
+                        <div class="sub-option-row sub-lang-row" id="sub-settings-lang-row" style="display:${sub.auto_download ? 'flex' : 'none'}">
+                            <span>Auto-download language:</span>
+                            <div class="language-buttons sub-lang-buttons">${subLangButtons}</div>
+                        </div>` : ''}
                         <div class="sub-option-actions">
                             <button id="sub-settings-save" class="primary-btn sub-save-btn"><i class="fas fa-save"></i> Save</button>
                             <button id="sub-settings-cancel" class="secondary-btn">Cancel</button>
@@ -4086,13 +4233,32 @@ document.head.appendChild(style);
         overlay.querySelector('#sub-settings-cancel').addEventListener('click', close);
         overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
 
+        // Language button toggle
+        overlay.querySelectorAll('.sub-settings-lang-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                overlay.querySelectorAll('.sub-settings-lang-btn').forEach(b => b.classList.remove('active'));
+                btn.classList.add('active');
+            });
+        });
+
+        // Toggle lang row with auto-download checkbox
+        const autoCheck = overlay.querySelector('#sub-settings-auto');
+        const langRow = overlay.querySelector('#sub-settings-lang-row');
+        if (autoCheck && langRow) {
+            autoCheck.addEventListener('change', () => {
+                langRow.style.display = autoCheck.checked ? 'flex' : 'none';
+            });
+        }
+
         overlay.querySelector('#sub-settings-save').addEventListener('click', () => {
             const notify = overlay.querySelector('#sub-settings-notify').checked;
             const autoDownload = overlay.querySelector('#sub-settings-auto').checked;
+            const activeLangBtn = overlay.querySelector('.sub-settings-lang-btn.active');
+            const language = activeLangBtn ? activeLangBtn.dataset.language : (sub.language || '');
             fetch(`/api/subscriptions/${sub.id}`, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ notify, auto_download: autoDownload })
+                body: JSON.stringify({ notify, auto_download: autoDownload, language })
             })
             .then(r => r.json())
             .then(d => {
@@ -4107,6 +4273,120 @@ document.head.appendChild(style);
         });
     }
 
+    // --- Subscription language helpers ---
+
+    function populateSubLanguageButtons(langs) {
+        const subLangSelect = document.getElementById('sub-language-select');
+        const subLangSection = document.getElementById('sub-lang-section');
+        if (!subLangSelect || !subLangSection) return;
+
+        if (!langs || langs.length === 0) { subLangSection.style.display = 'none'; return; }
+
+        subLangSelect.innerHTML = '';
+        // Default to the currently selected download language (read directly from DOM)
+        const activeDownloadBtn = document.querySelector('#language-select .language-btn.active');
+        const currentLang = activeDownloadBtn ? activeDownloadBtn.dataset.language : '';
+        langs.forEach(lang => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'language-btn' + (lang === currentLang ? ' active' : '');
+            btn.dataset.language = lang;
+            btn.title = lang;
+            const flagUrl = LANGUAGE_FLAGS_GLOBAL[lang] || '';
+            btn.innerHTML = flagUrl ? `<img src="${flagUrl}" alt="${lang}" height="24">` : lang;
+            btn.addEventListener('click', () => {
+                subLangSelect.querySelectorAll('.language-btn').forEach(b => b.classList.remove('active'));
+                btn.classList.add('active');
+            });
+            subLangSelect.appendChild(btn);
+        });
+    }
+
+    function getSubSelectedLanguage() {
+        const btn = document.getElementById('sub-language-select')?.querySelector('.language-btn.active');
+        return btn ? btn.dataset.language : '';
+    }
+
+    // --- Browser / PWA push notifications ---
+
+    function _sendBrowserNotification(title, body, tag) {
+        if (!('Notification' in window) || Notification.permission !== 'granted') return;
+        try {
+            if (navigator.serviceWorker && navigator.serviceWorker.controller) {
+                navigator.serviceWorker.ready.then(reg => {
+                    reg.showNotification(title, { body, icon: '/favicon.ico', tag: tag || 'anyloader', badge: '/favicon.ico' });
+                }).catch(() => new Notification(title, { body, icon: '/favicon.ico', tag: tag || 'anyloader' }));
+            } else {
+                new Notification(title, { body, icon: '/favicon.ico', tag: tag || 'anyloader' });
+            }
+        } catch (e) {}
+    }
+
+    async function requestNotificationPermission() {
+        if (!('Notification' in window)) {
+            showNotification('Notifications are not supported in this browser', 'warning');
+            return false;
+        }
+        if (Notification.permission === 'granted') return true;
+        if (Notification.permission === 'denied') {
+            showNotification('Notification permission was denied. Enable it in browser settings.', 'warning');
+            return false;
+        }
+        const perm = await Notification.requestPermission();
+        if (perm === 'granted') {
+            showNotification('Browser notifications enabled!', 'success');
+            _updatePushBtnUI();
+            // Attempt push subscription (requires backend VAPID support)
+            _subscribePush().catch(() => {});
+            return true;
+        }
+        showNotification('Notification permission denied', 'warning');
+        return false;
+    }
+
+    function _updatePushBtnUI() {
+        const granted = 'Notification' in window && Notification.permission === 'granted';
+        document.querySelectorAll('.push-enable-btn').forEach(btn => {
+            btn.textContent = granted ? 'Notifications on' : 'Enable notifications';
+            btn.classList.toggle('active', granted);
+        });
+    }
+
+    async function _subscribePush() {
+        if (!('serviceWorker' in navigator) || !('PushManager' in window)) return;
+        try {
+            const keyRes = await fetch('/api/push/vapid-key').then(r => r.json()).catch(() => null);
+            if (!keyRes || !keyRes.public_key) return; // backend not configured yet
+            const reg = await navigator.serviceWorker.ready;
+            const existing = await reg.pushManager.getSubscription();
+            if (existing) return; // already subscribed
+            const sub = await reg.pushManager.subscribe({
+                userVisibleOnly: true,
+                applicationServerKey: _urlBase64ToUint8Array(keyRes.public_key)
+            });
+            await fetch('/api/push/subscribe', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(sub.toJSON())
+            });
+        } catch (e) {}
+    }
+
+    function _urlBase64ToUint8Array(base64String) {
+        const padding = '='.repeat((4 - base64String.length % 4) % 4);
+        const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+        const raw = atob(base64);
+        return Uint8Array.from([...raw].map(c => c.charCodeAt(0)));
+    }
+
+    // Wire up any push enable buttons added to the DOM
+    document.addEventListener('click', e => {
+        if (e.target.closest('.push-enable-btn')) requestNotificationPermission();
+    });
+
+    // Init push button state on load
+    _updatePushBtnUI();
+
     // Poll for subscription notifications every 5 minutes
     setInterval(() => {
         fetch('/api/subscriptions/notifications')
@@ -4115,6 +4395,11 @@ document.head.appendChild(style);
                 if (data.success && data.notifications && data.notifications.length > 0) {
                     data.notifications.forEach(n => {
                         showNotification(`${n.title}: ${n.new_count} new episode(s) available!`, 'success');
+                        _sendBrowserNotification(
+                            `${n.title} — New episodes`,
+                            `${n.new_count} new episode(s) available`,
+                            `sub-${n.sub_id}`
+                        );
                     });
                     updateSubscriptionBadge(data.notifications.length);
                 }
@@ -4125,6 +4410,9 @@ document.head.appendChild(style);
     // Export functions so the DOMContentLoaded scope can use them
     window.streamFile = streamFile;
     window.loadContinueWatching = loadContinueWatching;
+    window.requestNotificationPermission = requestNotificationPermission;
+    window.populateSubLanguageButtons = populateSubLanguageButtons;
+    window.getSubSelectedLanguage = getSubSelectedLanguage;
 })();
 
 // ========================================
