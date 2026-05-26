@@ -164,15 +164,22 @@ def get_episodes(series_url: str) -> dict:
         except Exception:
             continue
 
+        pattern = re.compile(rf"/staffel-{season_num}/episode-(\d+)")
+        ep_lang_map: dict[int, set[str]] = {}
+
         for ul in s_soup.select("ul[data-lang-key]"):
             lk = str(ul.get("data-lang-key", ""))
             label = _LANGKEY_TO_LABEL.get(lk)
-            if label:
-                available_languages.add(label)
+            if not label:
+                continue
+            available_languages.add(label)
+            for a in ul.find_all("a", href=True):
+                m = pattern.search(str(a["href"]))
+                if m:
+                    ep_lang_map.setdefault(int(m.group(1)), set()).add(label)
 
         ep_links: dict[int, str] = {}
         ep_titles: dict[int, str] = {}
-        pattern = re.compile(rf"/staffel-{season_num}/episode-(\d+)")
 
         for a in s_soup.find_all("a", href=True):
             href = str(a["href"])
@@ -204,6 +211,7 @@ def get_episodes(series_url: str) -> dict:
                 "url": ep_links[ep_num],
                 "title": ep_titles.get(ep_num, f"Episode {ep_num}"),
                 "local_path": None,
+                "languages": sorted(ep_lang_map.get(ep_num, set())),
             })
         if eps:
             episodes[str(season_num)] = eps

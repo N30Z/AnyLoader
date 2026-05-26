@@ -45,6 +45,11 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 
+try:
+    from core import push as _push
+except Exception:
+    _push = None
+
 # ── constants ─────────────────────────────────────────────────────────────────
 
 VERSION = "1.0.0"
@@ -158,20 +163,97 @@ def _check_subscriptions_once() -> None:
         if not sub.get("notify") and not sub.get("auto_download"):
             continue
         try:
-            new_count = _count_total_episodes(sub["series_url"])
-            if new_count < 0:
+            mod = get_site_module_for_url(sub["series_url"])
+            if not mod or not hasattr(mod, "get_episodes"):
                 continue
+            data = mod.get_episodes(sub["series_url"])
+            avail_langs = data.get("available_languages", [])
+            total_count = sum(len(eps) for eps in data["episodes"].values()) + len(data.get("movies", []))
+
+            # ── auto-download with language filtering ──────────────────────────
+            if sub.get("auto_download"):
+                lang_label = sub.get("language", "")
+                lang_code = _LANG_LABEL_TO_CODE.get(lang_label, lang_label) or None
+
+                if "auto_downloaded_keys" not in sub:
+                    # First run: seed baseline so we don't flood-download existing episodes
+                    sub["auto_downloaded_keys"] = [
+                        f"S{ep['season']}E{ep['episode']}"
+                        for eps in data["episodes"].values()
+                        for ep in eps
+                    ]
+                    sub["pending_lang_keys"] = {}
+                    sub["last_episode_count"] = total_count
+                    sub["last_checked"] = datetime.now().isoformat()
+                    changed = True
+                    continue
+
+                auto_dl_keys = set(sub.get("auto_downloaded_keys", []))
+                pending = dict(sub.get("pending_lang_keys", {}))
+                to_dl = []
+
+                for eps in data["episodes"].values():
+                    for ep in eps:
+                        key = f"S{ep['season']}E{ep['episode']}"
+                        if key in auto_dl_keys:
+                            continue
+                        ep_langs = ep.get("languages")
+                        has_lang = (lang_label in ep_langs) if ep_langs else (lang_label in avail_langs)
+                        if has_lang:
+                            to_dl.append(ep)
+                            auto_dl_keys.add(key)
+                            pending.pop(key, None)
+                        elif key not in pending:
+                            pending[key] = {
+                                "season": ep["season"],
+                                "episode": ep["episode"],
+                                "url": ep.get("url", ""),
+                                "title": ep.get("title", ""),
+                            }
+
+                if to_dl:
+                    try:
+                        prefs = _load_prefs()
+                        download_manager.enqueue(
+                            to_dl, sub["title"], lang_code, prefs,
+                            series_url=sub["series_url"], site=sub.get("site", ""),
+                        )
+                        if _push:
+                            _push.send_push_to_all({
+                                "title": "AnyLoader Auto-Download",
+                                "body": f"Downloading {len(to_dl)} episode(s) of {sub['title']}",
+                                "tag": f"autodl-{sub['id']}",
+                                "url": "/",
+                            })
+                    except Exception as e:
+                        logging.error("Auto-download enqueue failed for '%s': %s", sub.get("title"), e)
+
+                sub["auto_downloaded_keys"] = list(auto_dl_keys)
+                sub["pending_lang_keys"] = pending
+
+            # ── notify on new episodes ─────────────────────────────────────────
             old_count = sub.get("last_episode_count", 0)
-            if new_count > old_count:
-                sub["last_episode_count"] = new_count
-                if sub.get("notify"):
-                    with _notifications_lock:
-                        _subscription_notifications.append({
-                            "id": sub["id"],
+            if sub.get("notify") and total_count > old_count:
+                new_ep_count = total_count - old_count
+                with _notifications_lock:
+                    _subscription_notifications.append({
+                        "id": sub["id"],
+                        "title": sub["title"],
+                        "new_episodes": new_ep_count,
+                        "series_url": sub["series_url"],
+                    })
+                if _push:
+                    try:
+                        _push.send_push_to_all({
                             "title": sub["title"],
-                            "new_episodes": new_count - old_count,
-                            "series_url": sub["series_url"],
+                            "body": f"{new_ep_count} new episode(s) available",
+                            "tag": f"newep-{sub['id']}",
+                            "url": "/",
                         })
+                    except Exception as e:
+                        logging.error("Push notification failed for '%s': %s", sub.get("title"), e)
+
+            sub["last_episode_count"] = total_count
             sub["last_checked"] = datetime.now().isoformat()
             changed = True
         except Exception as e:
@@ -376,6 +458,10 @@ def _merge_episode_trees(source_data: list[dict]) -> dict:
                     merged[key] = ep_copy
                 else:
                     merged[key]["all_urls"].append({"site": site, "url": ep["url"]})
+                    if ep.get("languages"):
+                        existing = set(merged[key].get("languages") or [])
+                        existing.update(ep["languages"])
+                        merged[key]["languages"] = sorted(existing)
 
     episodes: dict[str, list] = {}
     for (season, ep_num), ep in sorted(merged.items()):
@@ -921,6 +1007,40 @@ def register_routes(app) -> None:
             "page_snippet": page_html[:2000],
         })
 
+    # ── API: push notifications ───────────────────────────────────────────────
+
+    @app.route("/api/push/vapid-key")
+    def api_push_vapid_key():
+        if not _push:
+            return jsonify({"success": False, "error": "Push not available"}), 503
+        try:
+            return jsonify({"success": True, "public_key": _push.get_vapid_public_key()})
+        except Exception as exc:
+            return jsonify({"success": False, "error": str(exc)}), 500
+
+    @app.route("/api/push/subscribe", methods=["POST"])
+    def api_push_subscribe():
+        if not _push:
+            return jsonify({"success": False, "error": "Push not available"}), 503
+        sub = request.get_json(force=True, silent=True) or {}
+        if not sub.get("endpoint") or not sub.get("keys"):
+            return jsonify({"success": False, "error": "Invalid subscription object"}), 400
+        try:
+            _push.add_subscription(sub)
+            return jsonify({"success": True})
+        except Exception as exc:
+            return jsonify({"success": False, "error": str(exc)}), 500
+
+    @app.route("/api/push/unsubscribe", methods=["POST"])
+    def api_push_unsubscribe():
+        if not _push:
+            return jsonify({"success": False, "error": "Push not available"}), 503
+        body = request.get_json(force=True, silent=True) or {}
+        endpoint = body.get("endpoint", "")
+        if endpoint:
+            _push.remove_subscription(endpoint)
+        return jsonify({"success": True})
+
     # ── API: subscriptions ────────────────────────────────────────────────────
 
     @app.route("/api/subscriptions", methods=["GET", "POST"])
@@ -947,6 +1067,8 @@ def register_routes(app) -> None:
                     "notify": bool(data.get("notify", True)),
                     "auto_download": bool(data.get("auto_download", False)),
                     "last_episode_count": max(episode_count, 0),
+                    "auto_downloaded_keys": [],
+                    "pending_lang_keys": {},
                     "last_checked": datetime.now().isoformat(),
                     "created_at": datetime.now().isoformat(),
                 }
