@@ -39,6 +39,8 @@
 
 {# Server-side preferences hydration — read by the SPA on boot #}
 <script id="bootstrap-prefs" type="application/json">{{ preferences|tojson }}</script>
+{# Server mode context #}
+<script id="bootstrap-server" type="application/json">{{ {"server_mode": server_mode, "current_user": current_user, "is_admin": is_admin}|tojson }}</script>
 
 <script src="https://unpkg.com/react@18.3.1/umd/react.production.min.js" crossorigin="anonymous"></script>
 <script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js" crossorigin="anonymous"></script>
@@ -71,6 +73,14 @@ function isSmartphone() {
     && /Android|iPhone|iPod/i.test(navigator.userAgent)
     && !/iPad/i.test(navigator.userAgent);
 }
+
+// Hydrate server mode context
+try {
+  const srvCtx = JSON.parse(document.getElementById("bootstrap-server").textContent || "{}");
+  window.SERVER_MODE   = !!srvCtx.server_mode;
+  window.CURRENT_USER  = srvCtx.current_user || null;
+  window.IS_ADMIN      = !!srvCtx.is_admin;
+} catch (e) { window.SERVER_MODE = false; window.CURRENT_USER = null; window.IS_ADMIN = false; }
 
 // Hydrate server-side preferences onto the shared PREFS object so the
 // screens render with real values on first paint.

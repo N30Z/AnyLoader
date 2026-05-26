@@ -12,16 +12,18 @@ import re
 import threading
 import time
 from datetime import datetime
+from functools import wraps
 from pathlib import Path
 from urllib.parse import quote, urlparse
 
 import requests
 from bs4 import BeautifulSoup
-from flask import abort, jsonify, render_template, request, send_file, send_from_directory
+from flask import abort, jsonify, redirect, render_template, request, send_file, send_from_directory, session, url_for
+from werkzeug.security import check_password_hash, generate_password_hash
 
 from core import download_manager, search_manager
 from core.cover_downloader import download_cover, get_cover_url
-from core.module_loader import get_all_site_modules, get_site_module_for_url, reload_modules
+from core.module_loader import get_all_site_modules, get_extractor_for_url, get_site_module_for_url, reload_modules
 import sites.aniworld as _site_aniworld
 import sites.s_to as _site_sto
 import sites.movie4k as _site_movie4k
@@ -59,6 +61,11 @@ DATA_DIR = _APP_ROOT / "data"
 PREFS_FILE = DATA_DIR / "preferences.json"
 PROGRESS_FILE = DATA_DIR / "watch_progress.json"
 SUBS_FILE = DATA_DIR / "subscriptions.json"
+USERS_FILE = DATA_DIR / "users.json"
+USERS_DIR = DATA_DIR / "users"
+
+# Set by register_routes() — controls auth enforcement and per-user data.
+_SERVER_MODE = False
 
 _VIDEO_EXTS = {".mp4", ".mkv", ".avi", ".webm", ".ts", ".m4v", ".mov"}
 _HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
@@ -92,6 +99,7 @@ _LANG_LABEL_TO_CODE: dict[str, str] = {
 _prefs_lock = threading.Lock()
 _progress_lock = threading.Lock()
 _subs_lock = threading.Lock()
+_users_lock = threading.Lock()
 _subscription_notifications: list[dict] = []
 _notifications_lock = threading.Lock()
 
@@ -113,34 +121,93 @@ def _save_prefs(prefs: dict) -> None:
 
 # ── helpers: progress ─────────────────────────────────────────────────────────
 
-def _load_progress() -> dict:
+def _load_progress(username: str | None = None) -> dict:
+    target = _user_dir(username) / "watch_progress.json" if (_SERVER_MODE and username) else PROGRESS_FILE
     try:
-        if PROGRESS_FILE.exists():
-            return json.loads(PROGRESS_FILE.read_text(encoding="utf-8"))
+        if target.exists():
+            return json.loads(target.read_text(encoding="utf-8"))
     except Exception:
         pass
     return {}
 
 
-def _save_progress(progress: dict) -> None:
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    PROGRESS_FILE.write_text(json.dumps(progress, indent=2), encoding="utf-8")
+def _save_progress(progress: dict, username: str | None = None) -> None:
+    target = _user_dir(username) / "watch_progress.json" if (_SERVER_MODE and username) else PROGRESS_FILE
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(progress, indent=2), encoding="utf-8")
 
 
 # ── helpers: subscriptions ────────────────────────────────────────────────────
 
-def _load_subs() -> list:
+def _load_subs(username: str | None = None) -> list:
+    target = _user_dir(username) / "subscriptions.json" if (_SERVER_MODE and username) else SUBS_FILE
     try:
-        if SUBS_FILE.exists():
-            return json.loads(SUBS_FILE.read_text(encoding="utf-8"))
+        if target.exists():
+            return json.loads(target.read_text(encoding="utf-8"))
     except Exception:
         pass
     return []
 
 
-def _save_subs(subs: list) -> None:
+def _save_subs(subs: list, username: str | None = None) -> None:
+    target = _user_dir(username) / "subscriptions.json" if (_SERVER_MODE and username) else SUBS_FILE
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(subs, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+# ── helpers: users ────────────────────────────────────────────────────────────
+
+def _user_dir(username: str) -> Path:
+    return USERS_DIR / username
+
+
+def _load_users() -> list:
+    try:
+        if USERS_FILE.exists():
+            return json.loads(USERS_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        pass
+    return []
+
+
+def _save_users(users: list) -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    SUBS_FILE.write_text(json.dumps(subs, indent=2, ensure_ascii=False), encoding="utf-8")
+    USERS_FILE.write_text(json.dumps(users, indent=2), encoding="utf-8")
+
+
+def _get_user(username: str) -> dict | None:
+    return next((u for u in _load_users() if u["username"] == username), None)
+
+
+def _load_user_downloads(username: str) -> list:
+    f = _user_dir(username) / "downloads.json"
+    try:
+        if f.exists():
+            return json.loads(f.read_text(encoding="utf-8"))
+    except Exception:
+        pass
+    return []
+
+
+def _save_user_downloads(username: str, downloads: list) -> None:
+    f = _user_dir(username) / "downloads.json"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(downloads, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def _record_user_download(username: str, entry: dict) -> None:
+    downloads = _load_user_downloads(username)
+    key = entry.get("key", "")
+    series_url = entry.get("series_url", "")
+    existing = next(
+        (d for d in downloads if d.get("key") == key and d.get("series_url") == series_url),
+        None
+    )
+    if existing:
+        existing.update(entry)
+    else:
+        downloads.append(entry)
+    _save_user_downloads(username, downloads)
 
 
 def _count_total_episodes(series_url: str) -> int:
@@ -155,9 +222,9 @@ def _count_total_episodes(series_url: str) -> int:
         return -1
 
 
-def _check_subscriptions_once() -> None:
+def _check_subscriptions_once(username: str | None = None) -> None:
     with _subs_lock:
-        subs = _load_subs()
+        subs = _load_subs(username)
     changed = False
     for sub in subs:
         if not sub.get("notify") and not sub.get("auto_download"):
@@ -170,8 +237,8 @@ def _check_subscriptions_once() -> None:
             avail_langs = data.get("available_languages", [])
             total_count = sum(len(eps) for eps in data["episodes"].values()) + len(data.get("movies", []))
 
-            # ── auto-download with language filtering ──────────────────────────
-            if sub.get("auto_download"):
+            # ── auto-download with language filtering (disabled in server mode) ──
+            if sub.get("auto_download") and not _SERVER_MODE:
                 lang_label = sub.get("language", "")
                 lang_code = _LANG_LABEL_TO_CODE.get(lang_label, lang_label) or None
 
@@ -260,7 +327,7 @@ def _check_subscriptions_once() -> None:
             logging.error("Subscription check failed for '%s': %s", sub.get("title"), e)
     if changed:
         with _subs_lock:
-            _save_subs(subs)
+            _save_subs(subs, username)
 
 
 def start_subscription_checker() -> None:
@@ -268,7 +335,16 @@ def start_subscription_checker() -> None:
         time.sleep(30)
         while True:
             try:
-                _check_subscriptions_once()
+                if _SERVER_MODE:
+                    with _users_lock:
+                        users = _load_users()
+                    for user in users:
+                        try:
+                            _check_subscriptions_once(username=user["username"])
+                        except Exception as e:
+                            logging.error("Subscription check failed for user '%s': %s", user["username"], e)
+                else:
+                    _check_subscriptions_once()
             except Exception as e:
                 logging.error("Subscription checker error: %s", e)
             time.sleep(3600)
@@ -479,6 +555,222 @@ def _merge_episode_trees(source_data: list[dict]) -> dict:
 
 def register_routes(app) -> None:
     """Attach all route handlers to the given Flask app instance."""
+    global _SERVER_MODE
+    _SERVER_MODE = app.config.get("SERVER_MODE", False)
+
+    server_mode = _SERVER_MODE  # local alias for closures
+
+    # ── auth decorator ────────────────────────────────────────────────────────
+
+    def login_required(f):
+        @wraps(f)
+        def decorated(*args, **kwargs):
+            if not server_mode:
+                return f(*args, **kwargs)
+            if not session.get("username"):
+                if request.path.startswith("/api/"):
+                    return jsonify({"success": False, "error": "Authentication required"}), 401
+                return redirect("/login")
+            return f(*args, **kwargs)
+        return decorated
+
+    def admin_required(f):
+        @wraps(f)
+        def decorated(*args, **kwargs):
+            if not server_mode:
+                return f(*args, **kwargs)
+            if not session.get("username"):
+                return jsonify({"success": False, "error": "Authentication required"}), 401
+            user = _get_user(session["username"])
+            if not user or not user.get("is_admin"):
+                return jsonify({"success": False, "error": "Admin access required"}), 403
+            return f(*args, **kwargs)
+        return decorated
+
+    # ── auth routes (server mode only) ───────────────────────────────────────
+
+    @app.route("/login")
+    def login_page():
+        if not server_mode:
+            return redirect("/")
+        if session.get("username"):
+            return redirect("/")
+        error = request.args.get("error", "")
+        return render_template("login.html", error=error)
+
+    @app.route("/api/auth/login", methods=["POST"])
+    def api_auth_login():
+        body = request.get_json(force=True, silent=True) or {}
+        username = (body.get("username") or "").strip()
+        password = body.get("password") or ""
+        if not username or not password:
+            return jsonify({"success": False, "error": "Username and password required"}), 400
+        with _users_lock:
+            users = _load_users()
+        user = next((u for u in users if u["username"] == username), None)
+        if not user or not check_password_hash(user["password_hash"], password):
+            return jsonify({"success": False, "error": "Invalid credentials"}), 401
+        session.permanent = True
+        session["username"] = username
+        session["is_admin"] = user.get("is_admin", False)
+        return jsonify({"success": True, "username": username, "is_admin": user.get("is_admin", False)})
+
+    @app.route("/api/auth/logout", methods=["POST"])
+    def api_auth_logout():
+        session.clear()
+        return jsonify({"success": True})
+
+    @app.route("/api/auth/status")
+    def api_auth_status():
+        if not server_mode:
+            return jsonify({"success": True, "server_mode": False, "logged_in": True, "username": None, "is_admin": True})
+        username = session.get("username")
+        is_admin = session.get("is_admin", False)
+        return jsonify({
+            "success": True,
+            "server_mode": True,
+            "logged_in": bool(username),
+            "username": username,
+            "is_admin": is_admin,
+        })
+
+    # ── admin user management (server mode only) ──────────────────────────────
+
+    @app.route("/api/admin/users", methods=["GET"])
+    @admin_required
+    def api_admin_users_list():
+        with _users_lock:
+            users = _load_users()
+        safe = [{"username": u["username"], "is_admin": u.get("is_admin", False), "created_at": u.get("created_at", "")} for u in users]
+        return jsonify({"success": True, "users": safe})
+
+    @app.route("/api/admin/users", methods=["POST"])
+    @admin_required
+    def api_admin_users_create():
+        body = request.get_json(force=True, silent=True) or {}
+        username = (body.get("username") or "").strip()
+        password = body.get("password") or ""
+        is_admin = bool(body.get("is_admin", False))
+        if not username or not password:
+            return jsonify({"success": False, "error": "Username and password required"}), 400
+        if len(password) < 6:
+            return jsonify({"success": False, "error": "Password must be at least 6 characters"}), 400
+        if not re.match(r'^[a-zA-Z0-9_\-\.]+$', username):
+            return jsonify({"success": False, "error": "Username may only contain letters, numbers, _ - ."}), 400
+        with _users_lock:
+            users = _load_users()
+            if any(u["username"] == username for u in users):
+                return jsonify({"success": False, "error": "Username already exists"}), 409
+            users.append({
+                "username": username,
+                "password_hash": generate_password_hash(password),
+                "is_admin": is_admin,
+                "created_at": datetime.now().isoformat(),
+            })
+            _save_users(users)
+        _user_dir(username).mkdir(parents=True, exist_ok=True)
+        return jsonify({"success": True, "username": username})
+
+    @app.route("/api/admin/users/<username>", methods=["DELETE"])
+    @admin_required
+    def api_admin_users_delete(username):
+        current = session.get("username")
+        if username == current:
+            return jsonify({"success": False, "error": "Cannot delete your own account"}), 400
+        with _users_lock:
+            users = _load_users()
+            new_users = [u for u in users if u["username"] != username]
+            if len(new_users) == len(users):
+                return jsonify({"success": False, "error": "User not found"}), 404
+            _save_users(new_users)
+        return jsonify({"success": True})
+
+    @app.route("/api/admin/users/<username>/password", methods=["PUT"])
+    @login_required
+    def api_admin_users_password(username):
+        current = session.get("username")
+        user = _get_user(current)
+        if username != current and not (user and user.get("is_admin")):
+            return jsonify({"success": False, "error": "Permission denied"}), 403
+        body = request.get_json(force=True, silent=True) or {}
+        new_password = body.get("password") or ""
+        if len(new_password) < 6:
+            return jsonify({"success": False, "error": "Password must be at least 6 characters"}), 400
+        with _users_lock:
+            users = _load_users()
+            for u in users:
+                if u["username"] == username:
+                    u["password_hash"] = generate_password_hash(new_password)
+                    _save_users(users)
+                    return jsonify({"success": True})
+        return jsonify({"success": False, "error": "User not found"}), 404
+
+    # ── user download history (server mode only) ──────────────────────────────
+
+    @app.route("/api/user/downloads")
+    @login_required
+    def api_user_downloads():
+        if not server_mode:
+            return jsonify({"success": True, "downloads": []})
+        username = session.get("username")
+        downloads = _load_user_downloads(username)
+        return jsonify({"success": True, "downloads": downloads})
+
+    # ── server-mode direct download ───────────────────────────────────────────
+
+    @app.route("/api/download-direct")
+    @login_required
+    def api_download_direct():
+        if not server_mode:
+            abort(404)
+        episode_url = request.args.get("url", "").strip()
+        language_label = request.args.get("lang", "").strip()
+        anime_title = request.args.get("title", "Unknown")
+        season = request.args.get("season", type=int)
+        episode_num = request.args.get("episode", type=int)
+        series_url = request.args.get("series_url", "").strip()
+        if not episode_url:
+            return "Missing url parameter", 400
+        language = _LANG_LABEL_TO_CODE.get(language_label, language_label) or None
+        username = session.get("username")
+        try:
+            mod = get_site_module_for_url(episode_url)
+            if not mod or not hasattr(mod, "get_links"):
+                return "No site module for this URL", 404
+            links = mod.get_links(episode_url) or []
+            if not links:
+                return "No hoster links found", 404
+            if language:
+                preferred = [l for l in links if l.get("language") == language]
+                links = preferred or links
+            direct_url = None
+            for link in links:
+                hoster_url = link.get("url", "")
+                if not hoster_url:
+                    continue
+                extractor = get_extractor_for_url(hoster_url)
+                if extractor:
+                    try:
+                        direct_url = extractor.extract(hoster_url)
+                        if direct_url:
+                            break
+                    except Exception as exc:
+                        logger.debug("extractor failed for %s: %s", hoster_url, exc)
+            if not direct_url:
+                return "Could not resolve a direct media URL", 404
+            dl_key = f"S{season or 0}E{episode_num or 0}"
+            _record_user_download(username, {
+                "key": dl_key,
+                "series_title": anime_title,
+                "series_url": series_url,
+                "season": season,
+                "episode": episode_num,
+                "downloaded_at": datetime.now().isoformat(),
+            })
+            return redirect(direct_url, 302)
+        except Exception as exc:
+            logger.error("download-direct error: %s", exc)
+            return f"Extraction failed: {exc}", 500
 
     # ── template routes ───────────────────────────────────────────────────────
 
@@ -492,19 +784,33 @@ def register_routes(app) -> None:
 
     @app.route("/")
     @app.route("/v3")
+    @login_required
     def index():
-        # Pass a dynamic static_version to force-cache-bust frontend bundles during development
-        return render_template("anyloader.html", preferences=_load_prefs(), static_version=int(time.time()))
+        username = session.get("username") if server_mode else None
+        is_admin = session.get("is_admin", False) if server_mode else False
+        return render_template(
+            "anyloader.html",
+            preferences=_load_prefs(),
+            static_version=int(time.time()),
+            server_mode=server_mode,
+            current_user=username,
+            is_admin=is_admin,
+        )
 
     @app.route("/legacy")
+    @login_required
     def legacy():
         return render_template("legacy.html", preferences=_load_prefs())
 
     @app.route("/mobile")
+    @login_required
     def mobile():
+        if server_mode:
+            return redirect("/")
         return render_template("mobile.html", preferences=_load_prefs())
 
     @app.route("/preferences")
+    @login_required
     def preferences():
         return render_template("preferences.html", preferences=_load_prefs())
 
@@ -516,11 +822,21 @@ def register_routes(app) -> None:
 
     @app.route("/api/info")
     def api_info():
-        return jsonify({"version": VERSION, "is_newest": True, "latest_version": None})
+        username = session.get("username") if server_mode else None
+        is_admin = session.get("is_admin", False) if server_mode else False
+        return jsonify({
+            "version": VERSION,
+            "is_newest": True,
+            "latest_version": None,
+            "server_mode": server_mode,
+            "current_user": username,
+            "is_admin": is_admin,
+        })
 
     # ── API: preferences ──────────────────────────────────────────────────────
 
     @app.route("/api/preferences", methods=["GET", "POST"])
+    @login_required
     def api_preferences():
         if request.method == "GET":
             with _prefs_lock:
@@ -538,6 +854,7 @@ def register_routes(app) -> None:
     # ── API: providers ────────────────────────────────────────────────────────
 
     @app.route("/api/providers")
+    @login_required
     def api_providers():
         names = [m.NAME for m in get_all_site_modules()]
         return jsonify({"success": True, "providers": names})
@@ -545,6 +862,7 @@ def register_routes(app) -> None:
     # ── API: search ───────────────────────────────────────────────────────────
 
     @app.route("/api/search", methods=["POST"])
+    @login_required
     def api_search():
         body = request.get_json(force=True, silent=True) or {}
         query = body.get("query", "").strip()
@@ -557,6 +875,7 @@ def register_routes(app) -> None:
     # ── API: direct URL ───────────────────────────────────────────────────────
 
     @app.route("/api/direct", methods=["POST"])
+    @login_required
     def api_direct():
         body = request.get_json(force=True, silent=True) or {}
         url = body.get("url", "").strip()
@@ -580,6 +899,7 @@ def register_routes(app) -> None:
     # ── API: episodes ─────────────────────────────────────────────────────────
 
     @app.route("/api/episodes", methods=["POST"])
+    @login_required
     def api_episodes():
         body = request.get_json(force=True, silent=True) or {}
         series_url = (body.get("series_url") or "").strip()
@@ -643,6 +963,21 @@ def register_routes(app) -> None:
                 movie["local"] = bool(local)
                 movie["local_path"] = local
 
+            if server_mode:
+                username = session.get("username")
+                if username:
+                    user_downloads = _load_user_downloads(username)
+                    dl_keys = {
+                        d["key"]
+                        for d in user_downloads
+                        if d.get("series_url") == primary_url or d.get("series_url") == (series_url or "")
+                    }
+                    for eps in data["episodes"].values():
+                        for ep in eps:
+                            key = f"S{ep['season']}E{ep['episode']}"
+                            if key in dl_keys:
+                                ep["downloaded_by_user"] = True
+
             return jsonify({"success": True, **data})
         except Exception as exc:
             return jsonify({"success": False, "error": str(exc)})
@@ -650,6 +985,7 @@ def register_routes(app) -> None:
     # ── API: download ─────────────────────────────────────────────────────────
 
     @app.route("/api/download", methods=["POST"])
+    @login_required
     def api_download():
         body = request.get_json(force=True, silent=True) or {}
         episodes = body.get("episodes") or []
@@ -672,16 +1008,19 @@ def register_routes(app) -> None:
     # ── API: queue ────────────────────────────────────────────────────────────
 
     @app.route("/api/queue-status")
+    @login_required
     def api_queue_status():
         status = download_manager.get_queue_status()
         return jsonify({"success": True, "queue": status})
 
     @app.route("/api/queue/cancel/<download_id>", methods=["POST"])
+    @login_required
     def api_queue_cancel(download_id):
         ok = download_manager.cancel(download_id)
         return jsonify({"success": ok})
 
     @app.route("/api/queue/restart/<download_id>", methods=["POST"])
+    @login_required
     def api_queue_restart(download_id):
         prefs = _load_prefs()
         ok = download_manager.restart(download_id, prefs)
@@ -690,6 +1029,7 @@ def register_routes(app) -> None:
     # ── API: download-path ────────────────────────────────────────────────────
 
     @app.route("/api/download-path")
+    @login_required
     def api_download_path():
         prefs = _load_prefs()
         return jsonify({"path": prefs.get("download_dir", "downloads")})
@@ -697,6 +1037,7 @@ def register_routes(app) -> None:
     # ── API: browse-folder ────────────────────────────────────────────────────
 
     @app.route("/api/browse-folder", methods=["POST"])
+    @login_required
     def api_browse_folder():
         body = request.get_json(force=True, silent=True) or {}
         path_str = body.get("path", "").strip()
@@ -732,6 +1073,7 @@ def register_routes(app) -> None:
     # ── API: files ────────────────────────────────────────────────────────────
 
     @app.route("/api/files")
+    @login_required
     def api_files():
         prefs = _load_prefs()
         download_dir = Path(prefs.get("download_dir", "downloads"))
@@ -830,6 +1172,7 @@ def register_routes(app) -> None:
         return jsonify({"success": True, "series": series, "movies": movies, "files": loose_files})
 
     @app.route("/api/files/delete", methods=["POST"])
+    @login_required
     def api_files_delete():
         body = request.get_json(force=True, silent=True) or {}
         path_str = body.get("path", "")
@@ -854,6 +1197,7 @@ def register_routes(app) -> None:
         return jsonify({"success": True})
 
     @app.route("/api/files/stream/<path:file_path>")
+    @login_required
     def api_files_stream(file_path):
         target = Path(file_path)
         if not target.exists() or not target.is_file():
@@ -863,10 +1207,12 @@ def register_routes(app) -> None:
     # ── API: watch progress ───────────────────────────────────────────────────
 
     @app.route("/api/watch-progress", methods=["GET", "POST"])
+    @login_required
     def api_watch_progress():
+        username = session.get("username") if server_mode else None
         if request.method == "GET":
             with _progress_lock:
-                progress = _load_progress()
+                progress = _load_progress(username)
             return jsonify({"success": True, "progress": progress})
 
         body = request.get_json(force=True, silent=True) or {}
@@ -876,42 +1222,47 @@ def register_routes(app) -> None:
         percentage = round(current_time / duration * 100, 2) if duration > 0 else 0
 
         with _progress_lock:
-            progress = _load_progress()
+            progress = _load_progress(username)
             progress[file_path] = {
                 "current_time": current_time,
                 "duration": duration,
                 "percentage": percentage,
             }
-            _save_progress(progress)
+            _save_progress(progress, username)
         return jsonify({"success": True})
 
     # ── API: popular & new (homepage grids) ───────────────────────────────────
 
     @app.route("/api/popular-new")
+    @login_required
     def api_popular_new():
         force = request.args.get("force") == "true"
         data = _cached("aniworld", _site_aniworld.get_popular, force)
         return jsonify({"success": True, **data})
 
     @app.route("/api/popular-new-sto")
+    @login_required
     def api_popular_new_sto():
         force = request.args.get("force") == "true"
         data = _cached("sto", _site_sto.get_popular, force)
         return jsonify({"success": True, **data})
 
     @app.route("/api/popular-new-movie4k")
+    @login_required
     def api_popular_new_movie4k():
         force = request.args.get("force") == "true"
         data = _cached("movie4k", _site_movie4k.get_popular, force)
         return jsonify({"success": True, **data})
 
     @app.route("/api/popular-new-filmpalast")
+    @login_required
     def api_popular_new_filmpalast():
         force = request.args.get("force") == "true"
         data = _cached("filmpalast", _site_filmpalast.get_popular, force)
         return jsonify({"success": True, **data})
 
     @app.route("/api/popular-new-aether")
+    @login_required
     def api_popular_new_aether():
         if not _site_aether:
             return jsonify({"success": False, "popular": [], "new": []})
@@ -920,6 +1271,7 @@ def register_routes(app) -> None:
         return jsonify({"success": True, **data})
 
     @app.route("/api/popular-new-aether-series")
+    @login_required
     def api_popular_new_aether_series():
         if not _site_aether:
             return jsonify({"success": False, "popular": [], "new": []})
@@ -930,6 +1282,7 @@ def register_routes(app) -> None:
     # ── API: media stats ──────────────────────────────────────────────────────
 
     @app.route("/api/media-stats")
+    @login_required
     def api_media_stats():
         prefs = _load_prefs()
         download_dir = Path(prefs.get("download_dir", "downloads"))
@@ -964,11 +1317,13 @@ def register_routes(app) -> None:
     # ── API: admin ────────────────────────────────────────────────────────────
 
     @app.route("/api/admin/reload", methods=["POST"])
+    @login_required
     def api_admin_reload():
         reload_modules()
         return jsonify({"success": True})
 
     @app.route("/api/debug/links", methods=["POST"])
+    @login_required
     def api_debug_links():
         """Return raw get_links() output + page HTML snippet for a given episode URL."""
         body = request.get_json(force=True, silent=True) or {}
@@ -1044,7 +1399,9 @@ def register_routes(app) -> None:
     # ── API: subscriptions ────────────────────────────────────────────────────
 
     @app.route("/api/subscriptions", methods=["GET", "POST"])
+    @login_required
     def api_subscriptions():
+        username = session.get("username") if server_mode else None
         if request.method == "POST":
             data = request.get_json(force=True, silent=True) or {}
             series_url = (data.get("series_url") or "").strip()
@@ -1052,7 +1409,7 @@ def register_routes(app) -> None:
             if not series_url or not title:
                 return jsonify({"success": False, "error": "series_url and title are required"}), 400
             with _subs_lock:
-                subs = _load_subs()
+                subs = _load_subs(username)
                 if any(s["series_url"] == series_url for s in subs):
                     return jsonify({"success": False, "error": "Already subscribed"}), 409
                 new_id = max((s.get("id", 0) for s in subs), default=0) + 1
@@ -1073,32 +1430,37 @@ def register_routes(app) -> None:
                     "created_at": datetime.now().isoformat(),
                 }
                 subs.append(new_sub)
-                _save_subs(subs)
+                _save_subs(subs, username)
             return jsonify({"success": True, "subscription": new_sub})
         # GET
         with _subs_lock:
-            subs = _load_subs()
+            subs = _load_subs(username)
         with _notifications_lock:
             notifs = list(_subscription_notifications)
         return jsonify({"success": True, "subscriptions": subs, "notifications": notifs})
 
     @app.route("/api/subscriptions/check-url", methods=["GET", "POST"])
+    @login_required
     def api_subscriptions_check_url():
+        username = session.get("username") if server_mode else None
         data = request.get_json(force=True, silent=True) or {}
         url = (data.get("series_url") or request.args.get("series_url") or "").strip()
         if not url:
             return jsonify({"success": True, "subscription": None})
         with _subs_lock:
-            subs = _load_subs()
+            subs = _load_subs(username)
         found = next((s for s in subs if s["series_url"] == url), None)
         return jsonify({"success": True, "subscription": found})
 
     @app.route("/api/subscriptions/check", methods=["POST"])
+    @login_required
     def api_subscriptions_check():
-        threading.Thread(target=_check_subscriptions_once, daemon=True).start()
+        username = session.get("username") if server_mode else None
+        threading.Thread(target=_check_subscriptions_once, args=(username,), daemon=True).start()
         return jsonify({"success": True, "message": "Subscription check started"})
 
     @app.route("/api/subscriptions/notifications")
+    @login_required
     def api_subscriptions_notifications():
         with _notifications_lock:
             notifs = list(_subscription_notifications)
@@ -1106,17 +1468,19 @@ def register_routes(app) -> None:
         return jsonify({"success": True, "notifications": notifs})
 
     @app.route("/api/subscriptions/<int:sub_id>", methods=["GET", "PUT", "DELETE"])
+    @login_required
     def api_subscription_item(sub_id):
+        username = session.get("username") if server_mode else None
         if request.method == "DELETE":
             with _subs_lock:
-                subs = _load_subs()
+                subs = _load_subs(username)
                 subs = [s for s in subs if s.get("id") != sub_id]
-                _save_subs(subs)
+                _save_subs(subs, username)
             return jsonify({"success": True})
         if request.method == "PUT":
             data = request.get_json(force=True, silent=True) or {}
             with _subs_lock:
-                subs = _load_subs()
+                subs = _load_subs(username)
                 for s in subs:
                     if s.get("id") == sub_id:
                         if "notify" in data:
@@ -1125,12 +1489,12 @@ def register_routes(app) -> None:
                             s["auto_download"] = bool(data["auto_download"])
                         if "language" in data:
                             s["language"] = data["language"]
-                        _save_subs(subs)
+                        _save_subs(subs, username)
                         return jsonify({"success": True, "subscription": s})
             return jsonify({"success": False, "error": "Not found"}), 404
         # GET
         with _subs_lock:
-            subs = _load_subs()
+            subs = _load_subs(username)
         sub = next((s for s in subs if s.get("id") == sub_id), None)
         if not sub:
             return jsonify({"success": False, "error": "Not found"}), 404

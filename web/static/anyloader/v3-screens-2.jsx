@@ -551,6 +551,9 @@ function V3Subscriptions({ onNavigate = () => {}, onOpenSeries = () => {}, onOpe
 function V3Preferences({ onNavigate = () => {}, onOpenQueue = () => {}, liveProviders = null }) {
   const [section, setSection] = React.useState("downloads");
 
+  const isServerMode = !!window.SERVER_MODE;
+  const isAdmin = !!window.IS_ADMIN;
+
   const sections = [
     { k: "general",       l: "General" },
     { k: "downloads",     l: "Downloads" },
@@ -558,6 +561,7 @@ function V3Preferences({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
     { k: "providers",     l: "Providers" },
     { k: "appearance",    l: "Appearance" },
     { k: "about",         l: "About" },
+    ...(isServerMode && isAdmin ? [{ k: "admin", l: "Admin" }] : []),
   ];
 
   return (
@@ -603,6 +607,7 @@ function V3Preferences({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
           {section === "providers"     && <V3PrefProviders providers={liveProviders} />}
           {section === "appearance"    && <V3PrefAppearance />}
           {section === "about"         && <V3PrefAbout />}
+          {section === "admin"         && <V3PrefAdmin />}
         </div>
       </div>
 
@@ -1111,6 +1116,163 @@ function V3PrefAbout() {
       <PrefRow label="Repository">
         <a href="#" style={{ fontFamily: "'Geist Mono', monospace", fontSize: 12, color: v3.textDim }}>github.com/N30Z/AnyLoader ↗</a>
       </PrefRow>
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------- */
+/* Admin — user management (server mode + admin only)              */
+/* ---------------------------------------------------------------- */
+function V3PrefAdmin() {
+  const [users, setUsers]         = React.useState([]);
+  const [loading, setLoading]     = React.useState(true);
+  const [newUser, setNewUser]     = React.useState("");
+  const [newPass, setNewPass]     = React.useState("");
+  const [newAdmin, setNewAdmin]   = React.useState(false);
+  const [busy, setBusy]           = React.useState(false);
+  const [msg, setMsg]             = React.useState(null);
+  const [changePw, setChangePw]   = React.useState({});
+
+  React.useEffect(() => {
+    window.api?.getUsers?.().then(u => { setUsers(u || []); setLoading(false); }).catch(() => setLoading(false));
+  }, []);
+
+  const showMsg = (text, ok = true) => {
+    setMsg({ text, ok });
+    setTimeout(() => setMsg(null), 3500);
+  };
+
+  const handleCreate = async (e) => {
+    e.preventDefault();
+    if (!newUser.trim() || !newPass) return;
+    setBusy(true);
+    try {
+      await window.api.createUser(newUser.trim(), newPass, newAdmin);
+      const updated = await window.api.getUsers();
+      setUsers(updated);
+      setNewUser(""); setNewPass(""); setNewAdmin(false);
+      showMsg(`User "${newUser.trim()}" created`);
+    } catch (err) { showMsg(err.message || "Create failed", false); }
+    finally { setBusy(false); }
+  };
+
+  const handleDelete = async (username) => {
+    if (!window.confirm(`Delete user "${username}"? This cannot be undone.`)) return;
+    try {
+      await window.api.deleteUser(username);
+      setUsers(u => u.filter(x => x.username !== username));
+      showMsg(`User "${username}" deleted`);
+    } catch (err) { showMsg(err.message || "Delete failed", false); }
+  };
+
+  const handlePwChange = async (username) => {
+    const pw = changePw[username] || "";
+    if (pw.length < 6) { showMsg("Password must be at least 6 characters", false); return; }
+    try {
+      await window.api.changePassword(username, pw);
+      setChangePw(p => { const c = {...p}; delete c[username]; return c; });
+      showMsg(`Password updated for "${username}"`);
+    } catch (err) { showMsg(err.message || "Update failed", false); }
+  };
+
+  return (
+    <div>
+      <SectionHeader title="User Management" subtitle="Add, remove, or update user accounts for server mode." />
+
+      {msg && (
+        <div style={{
+          padding: "10px 14px", borderRadius: 6, marginBottom: 16, fontSize: 12.5,
+          background: msg.ok ? "oklch(0.22 0.06 145)" : "oklch(0.22 0.06 20)",
+          border: `1px solid ${msg.ok ? "oklch(0.38 0.1 145)" : "oklch(0.38 0.1 20)"}`,
+          color: msg.ok ? "oklch(0.8 0.1 145)" : "oklch(0.8 0.1 20)",
+        }}>{msg.text}</div>
+      )}
+
+      {/* Current users */}
+      <div style={{ marginBottom: 28 }}>
+        <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, textTransform: "uppercase", letterSpacing: "0.1em", color: v3.textMute, marginBottom: 10 }}>
+          {loading ? "Loading…" : `${users.length} user${users.length !== 1 ? "s" : ""}`}
+        </div>
+        {users.map(u => (
+          <div key={u.username} style={{
+            display: "flex", alignItems: "center", gap: 10,
+            padding: "12px 0", borderBottom: `1px solid ${v3.borderSoft}`,
+          }}>
+            <div style={{ flex: 1 }}>
+              <div style={{ fontFamily: "Geist, sans-serif", fontSize: 13.5, fontWeight: 500, display: "flex", alignItems: "center", gap: 8 }}>
+                {u.username}
+                {u.is_admin && (
+                  <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 9, textTransform: "uppercase", letterSpacing: "0.1em", background: "oklch(0.22 0.01 270)", border: `1px solid ${v3.borderSoft}`, borderRadius: 4, padding: "1px 5px", color: v3.textDim }}>admin</span>
+                )}
+                {u.username === window.CURRENT_USER && (
+                  <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 9, color: v3.textMute }}>(you)</span>
+                )}
+              </div>
+              {/* Inline password change */}
+              <div style={{ display: "flex", gap: 6, marginTop: 6, alignItems: "center" }}>
+                <input
+                  type="password" placeholder="New password…"
+                  value={changePw[u.username] || ""}
+                  onChange={e => setChangePw(p => ({...p, [u.username]: e.target.value}))}
+                  style={{ ...inputStyle, fontSize: 12, padding: "5px 10px", width: 180 }}
+                />
+                <button onClick={() => handlePwChange(u.username)} disabled={!changePw[u.username]} style={{
+                  background: "transparent", border: `1px solid ${v3.borderSoft}`, color: v3.textDim,
+                  borderRadius: 5, padding: "5px 10px", fontFamily: "Geist, sans-serif", fontSize: 12,
+                  cursor: changePw[u.username] ? "pointer" : "default", opacity: changePw[u.username] ? 1 : 0.4,
+                }}>Update</button>
+              </div>
+            </div>
+            {u.username !== window.CURRENT_USER && (
+              <button onClick={() => handleDelete(u.username)} style={{
+                background: "transparent", border: `1px solid oklch(0.38 0.1 20)`,
+                color: "oklch(0.75 0.1 20)", borderRadius: 5, padding: "6px 12px",
+                fontFamily: "Geist, sans-serif", fontSize: 12, cursor: "pointer",
+                display: "flex", alignItems: "center", gap: 5,
+              }}>
+                <Icon name="trash" size={12} /> Remove
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+
+      {/* Add new user */}
+      <form onSubmit={handleCreate} style={{ background: v3.bgRaised, border: `1px solid ${v3.borderSoft}`, borderRadius: 8, padding: "18px 20px" }}>
+        <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, textTransform: "uppercase", letterSpacing: "0.1em", color: v3.textMute, marginBottom: 14 }}>
+          Add new user
+        </div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            <label style={{ fontFamily: "Geist, sans-serif", fontSize: 11.5, color: v3.textDim }}>Username</label>
+            <input
+              type="text" value={newUser} onChange={e => setNewUser(e.target.value)}
+              placeholder="username" required
+              style={{ ...inputStyle, width: 160 }}
+            />
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            <label style={{ fontFamily: "Geist, sans-serif", fontSize: 11.5, color: v3.textDim }}>Password</label>
+            <input
+              type="password" value={newPass} onChange={e => setNewPass(e.target.value)}
+              placeholder="min 6 chars" required minLength={6}
+              style={{ ...inputStyle, width: 160 }}
+            />
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 6, paddingBottom: 2 }}>
+            <input type="checkbox" id="new-user-admin" checked={newAdmin} onChange={e => setNewAdmin(e.target.checked)} />
+            <label htmlFor="new-user-admin" style={{ fontFamily: "Geist, sans-serif", fontSize: 12.5, color: v3.textDim, cursor: "pointer" }}>Admin</label>
+          </div>
+          <button type="submit" disabled={busy || !newUser.trim() || !newPass} style={{
+            background: v3.text, color: v3.bg, border: "none", borderRadius: 6,
+            padding: "8px 18px", fontFamily: "Geist, sans-serif", fontSize: 12.5, fontWeight: 600,
+            cursor: busy || !newUser.trim() || !newPass ? "default" : "pointer",
+            opacity: busy || !newUser.trim() || !newPass ? 0.5 : 1,
+          }}>
+            {busy ? "Creating…" : "Create User"}
+          </button>
+        </div>
+      </form>
     </div>
   );
 }
