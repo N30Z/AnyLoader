@@ -264,6 +264,7 @@ function V3DownloadModal({ series, onClose = () => {} }) {
   const kind    = s.kind || "series";
   const match   = s.match ?? 1;
 
+  const [availLangs, setAvailLangs] = React.useState(langs);
   const [lang, setLang]           = React.useState(langs[0]);
   const [sel, setSel]             = React.useState({});
   const [openSeasons, setOpenSeasons] = React.useState({ 1: true, 2: true });
@@ -344,6 +345,10 @@ function V3DownloadModal({ series, onClose = () => {} }) {
       .then(data => {
         if (cancelled) return;
         // Normalise the backend's shape into [{n, year, episodes:[{n,title,runtime,…}]}]
+        if (data?.available_languages?.length) {
+          setAvailLangs(data.available_languages);
+          setLang(l => data.available_languages.includes(l) ? l : data.available_languages[0]);
+        }
         let parsed = [];
         const _mapEp = ep => ({
           n: ep.episode || ep.n || ep.number || 0,
@@ -352,6 +357,7 @@ function V3DownloadModal({ series, onClose = () => {} }) {
           dl: !!(ep.downloaded || ep.on_disk || ep.local),
           watched: !!ep.watched,
           url: ep.url || ep.link || "",
+          langs: ep.languages || [],
         });
         if (Array.isArray(data?.seasons)) {
           parsed = data.seasons.map(sea => ({
@@ -418,7 +424,7 @@ function V3DownloadModal({ series, onClose = () => {} }) {
 
             {/* Language toggle — only available tracks */}
             <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 14, flexWrap: "wrap" }}>
-              {langs.map(l => {
+              {availLangs.map(l => {
                 const active = lang === l;
                 return (
                   <button key={l} onClick={() => setLang(l)} style={{
@@ -466,22 +472,47 @@ function V3DownloadModal({ series, onClose = () => {} }) {
           </button>
         </div>
 
-        {/* Bulk actions */}
-        <div style={{
-          padding: "12px 32px", display: "flex", alignItems: "center", gap: 8,
-          borderBottom: `1px solid ${v3.borderSoft}`, fontFamily: "Geist, sans-serif", fontSize: 12, color: v3.textDim,
-        }}>
-          <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, color: v3.textMute, textTransform: "uppercase", letterSpacing: "0.1em" }}>
-            Quick select
-          </span>
-          {["All", "Unwatched", "Latest 5", "Season 1", "Season 2", "Clear"].map(l => (
-            <button key={l} style={{
-              background: "transparent", border: `1px solid ${v3.borderSoft}`,
-              padding: "4px 10px", borderRadius: 999, fontFamily: "Geist, sans-serif", fontSize: 11.5, color: v3.textDim,
-              cursor: "pointer",
-            }}>{l}</button>
-          ))}
-        </div>
+        {/* Quick select */}
+        {seasons.length > 0 && (() => {
+          const qsActions = [
+            { label: "All", fn: () => setSel(Object.fromEntries(seasons.flatMap(s2 => s2.episodes.map(e => [`${s2.n}-${e.n}`, true])))) },
+            { label: "Not in Library", fn: () => setSel(Object.fromEntries(seasons.flatMap(s2 => s2.episodes.filter(e => !e.dl).map(e => [`${s2.n}-${e.n}`, true])))) },
+            ...seasons.map(s2 => ({
+              label: `S${s2.n}`,
+              fn: () => setSel(Object.fromEntries(s2.episodes.filter(e => !e.dl).map(e => [`${s2.n}-${e.n}`, true]))),
+            })),
+            { label: "First 3", fn: () => {
+              const picks = {}; let count = 0;
+              for (const s2 of seasons) {
+                for (const e of [...s2.episodes].sort((a, b) => a.n - b.n)) {
+                  if (count >= 3) break;
+                  if (!e.dl) { picks[`${s2.n}-${e.n}`] = true; count++; }
+                }
+                if (count >= 3) break;
+              }
+              setSel(picks);
+            }},
+            { label: "Clear", fn: () => setSel({}) },
+          ];
+          return (
+            <div style={{
+              padding: "10px 32px", display: "flex", alignItems: "center", gap: 8,
+              borderBottom: `1px solid ${v3.borderSoft}`, overflowX: "auto",
+            }}>
+              <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, color: v3.textMute, textTransform: "uppercase", letterSpacing: "0.1em", flexShrink: 0 }}>
+                Select
+              </span>
+              {qsActions.map(({ label, fn }) => (
+                <button key={label} onClick={fn} style={{
+                  flexShrink: 0,
+                  background: "transparent", border: `1px solid ${v3.borderSoft}`,
+                  padding: "4px 10px", borderRadius: 999, fontFamily: "Geist, sans-serif", fontSize: 11.5, color: v3.textDim,
+                  cursor: "pointer",
+                }}>{label}</button>
+              ))}
+            </div>
+          );
+        })()}
 
         {/* Episode tree */}
         <div style={{ flex: 1, overflow: "auto", padding: "12px 0" }}>
@@ -549,6 +580,23 @@ function V3DownloadModal({ series, onClose = () => {} }) {
                         <span style={{ flex: 1, fontFamily: "Geist, sans-serif", fontSize: 12.5, color: v3.text }}>
                           {ep.title}
                         </span>
+                        {ep.langs && ep.langs.length > 0 && ep.langs.length !== availLangs.length && (
+                          <div style={{ display: "flex", gap: 2, flexShrink: 0 }}>
+                            {availLangs.map(l => {
+                              const has = ep.langs.includes(l);
+                              const abbr = l === "German Dub" ? "GD" : l === "German Sub" ? "GS" : l === "English Sub" ? "ES" : l === "English Dub" ? "ED" : l.slice(0,2).toUpperCase();
+                              return (
+                                <span key={l} title={has ? l : `Missing: ${l}`} style={{
+                                  fontFamily: "'Geist Mono', monospace", fontSize: 8, fontWeight: 700,
+                                  padding: "1px 3px", borderRadius: 2,
+                                  background: has ? "rgba(34,197,94,0.15)" : "rgba(239,68,68,0.15)",
+                                  color: has ? "#22c55e" : "#ef4444",
+                                  letterSpacing: "0.04em",
+                                }}>{abbr}</span>
+                              );
+                            })}
+                          </div>
+                        )}
                         {ep.dl && (
                           <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 9.5, color: v3.active, textTransform: "uppercase", letterSpacing: "0.08em" }}>
                             ON DISK
