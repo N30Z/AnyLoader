@@ -1,5 +1,8 @@
+import concurrent.futures
 import html
 import re
+import threading
+import time as _time
 from bs4 import BeautifulSoup
 from curl_cffi import requests
 from urllib.parse import quote, urlparse
@@ -10,6 +13,36 @@ BASE_URL = "https://aniworld.to"
 _IMPERSONATE = "chrome120"
 _LANG_MAP = {"1": "de-dub", "2": "en-sub", "3": "de-sub"}
 _LANGKEY_TO_LABEL = {"1": "German Dub", "2": "English Sub", "3": "German Sub"}
+
+_EP_LANG_CACHE: dict = {}   # episode_url -> (langs: list[str], ts: float)
+_EP_LANG_LOCK = threading.Lock()
+_EP_LANG_TTL = 1800  # 30 min
+
+
+def _fetch_ep_langs(ep_url: str) -> list[str]:
+    """Fetch one aniworld episode page and return its available language labels."""
+    now = _time.time()
+    with _EP_LANG_LOCK:
+        hit = _EP_LANG_CACHE.get(ep_url)
+    if hit and (now - hit[1]) < _EP_LANG_TTL:
+        return hit[0]
+    try:
+        resp = requests.get(ep_url, impersonate=_IMPERSONATE, timeout=10)
+        resp.raise_for_status()
+        soup = BeautifulSoup(resp.text, "html.parser")
+        seen: set = set()
+        out: list = []
+        for li in soup.select("li[data-lang-key]"):
+            lk = str(li.get("data-lang-key", ""))
+            label = _LANGKEY_TO_LABEL.get(lk)
+            if label and lk not in seen:
+                seen.add(lk)
+                out.append(label)
+    except Exception:
+        out = []
+    with _EP_LANG_LOCK:
+        _EP_LANG_CACHE[ep_url] = (out, now)
+    return out
 
 
 def search(query: str) -> list[dict]:
@@ -135,8 +168,9 @@ def get_episodes(series_url: str) -> dict:
     episodes: dict[str, list] = {}
     movies: list[dict] = []
     available_languages: set[str] = set()
+    sorted_seasons = sorted(season_nums)
 
-    for season_num in sorted(season_nums):
+    for season_num in sorted_seasons:
         season_url = series_url.rstrip("/") + f"/staffel-{season_num}"
         try:
             s_resp = requests.get(season_url, impersonate=_IMPERSONATE, timeout=15)
@@ -147,17 +181,6 @@ def get_episodes(series_url: str) -> dict:
 
         pattern = re.compile(rf"/staffel-{season_num}/episode-(\d+)")
         ep_lang_map: dict[int, set[str]] = {}
-
-        for ul in s_soup.select("ul[data-lang-key]"):
-            lk = str(ul.get("data-lang-key", ""))
-            label = _LANGKEY_TO_LABEL.get(lk)
-            if not label:
-                continue
-            available_languages.add(label)
-            for a in ul.find_all("a", href=True):
-                m = pattern.search(str(a["href"]))
-                if m:
-                    ep_lang_map.setdefault(int(m.group(1)), set()).add(label)
 
         ep_links: dict[int, str] = {}
         ep_titles: dict[int, str] = {}
@@ -190,6 +213,32 @@ def get_episodes(series_url: str) -> dict:
                 ep_titles[ep_num] = g_text
             elif e_text:
                 ep_titles[ep_num] = e_text
+
+        # Probe episode pages for language data.
+        # Always probe episode 1; for the latest season also probe the last 5
+        # episodes (currently-airing series often add languages to new episodes late).
+        is_last = (season_num == sorted_seasons[-1])
+        nums = sorted(ep_links.keys())
+        probe_set: set[int] = set()
+        if nums:
+            probe_set.add(nums[0])
+        if is_last and len(nums) > 1:
+            for n in nums[-5:]:
+                probe_set.add(n)
+        probe_items = [(n, ep_links[n]) for n in probe_set]
+
+        if probe_items:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(probe_items), 5)) as pool:
+                fut_map = {pool.submit(_fetch_ep_langs, url): ep_num for ep_num, url in probe_items}
+                for fut in concurrent.futures.as_completed(fut_map):
+                    ep_num = fut_map[fut]
+                    try:
+                        langs = fut.result(timeout=15)
+                    except Exception:
+                        langs = []
+                    if langs:
+                        ep_lang_map[ep_num] = set(langs)
+                        available_languages.update(langs)
 
         eps = []
         for ep_num in sorted(ep_links):
