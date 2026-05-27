@@ -746,6 +746,7 @@ function V3MobileSearch({ query = "", liveResults = null, onNavigate = () => {},
 function V3MobileDownloadSheet({ series, onClose = () => {} }) {
   const s = series || SEARCH_RESULTS[0] || {};
   const langs = s.langs && s.langs.length ? s.langs : ["de-dub", "en-sub", "de-sub"];
+  const [availLangs, setAvailLangs] = React.useState(langs);
   const [lang, setLang]           = React.useState(langs[0]);
   const [sel, setSel]             = React.useState({});
   const [openSeasons, setOpenSeasons] = React.useState({});
@@ -813,6 +814,10 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
     window.api.episodes(url)
       .then(data => {
         if (cancelled) return;
+        if (data?.available_languages?.length) {
+          setAvailLangs(data.available_languages);
+          setLang(l => data.available_languages.includes(l) ? l : data.available_languages[0]);
+        }
         const _mapEp = ep => ({
           n:       ep.episode || ep.n || ep.number || 0,
           title:   ep.title   || ep.name || "—",
@@ -820,6 +825,7 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
           dl:      !!(ep.downloaded || ep.on_disk || ep.local),
           watched: !!ep.watched,
           url:     ep.url || ep.link || "",
+          langs:   ep.languages || [],
         });
         let parsed = [];
         if (Array.isArray(data?.seasons)) {
@@ -895,7 +901,7 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
 
       {/* Language toggle — only available tracks */}
       <div style={{ padding: "12px 20px", display: "flex", gap: 6, flexShrink: 0, borderBottom: `1px solid ${v3.borderSoft}` }}>
-        {langs.map(l => {
+        {availLangs.map(l => {
           const active = lang === l;
           return (
             <button key={l} onClick={() => setLang(l)} style={{
@@ -912,19 +918,43 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
       </div>
 
       {/* Quick select */}
-      <div style={{
-        padding: "10px 20px", display: "flex", gap: 6, overflowX: "auto", flexShrink: 0,
-        borderBottom: `1px solid ${v3.borderSoft}`,
-      }}>
-        {["All", "Unwatched", "Latest 5", "Season 1", "Season 2", "Clear"].map(l => (
-          <button key={l} style={{
-            flexShrink: 0,
-            background: "transparent", border: `1px solid ${v3.borderSoft}`,
-            padding: "5px 12px", borderRadius: 999, fontFamily: "Geist, sans-serif", fontSize: 11.5, color: v3.textDim,
-            cursor: "pointer",
-          }}>{l}</button>
-        ))}
-      </div>
+      {seasons.length > 0 && (() => {
+        const qsActions = [
+          { label: "All", fn: () => setSel(Object.fromEntries(seasons.flatMap(s2 => s2.episodes.map(e => [`${s2.n}-${e.n}`, true])))) },
+          { label: "Not in Library", fn: () => setSel(Object.fromEntries(seasons.flatMap(s2 => s2.episodes.filter(e => !e.dl).map(e => [`${s2.n}-${e.n}`, true])))) },
+          ...seasons.map(s2 => ({
+            label: `S${s2.n}`,
+            fn: () => setSel(Object.fromEntries(s2.episodes.filter(e => !e.dl).map(e => [`${s2.n}-${e.n}`, true]))),
+          })),
+          { label: "First 3", fn: () => {
+            const picks = {}; let count = 0;
+            for (const s2 of seasons) {
+              for (const e of [...s2.episodes].sort((a, b) => a.n - b.n)) {
+                if (count >= 3) break;
+                if (!e.dl) { picks[`${s2.n}-${e.n}`] = true; count++; }
+              }
+              if (count >= 3) break;
+            }
+            setSel(picks);
+          }},
+          { label: "Clear", fn: () => setSel({}) },
+        ];
+        return (
+          <div style={{
+            padding: "10px 20px", display: "flex", gap: 6, overflowX: "auto", flexShrink: 0,
+            borderBottom: `1px solid ${v3.borderSoft}`,
+          }}>
+            {qsActions.map(({ label, fn }) => (
+              <button key={label} onClick={fn} style={{
+                flexShrink: 0,
+                background: "transparent", border: `1px solid ${v3.borderSoft}`,
+                padding: "5px 12px", borderRadius: 999, fontFamily: "Geist, sans-serif", fontSize: 11.5, color: v3.textDim,
+                cursor: "pointer",
+              }}>{label}</button>
+            ))}
+          </div>
+        );
+      })()}
 
       {/* Episode tree */}
       <div style={{ flex: 1, overflow: "auto", padding: "8px 0 110px" }}>
@@ -987,6 +1017,23 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
                   <span style={{ flex: 1, fontFamily: "Geist, sans-serif", fontSize: 12.5, color: v3.text, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                     {ep.title}
                   </span>
+                  {ep.langs && ep.langs.length > 0 && ep.langs.length !== availLangs.length && (
+                    <div style={{ display: "flex", gap: 2, flexShrink: 0 }}>
+                      {availLangs.map(l => {
+                        const has = ep.langs.includes(l);
+                        const abbr = l === "German Dub" ? "GD" : l === "German Sub" ? "GS" : l === "English Sub" ? "ES" : l === "English Dub" ? "ED" : l.slice(0,2).toUpperCase();
+                        return (
+                          <span key={l} title={has ? l : `Missing: ${l}`} style={{
+                            fontFamily: "'Geist Mono', monospace", fontSize: 8, fontWeight: 700,
+                            padding: "1px 3px", borderRadius: 2,
+                            background: has ? "rgba(34,197,94,0.15)" : "rgba(239,68,68,0.15)",
+                            color: has ? "#22c55e" : "#ef4444",
+                            letterSpacing: "0.04em",
+                          }}>{abbr}</span>
+                        );
+                      })}
+                    </div>
+                  )}
                   {ep.dl && (
                     <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 9, color: v3.active, letterSpacing: "0.08em" }}>
                       ✓
