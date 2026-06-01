@@ -538,17 +538,18 @@ function _normalizeStatus(s) {
 
 function _normalizeQueueItem(item) {
   return {
-    id:     item.id || item.task_id || String(Date.now() + Math.random()),
-    title:  item.title || item.anime_title || "Unknown",
-    ep:     item.episode ? `S${String(item.season || 1).padStart(2,"0")}E${String(item.episode).padStart(2,"0")}` : "—",
-    kind:   item.kind || (item.episode ? "series" : "movie"),
-    status: _normalizeStatus(item.status),
-    pct:    item.progress || item.pct || 0,
-    speed:  item.speed ? `${item.speed} MB/s` : "—",
-    eta:    item.eta || "—",
-    size:   item.size || "—",
-    error:  item.error || "",
-    hue:    _hueFromTitle(item.title || item.anime_title || ""),
+    id:        item.id || item.task_id || String(Date.now() + Math.random()),
+    title:     item.title || item.anime_title || "Unknown",
+    ep:        item.episode ? `S${String(item.season || 1).padStart(2,"0")}E${String(item.episode).padStart(2,"0")}` : "—",
+    kind:      item.kind || (item.episode ? "series" : "movie"),
+    status:    _normalizeStatus(item.status),
+    pct:       item.progress || item.pct || 0,
+    speed:     item.speed ? `${item.speed} MB/s` : "—",
+    eta:       item.eta || "—",
+    size:      item.size || "—",
+    error:     item.error || "",
+    hue:       _hueFromTitle(item.title || item.anime_title || ""),
+    file_path: item.file_path || null,
   };
 }
 

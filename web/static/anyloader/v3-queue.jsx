@@ -39,7 +39,7 @@ function QueueProgressBar({ pct, active }) {
 }
 
 /* one queue row */
-function QueueRow({ item, onPause, onCancel, onRestart }) {
+function QueueRow({ item, onPause, onCancel, onRestart, onPlay }) {
   const isActive = item.status === "downloading";
   const isDone   = item.status === "complete";
   const isError  = item.status === "error";
@@ -83,6 +83,11 @@ function QueueRow({ item, onPause, onCancel, onRestart }) {
       </div>
 
       <div style={{ display: "flex", gap: 4 }}>
+        {isDone && item.file_path && onPlay && (
+          <button onClick={onPlay} title="Watch" style={{ ...iconBtn(), color: v3.active, borderColor: v3.active + "60" }}>
+            <Icon name="play" size={12} />
+          </button>
+        )}
         {isActive && (
           <button onClick={onPause} title="Pause" style={iconBtn()}>
             <Icon name="pause" size={12} />
@@ -110,6 +115,8 @@ function iconBtn() {
   };
 }
 
+/* V3VideoPlayer is defined in shared.jsx (loads before this file).  */
+
 /* ---------------------------------------------------------------- */
 /* V3QueueModal — desktop                                           */
 /* ---------------------------------------------------------------- */
@@ -117,6 +124,7 @@ function V3QueueModal({ onClose = () => {}, items = null }) {
   // Allow caller to inject items (Live wrapper does); else mock data.
   const [queue, setQueue] = React.useState(items || SAMPLE_QUEUE);
   const [tab, setTab]     = React.useState("active");
+  const [playing, setPlaying] = React.useState(null);
 
   // If the host passes new items prop, keep state in sync.
   React.useEffect(() => { if (items) setQueue(items); }, [items]);
@@ -263,6 +271,7 @@ function V3QueueModal({ onClose = () => {}, items = null }) {
                 onPause={()  => pauseOne(q.id)}
                 onCancel={() => cancelOne(q.id)}
                 onRestart={()=> restartOne(q.id)}
+                onPlay={q.file_path ? () => setPlaying(q) : null}
               />
             ))
           )}
@@ -310,6 +319,7 @@ function V3QueueModal({ onClose = () => {}, items = null }) {
           </button>
         </div>
       </div>
+      {playing && <V3VideoPlayer item={playing} onClose={() => setPlaying(null)} />}
     </div>
   );
 }
@@ -326,6 +336,8 @@ function V3MovieModal({ series, onClose = () => {} }) {
   const [hoster, setHoster]     = React.useState(hosters[0]);
   const [downloading, setDl]    = React.useState(false);
   const [isFav, setIsFav]       = React.useState(() => window.favourites?.has(m.title) ?? false);
+  const [playing, setPlaying]   = React.useState(null);
+  const isServerMode = !!window.SERVER_MODE;
 
   React.useEffect(() => {
     const handler = () => setIsFav(window.favourites?.has(m.title) ?? false);
@@ -474,6 +486,15 @@ function V3MovieModal({ series, onClose = () => {} }) {
           }}>
             Cancel
           </button>
+          {isServerMode && m.url && (
+            <button onClick={() => setPlaying({ title: m.title, ep: "—", episode_url: m.url, lang })} style={{
+              background: "transparent", border: `1px solid ${v3.borderSoft}`, color: v3.text,
+              padding: "8px 18px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 12.5, fontWeight: 600,
+              cursor: "pointer", display: "flex", alignItems: "center", gap: 6,
+            }}>
+              <Icon name="play" size={13} /> Watch
+            </button>
+          )}
           <button onClick={onStartDownload} disabled={downloading} style={{
             background: v3.text, color: v3.bg, border: "none",
             padding: "8px 22px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 12.5, fontWeight: 600,
@@ -484,6 +505,7 @@ function V3MovieModal({ series, onClose = () => {} }) {
           </button>
         </div>
       </div>
+      {playing && <V3VideoPlayer item={playing} onClose={() => setPlaying(null)} />}
     </div>
   );
 }
@@ -493,6 +515,7 @@ function V3MovieModal({ series, onClose = () => {} }) {
 /* ---------------------------------------------------------------- */
 function V3MobileQueueSheet({ onClose = () => {}, items = null }) {
   const [queue, setQueue] = React.useState(items || SAMPLE_QUEUE);
+  const [playing, setPlaying] = React.useState(null);
   React.useEffect(() => { if (items) setQueue(items); }, [items]);
   const active   = queue.filter(q => q.status === "downloading");
   const queued   = queue.filter(q => q.status === "queued");
@@ -539,9 +562,11 @@ function V3MobileQueueSheet({ onClose = () => {}, items = null }) {
               onPause={() => setQueue(qs => qs.map(x => x.id === q.id ? { ...x, status: "queued" } : x))}
               onCancel={() => setQueue(qs => qs.filter(x => x.id !== q.id))}
               onRestart={() => setQueue(qs => qs.map(x => x.id === q.id ? { ...x, status: "queued", pct: 0 } : x))}
+              onPlay={q.file_path ? () => setPlaying(q) : null}
             />
           ))}
         </div>
+      {playing && <V3VideoPlayer item={playing} onClose={() => setPlaying(null)} />}
 
         <div style={{ padding: "14px 20px", borderTop: `1px solid ${v3.borderSoft}` }}>
           <button onClick={onClose} style={{
@@ -563,6 +588,8 @@ function V3MobileMovieSheet({ series, onClose = () => {} }) {
   const [lang, setLang]      = React.useState(langs[0]);
   const [hoster, setHoster]  = React.useState(hosters[0]);
   const [downloading, setDl] = React.useState(false);
+  const [playing, setPlaying] = React.useState(null);
+  const isServerMode = !!window.SERVER_MODE;
 
   const onStartDownload = async () => {
     setDl(true);
@@ -650,6 +677,16 @@ function V3MobileMovieSheet({ series, onClose = () => {} }) {
           <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10.5, color: v3.textMute, textAlign: "center" }}>
             {lang} · via {hoster}
           </div>
+          {isServerMode && m.url && (
+            <button onClick={() => setPlaying({ title: m.title, ep: "—", episode_url: m.url, lang })} style={{
+              width: "100%", background: "transparent", border: `1px solid ${v3.borderSoft}`, color: v3.text,
+              padding: "14px 22px", borderRadius: 10, fontFamily: "Geist, sans-serif", fontSize: 14, fontWeight: 600,
+              cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 8,
+              marginBottom: 8,
+            }}>
+              <Icon name="play" size={14} /> Watch
+            </button>
+          )}
           <button onClick={onStartDownload} disabled={downloading} style={{
             width: "100%", background: v3.text, color: v3.bg, border: "none",
             padding: "14px 22px", borderRadius: 10, fontFamily: "Geist, sans-serif", fontSize: 14, fontWeight: 600,
@@ -660,6 +697,7 @@ function V3MobileMovieSheet({ series, onClose = () => {} }) {
           </button>
         </div>
       </div>
+      {playing && <V3VideoPlayer item={playing} onClose={() => setPlaying(null)} />}
     </div>
   );
 }

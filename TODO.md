@@ -94,3 +94,13 @@
 - [X] **Unvalidated HTTP requests lack timeouts** — Many `requests.get()` calls still missing explicit timeout; could hang indefinitely
 
 - [X] **Missing null check on DOM element access** — Some DOM queries lack null guards; should use optional chaining
+
+
+python -c "
+from werkzeug.security import generate_password_hash
+import json, pathlib
+pathlib.Path('data/users').mkdir(parents=True, exist_ok=True)
+users = [{'username': 'admin', 'password_hash': generate_password_hash('changeme'), 'is_admin': True, 'created_at': '2026-01-01T00:00:00'}]
+pathlib.Path('data/users.json').write_text(json.dumps(users, indent=2))
+print('Done')
+"

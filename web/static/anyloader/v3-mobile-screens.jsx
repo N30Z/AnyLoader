@@ -751,11 +751,13 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
   const [sel, setSel]             = React.useState({});
   const [openSeasons, setOpenSeasons] = React.useState({});
   const [downloading, setDl]      = React.useState(false);
+  const [playItem, setPlayItem]   = React.useState(null);
   const [subscribed, setSubscribed]   = React.useState(s.isSubscribed ?? false);
   const [subscribing, setSubscribing] = React.useState(false);
   const [auto, setAuto]   = React.useState(s.auto   ?? false);
   const [notify, setNotify] = React.useState(s.notify ?? true);
   const total = Object.values(sel).filter(Boolean).length;
+  const isServerMode = !!window.SERVER_MODE;
 
   const onPatchSub = async (patch) => {
     const id = s.subId || s.id;
@@ -1039,6 +1041,23 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
                       ✓
                     </span>
                   )}
+                  {isServerMode && ep.url && (
+                    <button
+                      title="Watch now"
+                      onClick={(e) => {
+                        e.preventDefault(); e.stopPropagation();
+                        setPlayItem({ title: s.title, ep: `S${String(season.n).padStart(2,"0")}E${String(ep.n).padStart(2,"0")}`, episode_url: ep.url, lang });
+                      }}
+                      style={{
+                        background: "transparent", border: `1px solid ${v3.borderSoft}`,
+                        color: v3.textDim, width: 24, height: 24, borderRadius: 4,
+                        display: "flex", alignItems: "center", justifyContent: "center",
+                        cursor: "pointer", flexShrink: 0,
+                      }}
+                    >
+                      <Icon name="play" size={10} />
+                    </button>
+                  )}
                 </label>
               );
             })}
@@ -1104,6 +1123,7 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
           <Icon name="download" size={13} /> {downloading ? "Queuing…" : `Start download · ${total}`}
         </button>
       </div>
+      {playItem && <V3VideoPlayer item={playItem} onClose={() => setPlayItem(null)} />}
     </div>
   );
 }

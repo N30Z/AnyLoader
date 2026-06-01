@@ -137,4 +137,154 @@ const favourites = {
 
 favourites.init();
 
-Object.assign(window, { SAMPLE_TITLES, SAMPLE_QUEUE, SAMPLE_SUBS, STATS, MediaCover, Icon, favourites });
+/* ------------------------------------------------------------------ */
+/* V3VideoPlayer — fullscreen in-app video player.                    */
+/* item can have:                                                      */
+/*   { file_path, title, ep }          — local downloaded file        */
+/*   { episode_url, lang, title, ep }  — online stream via proxy      */
+/* ------------------------------------------------------------------ */
+function V3VideoPlayer({ item, onClose }) {
+  const videoRef = React.useRef(null);
+  const hlsRef   = React.useRef(null);
+  const label    = item.title + (item.ep && item.ep !== "—" ? " · " + item.ep : "");
+  const progressKey = item.file_path || item.episode_url || "";
+
+  const [resolving, setResolving] = React.useState(!!item.episode_url && !item.file_path);
+  const [resolveError, setResolveError] = React.useState(null);
+
+  const saveProgress = React.useCallback(() => {
+    const v = videoRef.current;
+    if (!v || !v.duration || v.currentTime < 1) return;
+    fetch("/api/watch-progress", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ file: progressKey, current_time: v.currentTime, duration: v.duration }),
+    }).catch(() => {});
+  }, [progressKey]);
+
+  React.useEffect(() => {
+    const onKey = (e) => { if (e.key === "Escape") { saveProgress(); onClose(); } };
+    window.addEventListener("keydown", onKey);
+    const interval = setInterval(saveProgress, 5000);
+
+    if (item.file_path) {
+      const url = "/api/files/stream/" + encodeURIComponent(item.file_path);
+      fetch("/api/watch-progress")
+        .then(r => r.json())
+        .then(data => {
+          const p = data.progress && data.progress[item.file_path];
+          const v = videoRef.current;
+          if (!v) return;
+          v.src = url;
+          if (p && p.percentage > 1 && p.percentage < 95) {
+            v.addEventListener("loadedmetadata", () => { v.currentTime = p.current_time; }, { once: true });
+          }
+          v.play().catch(() => {});
+        }).catch(() => {
+          const v = videoRef.current;
+          if (v) { v.src = url; v.play().catch(() => {}); }
+        });
+    } else if (item.episode_url) {
+      const params = new URLSearchParams({ url: item.episode_url, lang: item.lang || "" });
+      fetch("/api/stream-play?" + params.toString())
+        .then(r => r.json())
+        .then(data => {
+          if (!data.success) { setResolveError(data.error || "Failed to resolve stream"); setResolving(false); return; }
+          setResolving(false);
+          const v = videoRef.current;
+          if (!v) return;
+          if (data.is_hls && window.Hls && window.Hls.isSupported()) {
+            const hls = new window.Hls();
+            hlsRef.current = hls;
+            hls.loadSource(data.url);
+            hls.attachMedia(v);
+            hls.on(window.Hls.Events.MANIFEST_PARSED, () => v.play().catch(() => {}));
+          } else {
+            v.src = data.url;
+            v.play().catch(() => {});
+          }
+        })
+        .catch(err => { setResolveError(err.message); setResolving(false); });
+    }
+
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener("keydown", onKey);
+      saveProgress();
+      if (hlsRef.current) { hlsRef.current.destroy(); hlsRef.current = null; }
+    };
+  }, []); // eslint-disable-line
+
+  const handleClose = () => { saveProgress(); onClose(); };
+
+  return (
+    <div style={{
+      position: "fixed", inset: 0, background: "#000",
+      display: "flex", alignItems: "center", justifyContent: "center", zIndex: 300,
+    }}>
+      <div style={{
+        position: "absolute", top: 0, left: 0, right: 0, zIndex: 1,
+        padding: "14px 18px", pointerEvents: "none",
+        background: "linear-gradient(to bottom, rgba(0,0,0,0.85), transparent)",
+        display: "flex", alignItems: "center", gap: 12,
+      }}>
+        <button onClick={handleClose} style={{
+          background: "rgba(255,255,255,0.1)", border: "1px solid rgba(255,255,255,0.15)",
+          color: "rgba(255,255,255,0.9)", cursor: "pointer", pointerEvents: "auto",
+          width: 32, height: 32, borderRadius: 6,
+          display: "flex", alignItems: "center", justifyContent: "center",
+        }}>
+          <Icon name="chevron-right" size={16} style={{ transform: "rotate(180deg)" }} />
+        </button>
+        <span style={{
+          fontFamily: "Geist, sans-serif", fontSize: 14, fontWeight: 600,
+          color: "rgba(255,255,255,0.9)", letterSpacing: "-0.01em",
+          overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+        }}>{label}</span>
+      </div>
+
+      {(resolving || resolveError) && (
+        <div style={{
+          position: "absolute", inset: 0, zIndex: 2,
+          display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 14,
+        }}>
+          {resolving && (
+            <>
+              <style>{`@keyframes vp-spin { to { transform: rotate(360deg); } }`}</style>
+              <div style={{
+                width: 32, height: 32, borderRadius: "50%",
+                border: "3px solid rgba(255,255,255,0.15)",
+                borderTop: "3px solid rgba(255,255,255,0.8)",
+                animation: "vp-spin 0.8s linear infinite",
+              }} />
+              <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 11, color: "rgba(255,255,255,0.45)", letterSpacing: "0.08em", textTransform: "uppercase" }}>
+                Resolving stream…
+              </div>
+            </>
+          )}
+          {resolveError && (
+            <>
+              <div style={{ fontFamily: "Geist, sans-serif", fontSize: 14, color: "rgba(255,100,100,0.9)", maxWidth: 340, textAlign: "center" }}>
+                {resolveError}
+              </div>
+              <button onClick={handleClose} style={{
+                background: "rgba(255,255,255,0.1)", border: "1px solid rgba(255,255,255,0.2)",
+                color: "rgba(255,255,255,0.8)", padding: "8px 18px", borderRadius: 6,
+                fontFamily: "Geist, sans-serif", fontSize: 13, cursor: "pointer",
+              }}>Close</button>
+            </>
+          )}
+        </div>
+      )}
+
+      <video
+        ref={videoRef}
+        controls
+        style={{ width: "100%", height: "100%", outline: "none", display: resolveError ? "none" : "block" }}
+        onPause={saveProgress}
+      />
+    </div>
+  );
+}
+
+Object.assign(window, { SAMPLE_TITLES, SAMPLE_QUEUE, SAMPLE_SUBS, STATS, MediaCover, Icon, favourites, V3VideoPlayer });

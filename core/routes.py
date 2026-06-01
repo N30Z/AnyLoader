@@ -750,6 +750,18 @@ def register_routes(app) -> None:
                 hoster_url = link.get("url", "")
                 if not hoster_url:
                     continue
+                if "s.to/r" in hoster_url and "?t=" in hoster_url:
+                    try:
+                        from sites.sto_resolve import resolve_link as _sto_resolve
+                        from sites import s_to as _s_to_mod
+                        hoster_url = _sto_resolve(
+                            hoster_url,
+                            session=_s_to_mod._session,
+                            episode_url=episode_url,
+                        )
+                    except Exception as exc:
+                        logger.debug("s.to resolve_link failed: %s", exc)
+                        continue
                 extractor = get_extractor_for_url(hoster_url)
                 if extractor:
                     try:
@@ -760,7 +772,16 @@ def register_routes(app) -> None:
                         logger.debug("extractor failed for %s: %s", hoster_url, exc)
             if not direct_url:
                 return "Could not resolve a direct media URL", 404
-            dl_key = f"S{season or 0}E{episode_num or 0}"
+            safe_title = re.sub(r'[\\/:*?"<>|]', "", anime_title)
+            is_movie = season is None and episode_num is None
+            if is_movie:
+                dl_key = "movie"
+                filename_stem = safe_title
+            else:
+                s_str = str(season).zfill(2)
+                e_str = str(episode_num).zfill(2)
+                dl_key = f"S{s_str}E{e_str}"
+                filename_stem = f"{safe_title} S{s_str}E{e_str}"
             _record_user_download(username, {
                 "key": dl_key,
                 "series_title": anime_title,
@@ -772,15 +793,12 @@ def register_routes(app) -> None:
             # Proxy the file to the client with Content-Disposition: attachment so the
             # browser saves it to disk rather than playing it inline. The file is never
             # written to the server — it streams straight through to the client.
-            s_str = str(season or 1).zfill(2)
-            e_str = str(episode_num or 1).zfill(2)
-            safe_title = re.sub(r'[\\/:*?"<>|]', "", anime_title)
             _ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
             is_hls = ".m3u8" in direct_url
             if is_hls:
                 # Stream HLS: fetch the playlist, resolve segments, yield raw TS chunks.
                 # Content-Length is unknown upfront (chunked transfer encoding is fine).
-                filename = f"{safe_title} S{s_str}E{e_str}.ts"
+                filename = f"{filename_stem}.ts"
                 def _hls_segments(m3u8_url: str):
                     def _fetch(u):
                         r = requests.get(u, headers={"User-Agent": _ua}, timeout=20)
@@ -811,7 +829,7 @@ def register_routes(app) -> None:
                 return Response(stream_with_context(_hls_segments(direct_url)),
                                 headers=resp_headers, status=200)
             else:
-                filename = f"{safe_title} S{s_str}E{e_str}.mp4"
+                filename = f"{filename_stem}.mp4"
                 upstream = requests.get(direct_url, stream=True, timeout=30,
                                         headers={"User-Agent": _ua})
                 upstream.raise_for_status()
@@ -831,6 +849,100 @@ def register_routes(app) -> None:
         except Exception as exc:
             logger.error("download-direct error: %s", exc)
             return f"Extraction failed: {exc}", 500
+
+    # ── server-mode inline streaming ──────────────────────────────────────────
+
+    @app.route("/api/stream-play")
+    @login_required
+    def api_stream_play():
+        """Resolve hoster links for an episode and return a proxied stream URL."""
+        if not server_mode:
+            abort(404)
+        episode_url = request.args.get("url", "").strip()
+        language_label = request.args.get("lang", "").strip()
+        if not episode_url:
+            return jsonify({"success": False, "error": "Missing url"}), 400
+        language = _LANG_LABEL_TO_CODE.get(language_label, language_label) or None
+        try:
+            mod = get_site_module_for_url(episode_url)
+            if not mod or not hasattr(mod, "get_links"):
+                return jsonify({"success": False, "error": "No site module for this URL"}), 404
+            links = mod.get_links(episode_url) or []
+            if not links:
+                return jsonify({"success": False, "error": "No hoster links found"}), 404
+            if language:
+                preferred = [l for l in links if l.get("language") == language]
+                links = preferred or links
+            direct_url = None
+            for link in links:
+                hoster_url = link.get("url", "")
+                if not hoster_url:
+                    continue
+                if "s.to/r" in hoster_url and "?t=" in hoster_url:
+                    try:
+                        from sites.sto_resolve import resolve_link as _sto_resolve
+                        from sites import s_to as _s_to_mod
+                        hoster_url = _sto_resolve(
+                            hoster_url,
+                            session=_s_to_mod._session,
+                            episode_url=episode_url,
+                        )
+                    except Exception as exc:
+                        logger.debug("s.to resolve_link failed: %s", exc)
+                        continue
+                extractor = get_extractor_for_url(hoster_url)
+                if extractor:
+                    try:
+                        direct_url = extractor.extract(hoster_url)
+                        if direct_url:
+                            break
+                    except Exception as exc:
+                        logger.debug("extractor failed for %s: %s", hoster_url, exc)
+            if not direct_url:
+                return jsonify({"success": False, "error": "Could not resolve a direct media URL"}), 404
+            is_hls = ".m3u8" in direct_url
+            if is_hls:
+                # HLS URLs are IP-locked by the CDN; browser must fetch segments directly.
+                stream_url = direct_url
+            else:
+                # MP4: proxy through server to support Range requests and avoid CORS issues.
+                stream_url = "/api/stream-proxy?url=" + quote(direct_url, safe="")
+            return jsonify({"success": True, "url": stream_url, "is_hls": is_hls})
+        except Exception as exc:
+            logger.error("stream-play error: %s", exc)
+            return jsonify({"success": False, "error": str(exc)}), 500
+
+    @app.route("/api/stream-proxy")
+    @login_required
+    def api_stream_proxy():
+        """Proxy a CDN MP4 URL for inline playback with Range request support."""
+        if not server_mode:
+            abort(404)
+        target_url = request.args.get("url", "").strip()
+        if not target_url:
+            return "Missing url", 400
+        _ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+        try:
+            range_header = request.headers.get("Range")
+            upstream_headers = {"User-Agent": _ua}
+            if range_header:
+                upstream_headers["Range"] = range_header
+            upstream = requests.get(target_url, stream=True, timeout=30, headers=upstream_headers)
+            if not upstream.ok:
+                return jsonify({"error": f"Upstream returned {upstream.status_code}"}), upstream.status_code
+            content_type = upstream.headers.get("Content-Type", "video/mp4")
+            resp_headers = {"Content-Type": content_type, "Accept-Ranges": "bytes"}
+            for h in ("Content-Length", "Content-Range"):
+                if h in upstream.headers:
+                    resp_headers[h] = upstream.headers[h]
+            return Response(
+                stream_with_context(upstream.iter_content(65536)),
+                headers=resp_headers,
+                status=upstream.status_code,
+            )
+        except Exception as exc:
+            logger.error("stream-proxy error: %s", exc)
+            return jsonify({"error": str(exc)}), 502
 
     # ── template routes ───────────────────────────────────────────────────────
 

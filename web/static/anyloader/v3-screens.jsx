@@ -183,7 +183,7 @@ function V3QueuePillFloating({ onClick }) {
 /* ---------------------------------------------------------------- */
 function V3SearchResultCard({ item, onOpen }) {
   return (
-    <div onClick={() => onOpen && onOpen(item)} style={{ cursor: "pointer" }}>
+    <div onClick={() => onOpen && onOpen(item)} style={{ cursor: "pointer", minWidth: 0 }}>
       <div style={{ position: "relative" }}>
         <MediaCover title={item.title} cover={item.cover} hue={item.hue} kind={item.kind} />
         {/* match-strength bar */}
@@ -271,7 +271,7 @@ function V3SearchResults({ query = "frieren", onNavigate = () => {}, onSearch = 
 
       {/* Grid */}
       <div style={{ flex: 1, overflow: "auto", padding: "24px 56px 96px" }}>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(6, 1fr)", gap: "24px 18px" }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(6, minmax(0, 1fr))", gap: "24px 18px" }}>
           {SEARCH_RESULTS.map(it => (
             <V3SearchResultCard key={it.id} item={it} onOpen={onOpenSeries} />
           ))}
@@ -302,6 +302,7 @@ function V3DownloadModal({ series, onClose = () => {} }) {
   const [sel, setSel]             = React.useState({});
   const [openSeasons, setOpenSeasons] = React.useState({ 1: true, 2: true });
   const [downloading, setDl]      = React.useState(false);
+  const [playItem, setPlayItem]   = React.useState(null);
   const [subscribed, setSubscribed]   = React.useState(s.isSubscribed ?? false);
   const [subscribing, setSubscribing] = React.useState(false);
   const [auto, setAuto]   = React.useState(s.auto   ?? false);
@@ -673,6 +674,23 @@ function V3DownloadModal({ series, onClose = () => {} }) {
                         <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10.5, color: v3.textMute }}>
                           {ep.runtime}
                         </span>
+                        {isServerMode && ep.url && (
+                          <button
+                            title="Watch now"
+                            onClick={(e) => {
+                              e.preventDefault(); e.stopPropagation();
+                              setPlayItem({ title: s.title, ep: `S${String(season.n).padStart(2,"0")}E${String(ep.n).padStart(2,"0")}`, episode_url: ep.url, lang });
+                            }}
+                            style={{
+                              background: "transparent", border: `1px solid ${v3.borderSoft}`,
+                              color: v3.textDim, width: 24, height: 24, borderRadius: 4,
+                              display: "flex", alignItems: "center", justifyContent: "center",
+                              cursor: "pointer", flexShrink: 0,
+                            }}
+                          >
+                            <Icon name="play" size={10} />
+                          </button>
+                        )}
                       </label>
                     );
                   })}
@@ -760,6 +778,7 @@ function V3DownloadModal({ series, onClose = () => {} }) {
           </button>
         </div>
       </div>
+      {playItem && <V3VideoPlayer item={playItem} onClose={() => setPlayItem(null)} />}
     </div>
   );
 }
