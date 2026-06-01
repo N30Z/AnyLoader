@@ -11,6 +11,20 @@ const SAMPLE_SEASONS = [];
 /* Shared nav shell — used on every page                            */
 /* ---------------------------------------------------------------- */
 function V3Nav({ active = "home", query = "", onNavigate = () => {}, onSearch = () => {} }) {
+  const isServerMode = !!window.SERVER_MODE;
+  const currentUser  = window.CURRENT_USER || null;
+
+  const handleLogout = async () => {
+    try { await window.api?.logout(); } catch (_) {}
+    window.location.href = "/login";
+  };
+
+  const navItems = [
+    { l: "Home",          k: "home" },
+    ...(!isServerMode ? [{ l: "Library", k: "files" }] : []),
+    { l: "Subscriptions", k: "subs" },
+  ];
+
   return (
     <div style={{
       display: "flex", alignItems: "center", padding: "18px 56px", gap: 32, flexShrink: 0,
@@ -22,17 +36,14 @@ function V3Nav({ active = "home", query = "", onNavigate = () => {}, onSearch = 
         <span style={{ fontFamily: "Geist, sans-serif", fontWeight: 700, fontSize: 18, letterSpacing: "-0.025em" }}>
           AnyLoader
         </span>
-        <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, color: v3.textMute, letterSpacing: "0.04em" }}>
-          v0.9
-        </span>
+        {isServerMode
+          ? <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 9, color: v3.textMute, letterSpacing: "0.06em", background: "oklch(0.22 0.01 270)", border: "1px solid oklch(0.28 0.01 270)", padding: "1px 5px", borderRadius: 4 }}>SERVER</span>
+          : <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, color: v3.textMute, letterSpacing: "0.04em" }}>v0.9</span>
+        }
       </button>
 
       <div style={{ display: "flex", gap: 22 }}>
-        {[
-          { l: "Home",          k: "home" },
-          { l: "Library",       k: "files" },
-          { l: "Subscriptions", k: "subs" },
-        ].map(n => {
+        {navItems.map(n => {
           const isActive = n.k === active;
           return (
             <button key={n.l} onClick={() => onNavigate(n.k)} style={{
@@ -69,6 +80,28 @@ function V3Nav({ active = "home", query = "", onNavigate = () => {}, onSearch = 
       <button onClick={() => onNavigate("prefs")} style={{ background: "transparent", border: "none", color: v3.textDim, cursor: "pointer", padding: 6 }}>
         <Icon name="settings" size={15} />
       </button>
+
+      {isServerMode && currentUser && (
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginLeft: 4 }}>
+          <div style={{
+            fontFamily: "'Geist Mono', monospace", fontSize: 11,
+            color: v3.textDim,
+            background: v3.bgRaised, border: `1px solid ${v3.borderSoft}`,
+            borderRadius: 6, padding: "5px 10px",
+          }}>{currentUser}</div>
+          <button onClick={handleLogout} title="Sign out" style={{
+            background: "transparent", border: `1px solid ${v3.borderSoft}`,
+            borderRadius: 6, padding: "5px 8px", cursor: "pointer", color: v3.textDim,
+            display: "flex", alignItems: "center",
+          }}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+              <polyline points="16 17 21 12 16 7" />
+              <line x1="21" y1="12" x2="9" y2="12" />
+            </svg>
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -317,6 +350,8 @@ function V3DownloadModal({ series, onClose = () => {} }) {
     }
   };
 
+  const isServerMode = !!window.SERVER_MODE;
+
   const onStartDownload = async () => {
     const eps = [];
     seasons.forEach(sea => sea.episodes.forEach(ep => {
@@ -324,6 +359,37 @@ function V3DownloadModal({ series, onClose = () => {} }) {
     }));
     if (!eps.length) return;
     setDl(true);
+
+    if (isServerMode) {
+      const seriesUrl = s.url || s.series_url || "";
+      const links = eps.map(ep => {
+        const params = new URLSearchParams({
+          url: ep.url, lang, title: s.title,
+          season: ep.season ?? ep.n,
+          episode: ep.episode ?? ep.n,
+          series_url: seriesUrl,
+        });
+        return { href: `/api/download-direct?${params}`, ep };
+      });
+      // Trigger browser downloads directly — backend proxies with Content-Disposition: attachment.
+      // 5+ episodes: 5 s stagger so browsers don't throttle simultaneous download prompts.
+      const stagger = links.length >= 5 ? 5000 : 400;
+      (async () => {
+        for (let i = 0; i < links.length; i++) {
+          if (i > 0) await new Promise(r => setTimeout(r, stagger));
+          const a = document.createElement("a");
+          a.href = links[i].href;
+          a.download = "";
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+        }
+      })();
+      setDl(false);
+      onClose();
+      return;
+    }
+
     try {
       await window.liveActions.startDownload(eps, s.title, lang, s.url || s.series_url || "", s.site || "");
       onClose();
@@ -355,8 +421,10 @@ function V3DownloadModal({ series, onClose = () => {} }) {
           title: ep.title || ep.name || "—",
           runtime: ep.runtime || ep.duration || "",
           dl: !!(ep.downloaded || ep.on_disk || ep.local),
+          dlByUser: !!(ep.downloaded_by_user),
           watched: !!ep.watched,
           url: ep.url || ep.link || "",
+          season: ep.season || 1,
           langs: ep.languages || [],
         });
         if (Array.isArray(data?.seasons)) {
@@ -597,9 +665,9 @@ function V3DownloadModal({ series, onClose = () => {} }) {
                             })}
                           </div>
                         )}
-                        {ep.dl && (
+                        {(ep.dl || ep.dlByUser) && (
                           <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 9.5, color: v3.active, textTransform: "uppercase", letterSpacing: "0.08em" }}>
-                            ON DISK
+                            {ep.dlByUser && !ep.dl ? "DOWNLOADED" : "ON DISK"}
                           </span>
                         )}
                         <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10.5, color: v3.textMute }}>
@@ -624,21 +692,27 @@ function V3DownloadModal({ series, onClose = () => {} }) {
               {total} episode{total !== 1 ? "s" : ""} selected
             </div>
             <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10.5, color: v3.textMute, marginTop: 2 }}>
-              {epStatus.loading ? "Loading episodes…" : epStatus.error ? "Could not load episodes" : `≈ ${(total * 0.45).toFixed(1)} GB · ~${Math.max(1, Math.round(total * 1.8))} min`}
+              {epStatus.loading ? "Loading episodes…" : epStatus.error ? "Could not load episodes"
+                : isServerMode
+                  ? `${total} episode${total !== 1 ? "s" : ""} will be sent to your device`
+                  : `≈ ${(total * 0.45).toFixed(1)} GB · ~${Math.max(1, Math.round(total * 1.8))} min`
+              }
             </div>
           </div>
           <div style={{ flex: 1 }}></div>
           {subscribed ? (
             <div style={{ display: "flex", gap: 8 }}>
-              <button onClick={() => { const v = !auto; setAuto(v); onPatchSub({ auto_download: v }); }} style={{
-                background: auto ? v3.active : "transparent",
-                border: `1px solid ${auto ? v3.active : v3.borderSoft}`,
-                color: auto ? "#fff" : v3.textDim,
-                padding: "8px 14px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 12.5,
-                cursor: "pointer", display: "flex", alignItems: "center", gap: 6,
-              }}>
-                <Icon name="download" size={12} /> Auto-download
-              </button>
+              {!isServerMode && (
+                <button onClick={() => { const v = !auto; setAuto(v); onPatchSub({ auto_download: v }); }} style={{
+                  background: auto ? v3.active : "transparent",
+                  border: `1px solid ${auto ? v3.active : v3.borderSoft}`,
+                  color: auto ? "#fff" : v3.textDim,
+                  padding: "8px 14px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 12.5,
+                  cursor: "pointer", display: "flex", alignItems: "center", gap: 6,
+                }}>
+                  <Icon name="download" size={12} /> Auto-download
+                </button>
+              )}
               <button onClick={() => { const v = !notify; setNotify(v); onPatchSub({ notify: v }); }} style={{
                 background: notify ? v3.text : "transparent",
                 border: `1px solid ${notify ? v3.text : v3.borderSoft}`,
@@ -682,7 +756,7 @@ function V3DownloadModal({ series, onClose = () => {} }) {
             opacity: total === 0 ? 0.5 : 1,
             display: "flex", alignItems: "center", gap: 6,
           }}>
-            <Icon name="download" size={13} /> {downloading ? "Queuing…" : "Start download"}
+            <Icon name="download" size={13} /> {downloading ? "Preparing…" : "Download"}
           </button>
         </div>
       </div>
