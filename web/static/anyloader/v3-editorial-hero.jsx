@@ -314,6 +314,7 @@ function V3HeroRotator({ onOpen = () => {} }) {
 }
 
 function V3HomePage({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQueue = () => {} }) {
+  const isServerMode = !!window.SERVER_MODE;
   const [queue, setQueue]   = React.useState(window.SAMPLE_QUEUE || []);
   const [subs, setSubs]     = React.useState(window.SUBSCRIPTIONS || []);
   const [viewAll, setViewAll] = React.useState(null);
@@ -348,7 +349,7 @@ function V3HomePage({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQueu
         <div style={{ display: "flex", gap: 22 }}>
           {[
             { l: "Home", k: "home", active: true },
-            { l: "Library", k: "files" },
+            ...(!isServerMode ? [{ l: "Library", k: "files" }] : []),
             { l: "Subscriptions", k: "subs" },
           ].map(n => (
             <button key={n.l} onClick={() => onNavigate(n.k)} style={{
@@ -391,7 +392,8 @@ function V3HomePage({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQueu
         {/* Hero — rotates through editors-pick.json */}
         <V3HeroRotator onOpen={onOpenSeries} />
 
-        {/* Stats strip — quietly */}
+        {/* Stats strip — hidden in server mode (library stats not applicable) */}
+        {!isServerMode && (
         <div style={{
           display: "flex", gap: 0, padding: "22px 0 30px",
           borderBottom: `1px solid ${v3.borderSoft}`, marginBottom: 32,
@@ -422,6 +424,7 @@ function V3HomePage({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQueu
             </div>
           ))}
         </div>
+        )}
 
         {/* Continue watching — single horizontal row */}
         <V3ContinueRow items={SAMPLE_TITLES.continueWatching} />

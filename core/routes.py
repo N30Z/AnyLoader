@@ -18,7 +18,7 @@ from urllib.parse import quote, urlparse
 
 import requests
 from bs4 import BeautifulSoup
-from flask import abort, jsonify, redirect, render_template, request, send_file, send_from_directory, session, url_for
+from flask import Response, abort, jsonify, redirect, render_template, request, send_file, send_from_directory, session, stream_with_context, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from core import download_manager, search_manager
@@ -767,7 +767,65 @@ def register_routes(app) -> None:
                 "episode": episode_num,
                 "downloaded_at": datetime.now().isoformat(),
             })
-            return redirect(direct_url, 302)
+            # Proxy the file to the client with Content-Disposition: attachment so the
+            # browser saves it to disk rather than playing it inline. The file is never
+            # written to the server — it streams straight through to the client.
+            s_str = str(season or 1).zfill(2)
+            e_str = str(episode_num or 1).zfill(2)
+            safe_title = re.sub(r'[\\/:*?"<>|]', "", anime_title)
+            _ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+            is_hls = ".m3u8" in direct_url
+            if is_hls:
+                # Stream HLS: fetch the playlist, resolve segments, yield raw TS chunks.
+                # Content-Length is unknown upfront (chunked transfer encoding is fine).
+                filename = f"{safe_title} S{s_str}E{e_str}.ts"
+                def _hls_segments(m3u8_url: str):
+                    def _fetch(u):
+                        r = requests.get(u, headers={"User-Agent": _ua}, timeout=20)
+                        r.raise_for_status()
+                        return r
+                    def _base(u):
+                        return u.rsplit("/", 1)[0] + "/"
+                    resp = _fetch(m3u8_url)
+                    playlist, base = resp.text, _base(m3u8_url)
+                    # Follow master → variant playlist (pick last = highest bandwidth)
+                    sub = [ln.strip() for ln in playlist.splitlines()
+                           if ln.strip() and not ln.startswith("#") and ".m3u8" in ln]
+                    if sub:
+                        best = sub[-1] if sub[-1].startswith("http") else base + sub[-1]
+                        resp = _fetch(best)
+                        playlist, base = resp.text, _base(best)
+                    segs = [
+                        (ln.strip() if ln.strip().startswith("http") else base + ln.strip())
+                        for ln in playlist.splitlines()
+                        if ln.strip() and not ln.startswith("#")
+                    ]
+                    for seg_url in segs:
+                        yield _fetch(seg_url).content
+                resp_headers = {
+                    "Content-Disposition": f'attachment; filename="{filename}"',
+                    "Content-Type": "video/MP2T",
+                }
+                return Response(stream_with_context(_hls_segments(direct_url)),
+                                headers=resp_headers, status=200)
+            else:
+                filename = f"{safe_title} S{s_str}E{e_str}.mp4"
+                upstream = requests.get(direct_url, stream=True, timeout=30,
+                                        headers={"User-Agent": _ua})
+                upstream.raise_for_status()
+                content_type = upstream.headers.get("Content-Type", "video/mp4")
+                content_length = upstream.headers.get("Content-Length")
+                resp_headers = {
+                    "Content-Disposition": f'attachment; filename="{filename}"',
+                    "Content-Type": content_type,
+                }
+                if content_length:
+                    resp_headers["Content-Length"] = content_length
+                def _generate():
+                    for chunk in upstream.iter_content(chunk_size=65536):
+                        yield chunk
+                return Response(stream_with_context(_generate()),
+                                headers=resp_headers, status=200)
         except Exception as exc:
             logger.error("download-direct error: %s", exc)
             return f"Extraction failed: {exc}", 500
