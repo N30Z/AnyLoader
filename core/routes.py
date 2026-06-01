@@ -240,7 +240,9 @@ def _check_subscriptions_once(username: str | None = None) -> None:
 
             # ── auto-download with language filtering (disabled in server mode) ──
             if sub.get("auto_download") and not _SERVER_MODE:
-                lang_label = sub.get("language", "")
+                # Load preferences to get default language for auto-download
+                prefs = _load_prefs()
+                lang_label = prefs.get("default_language", "")
                 lang_code = _LANG_LABEL_TO_CODE.get(lang_label, lang_label) or None
 
                 if "auto_downloaded_keys" not in sub:
@@ -281,7 +283,6 @@ def _check_subscriptions_once(username: str | None = None) -> None:
 
                 if to_dl:
                     try:
-                        prefs = _load_prefs()
                         download_manager.enqueue(
                             to_dl, sub["title"], lang_code, prefs,
                             series_url=sub["series_url"], site=sub.get("site", ""),

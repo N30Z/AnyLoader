@@ -141,12 +141,12 @@ document.addEventListener('DOMContentLoaded', function() {
     // Queue modal open/close
     if (downloadQueueBtn) {
         downloadQueueBtn.addEventListener('click', () => {
-            queueModal.style.display = 'flex';
+            if (queueModal) queueModal.style.display = 'flex';
         });
     }
     if (closeQueueModalBtn) {
         closeQueueModalBtn.addEventListener('click', () => {
-            queueModal.style.display = 'none';
+            if (queueModal) queueModal.style.display = 'none';
         });
     }
     if (queueModal) {
@@ -563,8 +563,10 @@ document.addEventListener('DOMContentLoaded', function() {
             showEmptyState();
         })
         .finally(() => {
-            searchBtn.disabled = false;
-            searchBtn.textContent = 'Search';
+            if (searchBtn) {
+                searchBtn.disabled = false;
+                searchBtn.textContent = 'Search';
+            }
             hideLoadingState();
         });
     }
@@ -575,6 +577,7 @@ document.addEventListener('DOMContentLoaded', function() {
             return;
         }
 
+        if (!resultsContainer) return;
         resultsContainer.innerHTML = '';
 
         results.forEach(anime => {
@@ -684,7 +687,7 @@ document.addEventListener('DOMContentLoaded', function() {
         const isMovieSite = MOVIE_SITES.includes(detectedSite);
 
         // Apply simplified movie-mode layout immediately (hides episode tree via CSS)
-        downloadModal.classList.toggle('movie-mode', isMovieSite);
+        downloadModal?.classList.toggle('movie-mode', isMovieSite);
 
         currentDownloadData = {
             anime: animeTitle,
@@ -706,16 +709,18 @@ document.addEventListener('DOMContentLoaded', function() {
 
         // Populate modal
         const titleEl = document.getElementById('download-anime-title');
-        titleEl.textContent = animeTitle;
-        // Show a type badge next to the title
-        let typeBadge = titleEl.parentNode.querySelector('.modal-type-badge');
-        if (!typeBadge) {
-            typeBadge = document.createElement('span');
-            typeBadge.className = 'modal-type-badge';
-            titleEl.after(typeBadge);
+        if (titleEl) {
+            titleEl.textContent = animeTitle;
+            // Show a type badge next to the title
+            let typeBadge = titleEl.parentNode.querySelector('.modal-type-badge');
+            if (!typeBadge) {
+                typeBadge = document.createElement('span');
+                typeBadge.className = 'modal-type-badge';
+                titleEl.after(typeBadge);
+            }
+            typeBadge.textContent = isMovieSite ? 'Movie' : 'Series';
+            typeBadge.dataset.type = isMovieSite ? 'movie' : 'series';
         }
-        typeBadge.textContent = isMovieSite ? 'Movie' : 'Series';
-        typeBadge.dataset.type = isMovieSite ? 'movie' : 'series';
 
         // Show cover when available
         const coverContainer = document.getElementById('download-cover');
@@ -765,13 +770,15 @@ document.addEventListener('DOMContentLoaded', function() {
         if (movieCastBtn) movieCastBtn.style.display = 'none';
 
         // Reset action button
-        confirmDownload.textContent = 'Start Download';
-        confirmDownload.className = 'primary-btn';
-        confirmDownload.disabled = true;
+        if (confirmDownload) {
+            confirmDownload.textContent = 'Start Download';
+            confirmDownload.className = 'primary-btn';
+            confirmDownload.disabled = true;
+        }
 
         // Show loading state for episodes (hidden for movies — no tree needed)
-        episodeTreeLoading.style.display = isMovieSite ? 'none' : 'flex';
-        episodeTree.style.display = 'none';
+        if (episodeTreeLoading) episodeTreeLoading.style.display = isMovieSite ? 'none' : 'flex';
+        if (episodeTree) episodeTree.style.display = 'none';
         updateSelectedCount();
 
         // Fetch download path from backend
@@ -907,19 +914,19 @@ document.addEventListener('DOMContentLoaded', function() {
             } else {
                 const errMsg = data.error || 'Failed to load episodes';
                 showNotification(errMsg, 'error');
-                episodeTree.innerHTML = `<div class="episode-empty-state"><i class="fas fa-exclamation-circle"></i><p>${escapeHtml(errMsg)}</p></div>`;
+                if (episodeTree) episodeTree.innerHTML = `<div class="episode-empty-state"><i class="fas fa-exclamation-circle"></i><p>${escapeHtml(errMsg)}</p></div>`;
                 populateLanguageDropdown(currentDownloadData.site);
             }
         })
         .catch(error => {
             console.error('Failed to fetch episodes:', error);
             showNotification('Failed to load episodes', 'error');
-            episodeTree.innerHTML = '<div class="episode-empty-state"><i class="fas fa-exclamation-circle"></i><p>Failed to load episodes. Check your connection.</p></div>';
+            if (episodeTree) episodeTree.innerHTML = '<div class="episode-empty-state"><i class="fas fa-exclamation-circle"></i><p>Failed to load episodes. Check your connection.</p></div>';
             populateLanguageDropdown(currentDownloadData.site);
         })
         .finally(() => {
-            episodeTreeLoading.style.display = 'none';
-            episodeTree.style.display = 'block';
+            if (episodeTreeLoading) episodeTreeLoading.style.display = 'none';
+            if (episodeTree) episodeTree.style.display = 'block';
         });
 
         // Setup description toggle handler (remove old listeners by replacing)
@@ -938,7 +945,7 @@ document.addEventListener('DOMContentLoaded', function() {
             });
         }
 
-        downloadModal.style.display = 'flex';
+        if (downloadModal) downloadModal.style.display = 'flex';
 
         // Show subscribe button for series (not for single movies), and check subscription status
         const subscribeBtn = document.getElementById('subscribe-btn');
@@ -999,20 +1006,18 @@ document.addEventListener('DOMContentLoaded', function() {
             }
             if (!isVisible) {
                 if (window.populateSubLanguageButtons) window.populateSubLanguageButtons(seriesLanguages);
-                // Show lang section only if auto-download is checked
+                // Language section is always hidden — auto-download uses default language from preferences
                 const subLangSection = document.getElementById('sub-lang-section');
-                if (subLangSection && subOptAutoDownload) {
-                    subLangSection.style.display = subOptAutoDownload.checked ? 'flex' : 'none';
-                }
+                if (subLangSection) subLangSection.style.display = 'none';
             }
         });
     }
 
-    // Toggle sub-language section when auto-download checkbox changes
+    // Note: Language selection for auto-download has been removed.
+    // Auto-download now uses the default language from user preferences.
     if (subOptAutoDownload) {
         subOptAutoDownload.addEventListener('change', () => {
-            const subLangSection = document.getElementById('sub-lang-section');
-            if (subLangSection) subLangSection.style.display = subOptAutoDownload.checked ? 'flex' : 'none';
+            // Auto-download language is now fixed to use preferences default
         });
     }
 
@@ -3345,7 +3350,9 @@ function showInfoModal(data) {
         }, 300);
     };
 
-    closeBtn.addEventListener('click', closeModal);
+    if (closeBtn) {
+        closeBtn.addEventListener('click', closeModal);
+    }
     overlay.addEventListener('click', (e) => {
         if (e.target === overlay) {
             closeModal();
@@ -3722,6 +3729,11 @@ document.head.appendChild(style);
         videoModal.style.display = 'flex';
 
         const video = videoModal.querySelector('video');
+        if (!video) {
+            console.error('Video element not found in modal');
+            videoModal.remove();
+            return;
+        }
         let progressSaveInterval = null;
 
         video.addEventListener('loadedmetadata', () => {
@@ -3753,7 +3765,10 @@ document.head.appendChild(style);
             videoModal.remove();
         };
 
-        videoModal.querySelector('#close-video-player').addEventListener('click', closeModal);
+        const closeBtn = videoModal.querySelector('#close-video-player');
+        if (closeBtn) {
+            closeBtn.addEventListener('click', closeModal);
+        }
         videoModal.addEventListener('click', (e) => {
             if (e.target === videoModal) closeModal();
         });
@@ -4283,13 +4298,10 @@ document.head.appendChild(style);
                         </label>
                         <label class="sub-option-row">
                             <input type="checkbox" id="sub-settings-auto" ${sub.auto_download ? 'checked' : ''}>
-                            <span>Auto-download new episodes</span>
+                            <span>Auto-download new episodes<br><small style="font-size: 0.85em; opacity: 0.8;">(uses default language from preferences)</small></span>
                         </label>
-                        ${subLangs.length > 0 ? `
-                        <div class="sub-option-row sub-lang-row" id="sub-settings-lang-row" style="display:${sub.auto_download ? 'flex' : 'none'}">
-                            <span>Auto-download language:</span>
-                            <div class="language-buttons sub-lang-buttons">${subLangButtons}</div>
-                        </div>` : ''}
+                        <!-- Language selection disabled — auto-download now uses default language from preferences -->
+                        <div class="sub-option-row sub-lang-row" id="sub-settings-lang-row" style="display:none"></div>
                         <div class="sub-option-actions">
                             <button id="sub-settings-save" class="primary-btn sub-save-btn"><i class="fas fa-save"></i> Save</button>
                             <button id="sub-settings-cancel" class="secondary-btn">Cancel</button>
@@ -4313,20 +4325,14 @@ document.head.appendChild(style);
             });
         });
 
-        // Toggle lang row with auto-download checkbox
-        const autoCheck = overlay.querySelector('#sub-settings-auto');
-        const langRow = overlay.querySelector('#sub-settings-lang-row');
-        if (autoCheck && langRow) {
-            autoCheck.addEventListener('change', () => {
-                langRow.style.display = autoCheck.checked ? 'flex' : 'none';
-            });
-        }
+        // Note: Language selection for auto-download has been removed.
+        // Auto-download now uses the default language from preferences.
 
         overlay.querySelector('#sub-settings-save').addEventListener('click', () => {
             const notify = overlay.querySelector('#sub-settings-notify').checked;
             const autoDownload = overlay.querySelector('#sub-settings-auto').checked;
-            const activeLangBtn = overlay.querySelector('.sub-settings-lang-btn.active');
-            const language = activeLangBtn ? activeLangBtn.dataset.language : (sub.language || '');
+            // Language is no longer customizable per-subscription; using default from preferences
+            const language = sub.language || '';
             fetch(`/api/subscriptions/${sub.id}`, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
@@ -4345,33 +4351,15 @@ document.head.appendChild(style);
         });
     }
 
-    // --- Subscription language helpers ---
+    // --- Subscription language helpers (deprecated: auto-download now uses default language) ---
 
     function populateSubLanguageButtons(langs) {
         const subLangSelect = document.getElementById('sub-language-select');
         const subLangSection = document.getElementById('sub-lang-section');
         if (!subLangSelect || !subLangSection) return;
 
-        if (!langs || langs.length === 0) { subLangSection.style.display = 'none'; return; }
-
-        subLangSelect.innerHTML = '';
-        // Default to the currently selected download language (read directly from DOM)
-        const activeDownloadBtn = document.querySelector('#language-select .language-btn.active');
-        const currentLang = activeDownloadBtn ? activeDownloadBtn.dataset.language : '';
-        langs.forEach(lang => {
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            btn.className = 'language-btn' + (lang === currentLang ? ' active' : '');
-            btn.dataset.language = lang;
-            btn.title = lang;
-            const flagUrl = LANGUAGE_FLAGS_GLOBAL[lang] || '';
-            btn.innerHTML = flagUrl ? `<img src="${flagUrl}" alt="${lang}" height="24">` : lang;
-            btn.addEventListener('click', () => {
-                subLangSelect.querySelectorAll('.language-btn').forEach(b => b.classList.remove('active'));
-                btn.classList.add('active');
-            });
-            subLangSelect.appendChild(btn);
-        });
+        // Auto-download now uses the default language from preferences, so hide language selection
+        subLangSection.style.display = 'none';
     }
 
     function getSubSelectedLanguage() {
