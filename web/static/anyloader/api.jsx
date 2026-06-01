@@ -25,7 +25,16 @@ async function _fetch(method, path, body) {
   if (!res.ok) {
     throw new Error(`${method} ${path} → HTTP ${res.status}`);
   }
-  const json = await res.json();
+  let json;
+  try {
+    json = await res.json();
+  } catch (parseErr) {
+    console.error(`Failed to parse JSON from ${method} ${path}:`, parseErr);
+    throw new Error(`${method} ${path} → Failed to parse response`);
+  }
+  if (!json || typeof json !== 'object') {
+    throw new Error(`${method} ${path} → Invalid response structure`);
+  }
   if (json.success === false) {
     throw new Error(`${method} ${path} → ${json.error || "unknown error"}`);
   }

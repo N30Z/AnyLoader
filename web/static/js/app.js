@@ -88,6 +88,7 @@ document.addEventListener('DOMContentLoaded', function() {
     let modalWatchProgress = {}; // watch progress for episodes in download modal
     let progressPollInterval = null;
     let seriesLanguages = []; // available languages for current series in modal
+    let modalAbortController = null; // AbortController for modal fetch cleanup
 
     const QUEUED_STATUSES = new Set(['pending', 'fetching_links', 'resolving', 'extracting', 'queued']);
 
@@ -162,7 +163,9 @@ document.addEventListener('DOMContentLoaded', function() {
 
     // Load media library stats
     fetch('/api/media-stats')
-        .then(r => r.json())
+        .then(r => {
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);\n            return r.json();
+        })
         .then(stats => {
             if (!stats || !stats.episodes) return;
             const box = document.getElementById('media-stats-box');
@@ -269,7 +272,10 @@ document.addEventListener('DOMContentLoaded', function() {
 
     function loadVersionInfo() {
         fetch('/api/info')
-            .then(response => response.json())
+            .then(response => {
+                if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                return response.json();
+            })
             .then(data => {
                 if (versionDisplay) versionDisplay.textContent = `v${data.version}`;
                 if (!data.is_newest && data.latest_version) {
@@ -288,7 +294,10 @@ document.addEventListener('DOMContentLoaded', function() {
 
     function loadUserPreferences() {
         fetch('/api/preferences')
-            .then(response => response.json())
+            .then(response => {
+                if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                return response.json();
+            })
             .then(data => {
                 if (data.success && data.preferences) {
                     userPreferences = data.preferences;
@@ -328,7 +337,9 @@ document.addEventListener('DOMContentLoaded', function() {
         if (!container) return;
 
         fetch('/api/providers')
-            .then(r => r.json())
+            .then(r => {
+                if (!r.ok) throw new Error(`HTTP ${r.status}`);\n                return r.json();
+            })
             .then(data => {
                 const providers = (data.providers || []);
                 const saved = _loadSavedSites(providers);
@@ -383,6 +394,11 @@ document.addEventListener('DOMContentLoaded', function() {
     function populateLanguageDropdown(site, languages) {
         if (!languageSelect) {
             console.error('Language select element not found!');
+            return;
+        }
+        // Safely access languageSelect querySelectorAll (defensive programming)
+        if (typeof languageSelect.querySelectorAll !== 'function') {
+            console.error('Language select element is not a valid DOM element!');
             return;
         }
 
@@ -473,7 +489,11 @@ document.addEventListener('DOMContentLoaded', function() {
                 body: JSON.stringify({ url: query })
             })
             .then(response => {
-return response.json();
+                if (!response.ok) {
+                    throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+                }
+                return response.json();
+            })
             })
             .then(data => {
                 if (!data) return;
@@ -514,6 +534,9 @@ return response.json();
         })
         .then(response => {
             if (response.status === 401) { window.location.href = '/login'; return; }
+            if (!response.ok) {
+                throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+            }
             return response.json();
         })
         .then(data => {
@@ -753,7 +776,9 @@ return response.json();
 
         // Fetch download path from backend
         fetch('/api/download-path')
-            .then(response => response.json())
+            .then(response => {
+                if (!response.ok) throw new Error(`HTTP ${response.status}`);\n                return response.json();
+            })
             .then(data => {
                 currentDownloadData.downloadPath = data.path;
                 const pathEl = document.getElementById('download-path');
@@ -772,18 +797,38 @@ return response.json();
             reqBody.sources = sources;
         }
 
+        // Create new AbortController for this modal session
+        if (modalAbortController) modalAbortController.abort();
+        modalAbortController = new AbortController();
+
         // Fetch episodes and watch progress in parallel
         Promise.all([
             fetch('/api/episodes', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(reqBody)
-            }).then(r => r.json()),
-            fetch('/api/watch-progress').then(r => r.json()).catch(() => ({ success: false }))
+                body: JSON.stringify(reqBody),
+                signal: modalAbortController.signal
+            }).then(r => {
+                if (!r.ok) throw new Error(`HTTP ${r.status}`);
+                return r.json();
+            }),
+            fetch('/api/watch-progress', { signal: modalAbortController.signal })
+                .then(r => {
+                    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+                    return r.json();
+                })
+                .catch((err) => {
+                    if (err.name === 'AbortError') throw err;
+                    console.error('watch-progress error:', err);
+                    return { success: false };
+                })
         ])
         .then(([data, progressData]) => {
-            modalWatchProgress = progressData.success ? (progressData.progress || {}) : {};
-            if (data.success) {
+            // Validate response structures before using them
+            const progressSuccess = progressData && typeof progressData === 'object' && progressData.success === true;
+            const hasValidProgress = progressSuccess && typeof progressData.progress === 'object';
+            modalWatchProgress = hasValidProgress ? progressData.progress : {};
+            if (data && data.success) {
                 availableEpisodes = data.episodes;
                 availableMovies = data.movies || [];
                 currentDescription = data.description || '';
@@ -912,16 +957,19 @@ return response.json();
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ series_url: episodeUrl })
             })
-            .then(r => r.json())
+            .then(r => {
+                if (!r.ok) throw new Error(`HTTP ${r.status}`);
+                return r.json();
+            })
             .then(d => {
-                if (d.success && d.subscribed && d.subscription) {
+                if (d && d.success && d.subscribed && d.subscription && typeof d.subscription === 'object') {
                     subscribeBtn.classList.add('is-subscribed');
                     subscribeBtn.innerHTML = '<i class="fas fa-star"></i> Subscribed';
-                    // Pre-fill options from existing sub
+                    // Pre-fill options from existing sub (with safe property access)
                     const notifyCheck = document.getElementById('sub-opt-notify');
                     const autoCheck = document.getElementById('sub-opt-auto-download');
-                    if (notifyCheck) notifyCheck.checked = d.subscription.notify;
-                    if (autoCheck) autoCheck.checked = d.subscription.auto_download;
+                    if (notifyCheck && d.subscription.notify !== undefined) notifyCheck.checked = !!d.subscription.notify;
+                    if (autoCheck && d.subscription.auto_download !== undefined) autoCheck.checked = !!d.subscription.auto_download;
                 }
             })
             .catch(() => {});
@@ -1023,9 +1071,12 @@ return response.json();
                         auto_download: autoDownload
                     })
                 })
-                .then(r => r.json())
+                .then(r => {
+                    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+                    return r.json();
+                })
                 .then(d => {
-                    if (d.success) {
+                    if (d && typeof d === 'object' && d.success) {
                         showNotification(`Subscribed to ${currentDownloadData.anime}`, 'success');
                         if (subscribeBtn) {
                             subscribeBtn.classList.add('is-subscribed');
@@ -1033,7 +1084,7 @@ return response.json();
                         }
                         if (subscriptionOptionsPanel) subscriptionOptionsPanel.style.display = 'none';
                     } else {
-                        showNotification(d.error || 'Failed to subscribe', 'error');
+                        showNotification((d && d.error) || 'Failed to subscribe', 'error');
                     }
                 })
                 .catch(() => showNotification('Failed to subscribe', 'error'));
@@ -1049,15 +1100,21 @@ return response.json();
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ series_url: currentDownloadData.url })
             })
-            .then(r => r.json())
+            .then(r => {
+                if (!r.ok) throw new Error(`HTTP ${r.status}`);
+                return r.json();
+            })
             .then(d => {
-                if (d.success && d.subscription) {
-                    return fetch(`/api/subscriptions/${d.subscription.id}`, { method: 'DELETE' });
+                if (d && d.success && d.subscription && d.subscription.id) {
+                    return fetch(`/api/subscriptions/${d.subscription.id}`, { method: 'DELETE' })
+                        .then(r => {
+                            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+                            return r.json();
+                        });
                 }
             })
-            .then(r => r ? r.json() : null)
             .then(d => {
-                if (d && d.success) {
+                if (d && typeof d === 'object' && d.success) {
                     showNotification('Unsubscribed', 'success');
                     if (subscribeBtn) {
                         subscribeBtn.classList.remove('is-subscribed');
@@ -1072,11 +1129,17 @@ return response.json();
 
     function refreshModalProgress() {
         if (!downloadModal || downloadModal.style.display === 'none') return;
-        fetch('/api/watch-progress')
-            .then(r => r.json())
+        // Abort if modal abort signal exists (modal was closed)
+        if (modalAbortController && modalAbortController.signal.aborted) return;
+        fetch('/api/watch-progress', { signal: modalAbortController?.signal })
+            .then(r => {
+                if (!r.ok) throw new Error(`HTTP ${r.status}`);
+                return r.json();
+            })
             .then(data => {
-                if (!data.success) return;
-                modalWatchProgress = data.progress || {};
+                if (!data || typeof data !== 'object' || !data.success) return;
+                if (typeof data.progress !== 'object') return;
+                modalWatchProgress = data.progress;
                 episodeTree.querySelectorAll('tr[data-local-path]').forEach(tr => {
                     const localPath = tr.dataset.localPath;
                     const prog = modalWatchProgress[localPath] || null;
@@ -1114,7 +1177,16 @@ return response.json();
 
     function hideDownloadModal() {
         downloadModal.style.display = 'none';
-        if (progressPollInterval) { clearInterval(progressPollInterval); progressPollInterval = null; }
+        // Abort ongoing fetch requests for this modal
+        if (modalAbortController) {
+            modalAbortController.abort();
+            modalAbortController = null;
+        }
+        // Clear progress polling interval (single clearance point to prevent race condition)
+        if (progressPollInterval) {
+            clearInterval(progressPollInterval);
+            progressPollInterval = null;
+        }
         currentDownloadData = null;
         selectedEpisodes.clear();
         selectionMode = null;

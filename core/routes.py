@@ -47,7 +47,8 @@ logger = logging.getLogger(__name__)
 
 try:
     from core import push as _push
-except Exception:
+except Exception as e:
+    logger.warning("Optional push module not available: %s", e)
     _push = None
 
 # ── constants ─────────────────────────────────────────────────────────────────
