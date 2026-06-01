@@ -8,7 +8,10 @@ All route handlers live in core/routes.py.
 import json
 import logging
 import os
+import secrets
+import sys
 import time
+from datetime import timedelta
 from pathlib import Path
 
 from flask import Flask, g, request
@@ -79,9 +82,32 @@ def _cleanup_stale_temp_files() -> None:
 _setup_logging()
 logger = logging.getLogger(__name__)
 
+# ── server mode detection (from CLI args or env var) ──────────────────────────
+
+_SERVER_MODE = (
+    "--serv" in sys.argv
+    or os.environ.get("ANYLOADER_SERVER_MODE", "").lower() in ("1", "true", "yes")
+)
+
 # ── app setup ─────────────────────────────────────────────────────────────────
 
 app = Flask(__name__, template_folder="web/templates", static_folder="web/static")
+app.config["SERVER_MODE"] = _SERVER_MODE
+
+if _SERVER_MODE:
+    _secret_key_file = Path("data/.secret_key")
+    try:
+        if _secret_key_file.exists():
+            app.secret_key = _secret_key_file.read_bytes()
+        else:
+            _sk = secrets.token_bytes(32)
+            _secret_key_file.parent.mkdir(parents=True, exist_ok=True)
+            _secret_key_file.write_bytes(_sk)
+            app.secret_key = _sk
+    except Exception:
+        app.secret_key = secrets.token_bytes(32)
+    app.permanent_session_lifetime = timedelta(days=7)
+
 _cleanup_stale_temp_files()
 register_routes(app)
 
@@ -131,6 +157,8 @@ if __name__ == "__main__":
     parser.add_argument("--key",   default=os.environ.get("SSL_KEY"),  metavar="key.pem",
                         help="TLS private key file")
     parser.add_argument("--debug", action="store_true", default=True)
+    parser.add_argument("--serv", action="store_true", default=False,
+                        help="Enable Server Mode (multi-user login, per-user data, direct downloads)")
     args = parser.parse_args()
 
     ssl_context = None

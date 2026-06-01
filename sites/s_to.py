@@ -1,5 +1,7 @@
+import concurrent.futures
 import logging
 import re
+import threading
 import time
 from bs4 import BeautifulSoup
 from curl_cffi import requests as cffi_requests
@@ -13,6 +15,42 @@ BASE_URL = "https://s.to"
 _IMPERSONATE = "chrome124"
 _LANG_MAP = {"1": "de-dub", "2": "en-sub", "3": "de-sub"}
 _LANGKEY_TO_LABEL = {"1": "German Dub", "2": "English Sub", "3": "German Sub"}
+
+_EP_LANG_CACHE: dict = {}   # episode_url -> (langs: list[str], ts: float)
+_EP_LANG_LOCK = threading.Lock()
+_EP_LANG_TTL = 1800  # 30 min
+
+
+def _fetch_ep_langs(ep_url: str) -> list[str]:
+    """Fetch one s.to episode page and return its available language labels."""
+    now = time.time()
+    with _EP_LANG_LOCK:
+        hit = _EP_LANG_CACHE.get(ep_url)
+    if hit and (now - hit[1]) < _EP_LANG_TTL:
+        return hit[0]
+    try:
+        # Use a fresh session per probe to avoid shared-state concurrency issues
+        sess = cffi_requests.Session(impersonate=_IMPERSONATE)
+        sess.headers.update({
+            "accept-language": "de-DE,de;q=0.9,en;q=0.8",
+            "referer": BASE_URL,
+        })
+        resp = sess.get(ep_url, timeout=10)
+        resp.raise_for_status()
+        soup = BeautifulSoup(resp.text, "html.parser")
+        seen: set = set()
+        out: list = []
+        for btn in soup.select("button.link-box[data-language-id]"):
+            lid = str(btn.get("data-language-id", ""))
+            label = _LANGKEY_TO_LABEL.get(lid)
+            if label and lid not in seen:
+                seen.add(lid)
+                out.append(label)
+    except Exception:
+        out = []
+    with _EP_LANG_LOCK:
+        _EP_LANG_CACHE[ep_url] = (out, now)
+    return out
 
 # Persistent session so DDoS-Guard session cookies (e.g. __ddg2_) are kept
 # across calls — losing them causes a fresh challenge on every request.
@@ -152,8 +190,9 @@ def get_episodes(series_url: str) -> dict:
 
     episodes: dict[str, list] = {}
     available_languages: set[str] = set()
+    sorted_seasons = sorted(season_nums)
 
-    for i, season_num in enumerate(sorted(season_nums)):
+    for i, season_num in enumerate(sorted_seasons):
         if i > 0:
             time.sleep(0.8)  # avoid rate-trigger on rapid sequential hits
         season_url = series_url.rstrip("/") + f"/staffel-{season_num}"
@@ -166,17 +205,6 @@ def get_episodes(series_url: str) -> dict:
 
         pattern = re.compile(rf"/staffel-{season_num}/episode-(\d+)")
         ep_lang_map: dict[int, set[str]] = {}
-
-        for ul in s_soup.select("ul[data-lang-key]"):
-            lk = str(ul.get("data-lang-key", ""))
-            label = _LANGKEY_TO_LABEL.get(lk)
-            if not label:
-                continue
-            available_languages.add(label)
-            for a in ul.find_all("a", href=True):
-                m = pattern.search(str(a["href"]))
-                if m:
-                    ep_lang_map.setdefault(int(m.group(1)), set()).add(label)
 
         ep_links: dict[int, str] = {}
         ep_titles: dict[int, str] = {}
@@ -202,6 +230,32 @@ def get_episodes(series_url: str) -> dict:
                 ep_titles[j] = de_text
             elif en_text:
                 ep_titles[j] = en_text
+
+        # Probe episode pages for per-episode language data.
+        # Always probe episode 1; for the latest season also probe the last 5
+        # episodes (currently-airing series often release new episodes language-incomplete).
+        is_last = (season_num == sorted_seasons[-1])
+        nums = sorted(ep_links.keys())
+        probe_set: set[int] = set()
+        if nums:
+            probe_set.add(nums[0])
+        if is_last and len(nums) > 1:
+            for n in nums[-5:]:
+                probe_set.add(n)
+        probe_items = [(n, ep_links[n]) for n in probe_set]
+
+        if probe_items:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(probe_items), 5)) as pool:
+                fut_map = {pool.submit(_fetch_ep_langs, url): ep_num for ep_num, url in probe_items}
+                for fut in concurrent.futures.as_completed(fut_map):
+                    ep_num = fut_map[fut]
+                    try:
+                        langs = fut.result(timeout=15)
+                    except Exception:
+                        langs = []
+                    if langs:
+                        ep_lang_map[ep_num] = set(langs)
+                        available_languages.update(langs)
 
         eps = []
         for ep_num in sorted(ep_links):

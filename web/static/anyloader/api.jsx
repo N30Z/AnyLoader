@@ -106,6 +106,22 @@ const api = {
 
   /* ── Admin ──────────────────────────────────────────────────────── */
   async reloadModules()           { return _fetch("POST", "/api/admin/reload"); },
+
+  /* ── Server mode auth ───────────────────────────────────────────── */
+  async authStatus()              { return _fetch("GET", "/api/auth/status"); },
+  async login(username, password) { return _fetch("POST", "/api/auth/login", { username, password }); },
+  async logout()                  { return _fetch("POST", "/api/auth/logout"); },
+
+  /* ── Server mode user management ───────────────────────────────── */
+  async getUsers()                         { return (await _fetch("GET", "/api/admin/users")).users; },
+  async createUser(username, password, isAdmin) {
+    return _fetch("POST", "/api/admin/users", { username, password, is_admin: !!isAdmin });
+  },
+  async deleteUser(username)               { return _fetch("DELETE", `/api/admin/users/${encodeURIComponent(username)}`); },
+  async changePassword(username, password) { return _fetch("PUT", `/api/admin/users/${encodeURIComponent(username)}/password`, { password }); },
+
+  /* ── Server mode download history ──────────────────────────────── */
+  async userDownloads()           { return (await _fetch("GET", "/api/user/downloads")).downloads; },
 };
 
 /* withFallback(promise, mock)
