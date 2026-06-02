@@ -23,7 +23,7 @@ import unicodedata
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from core.module_loader import get_all_site_modules, get_site_module
-from core.cover_downloader import enrich_results
+from core.cover_downloader import enrich_results, resolve_tmdb
 from core.log_levels import SEARCH
 
 logger = logging.getLogger(__name__)
@@ -59,8 +59,8 @@ def search(query: str, sites: list[str] | None = None) -> list[dict]:
         for future in as_completed(futures):
             raw.extend(future.result())
 
-    logger.log(SEARCH, "Raw results: %d  →  merging by title", len(raw))
-    merged = _merge_by_title(raw)
+    logger.log(SEARCH, "Raw results: %d  →  merging by TMDB identity", len(raw))
+    merged = merge_results(raw)
     logger.log(SEARCH, "Merged to %d unique title(s)  →  enriching covers", len(merged))
     result = enrich_results(merged)
     logger.log(SEARCH, "Search complete: returning %d result(s)", len(result))
@@ -79,10 +79,6 @@ def _safe_search(module, query: str) -> list[dict]:
 
 # ── title normalisation & merging ─────────────────────────────────────────────
 
-# Separators used between a main title and its subtitle, e.g.
-# "Rush - Alles für den Sieg", "Title: Subtitle", "Title | Part".
-_SEP_RE = re.compile(r'\s*[-–—:|]\s*| / ')
-
 # Metadata reliability per source. Sources backed by TMDB (aether) or a clean
 # JSON API (moflix) report accurate type/year/cover; scraped HTML sites (e.g.
 # kinoger, which lists movies as single-season "series") are least reliable.
@@ -90,6 +86,9 @@ _META_PRIORITY: dict[str, int] = {
     "aether.mom": 3,
     "moflix-stream.xyz": 2,
 }
+
+# aether.mom URLs carry the canonical TMDB id directly: /movie/{id} or /tv/{id}.
+_AETHER_ID_RE = re.compile(r'/(movie|tv)/(\d+)')
 
 
 def _strip_accents(text: str) -> str:
@@ -111,122 +110,136 @@ def _normalise(title: str) -> str:
     return t
 
 
-def _main_key(title: str) -> str:
-    """Normalised form of the part before the first subtitle separator."""
-    first = _SEP_RE.split(title, 1)[0]
-    return _normalise(first)
-
-
 def _year_of(r: dict) -> str:
     y = str(r.get("year") or "").strip()
     m = re.search(r'(19|20)\d{2}', y)
     return m.group(0) if m else ""
 
 
-def _years_compatible(a: str, b: str) -> bool:
-    """Two results may be the same title if years are equal or one is unknown."""
-    return (not a) or (not b) or (a == b)
-
-
 def _meta_rank(r: dict) -> int:
     return _META_PRIORITY.get(r.get("site", ""), 1)
 
 
-def _merge_by_title(results: list[dict]) -> list[dict]:
-    """
-    Merge results that refer to the same title across sites.
+def _tmdb_hint(members: list[dict]) -> str | None:
+    """Best media-type hint for a bucket: 'movie'/'series' if the sources agree."""
+    types = {m.get("type") for m in members if m.get("type")}
+    if types == {"movie"}:
+        return "movie"
+    if types and types <= {"series", "tv", "anime"}:
+        return "series"
+    return None  # mixed/unknown → let the resolver try both
 
-    Matching is two-tier and diacritic-insensitive:
-      1. Identical normalised titles group together.
-      2. A bare title ("Rush") merges with its subtitled variant
-         ("Rush - Alles für den Sieg") when the years are compatible — this is
-         how the same film surfaces under different names on different sites.
 
-    Within a merged group the most reliable source (TMDB/JSON-API backed)
-    supplies the display `type`, `year`, and `cover`, while the most descriptive
-    title is kept. `url`/`site` stay pinned to the first-seen source for
-    backward compatibility, and every source is collected into `sources`.
-    """
-    # Pass 1 — bucket by exact normalised key, preserving first-seen order.
-    buckets: dict[str, list[dict]] = {}
-    order: list[str] = []
-    for r in results:
-        key = _normalise(r.get("title", ""))
-        if not key:
+def _aether_identity(members: list[dict]) -> tuple[str, int] | None:
+    """Read the canonical TMDB id straight off an aether.mom source URL, if any."""
+    for m in members:
+        if m.get("site") == "aether.mom":
+            mm = _AETHER_ID_RE.search(m.get("url", ""))
+            if mm:
+                mt = "movie" if mm.group(1) == "movie" else "tv"
+                return (mt, int(mm.group(2)))
+    return None
+
+
+def _finalise_group(members: list[dict], tmdb_poster: str | None = None) -> dict:
+    """Collapse a group of same-identity results into one display entry."""
+    primary = members[0]  # first-seen — pins url/site for backward compatibility
+
+    sources: list[dict] = []
+    seen_sites: set[str] = set()
+    for m in members:
+        site = m.get("site", "")
+        if site in seen_sites:
             continue
-        if key not in buckets:
-            buckets[key] = []
-            order.append(key)
-        buckets[key].append(r)
+        seen_sites.add(site)
+        sources.append({"site": site, "url": m.get("url", "")})
 
-    # Pass 2 — union buckets where one key is the bare main-title of another
-    # ("rush" ⊆ "rush alles fur den sieg") and their years are compatible.
-    parent = {k: k for k in order}
+    # Best-metadata source: highest reliability, then has-cover, then has-year.
+    best = max(members, key=lambda m: (_meta_rank(m), bool(m.get("cover")), bool(_year_of(m))))
+    title = max((m.get("title", "") for m in members), key=len)
+    cover = (best.get("cover")
+             or next((m.get("cover") for m in members if m.get("cover")), None)
+             or tmdb_poster)
+    year = best.get("year") or next((m.get("year") for m in members if m.get("year")), None)
 
-    def _find(k: str) -> str:
-        while parent[k] != k:
-            parent[k] = parent[parent[k]]
-            k = parent[k]
-        return k
+    entry = dict(primary)
+    entry["title"] = title
+    entry["type"] = best.get("type") or primary.get("type")
+    entry["cover"] = cover
+    entry["year"] = year
+    entry["sources"] = sources
+    return entry
 
-    def _union(a: str, b: str) -> None:
-        ra, rb = _find(a), _find(b)
-        if ra != rb:
-            parent[rb] = ra
 
-    main_keys = {k: {_main_key(r.get("title", "")) for r in buckets[k]} for k in order}
-    years = {k: {_year_of(r) for r in buckets[k] if _year_of(r)} for k in order}
-    for a in order:
-        for b in order:
-            if a == b:
-                continue
-            # b is a subtitled variant whose main title equals bare title a
-            if a in main_keys[b]:
-                ya = next(iter(years[a]), "")
-                yb = next(iter(years[b]), "")
-                if _years_compatible(ya, yb):
-                    _union(a, b)
+def merge_results(results: list[dict], resolver=resolve_tmdb) -> list[dict]:
+    """
+    Merge results that refer to the same title across sites, using TMDB ids as
+    the identity key so different films that merely share a word ("Rush" vs
+    "Rush Hour") and same-named remakes (Rush 1991 vs 2013) stay distinct.
 
-    # Collect members per merged group, keeping first-seen order overall.
-    merged_members: dict[str, list[dict]] = {}
-    merged_order: list[str] = []
-    for k in order:
-        root = _find(k)
-        if root not in merged_members:
-            merged_members[root] = []
-            merged_order.append(root)
-        merged_members[root].extend(buckets[k])
+    Strategy:
+      1. Bucket by (normalised title, explicit year) — cheap, and keeps
+         same-title/different-year entries apart up front.
+      2. Resolve each bucket to a canonical ``(media_type, tmdb_id)`` — for
+         free from aether.mom URLs, otherwise one TMDB lookup per bucket.
+      3. Merge buckets that resolve to the same id. Buckets TMDB can't place
+         (obscure titles, lookup failure) fall back to their own
+         title+year key, so they dedup among themselves but never collapse
+         into an unrelated film.
 
-    out: list[dict] = []
-    for root in merged_order:
-        members = merged_members[root]
-        primary = members[0]  # first-seen — pins url/site for backward compat
+    *resolver* is injectable for testing; it must accept
+    ``(title, year, media_type)`` and return ``{"media_type","id","poster_url"}``
+    or ``None``.
+    """
+    # ── Pass 1: bucket by (normalised title, explicit year), preserving order.
+    buckets: dict[tuple[str, str], list[dict]] = {}
+    border: list[tuple[str, str]] = []
+    for r in results:
+        norm = _normalise(r.get("title", ""))
+        if not norm:
+            continue
+        bkey = (norm, _year_of(r))
+        if bkey not in buckets:
+            buckets[bkey] = []
+            border.append(bkey)
+        buckets[bkey].append(r)
 
-        # Deduplicate sources by site, keeping first-seen order.
-        sources: list[dict] = []
-        seen_sites: set[str] = set()
-        for m in members:
-            site = m.get("site", "")
-            if site in seen_sites:
-                continue
-            seen_sites.add(site)
-            sources.append({"site": site, "url": m.get("url", "")})
-
-        # Best-metadata source: highest reliability, then has-cover, then has-year.
-        best = max(members, key=lambda m: (
-            _meta_rank(m), bool(m.get("cover")), bool(_year_of(m)),
-        ))
-        # Most descriptive title (longest) so the subtitle survives the merge.
+    # ── Pass 2: resolve a canonical identity per bucket (parallel TMDB lookups).
+    def _identity(bkey: tuple[str, str]) -> tuple | None:
+        members = buckets[bkey]
+        ident = _aether_identity(members)
+        if ident:
+            return (*ident, None)  # (media_type, id, poster)
         title = max((m.get("title", "") for m in members), key=len)
-        cover = best.get("cover") or next((m.get("cover") for m in members if m.get("cover")), None)
-        year = best.get("year") or next((m.get("year") for m in members if m.get("year")), None)
+        year = bkey[1] or None
+        try:
+            match = resolver(title, year, _tmdb_hint(members))
+        except Exception as exc:  # network/parse failure → fall back to title key
+            logger.log(SEARCH, "TMDB identity lookup failed for %r: %s", title, exc)
+            match = None
+        if match and match.get("id") is not None:
+            return (match["media_type"], int(match["id"]), match.get("poster_url"))
+        return None
 
-        entry = dict(primary)
-        entry["title"] = title
-        entry["type"] = best.get("type") or primary.get("type")
-        entry["cover"] = cover
-        entry["year"] = year
-        entry["sources"] = sources
-        out.append(entry)
+    identities: dict[tuple[str, str], tuple | None] = {}
+    if border:
+        with ThreadPoolExecutor(max_workers=min(10, len(border))) as ex:
+            for bkey, ident in zip(border, ex.map(_identity, border)):
+                identities[bkey] = ident
 
-    return out
+    # ── Pass 3: group buckets by identity (or their own key when unresolved).
+    group_members: dict[object, list[dict]] = {}
+    group_poster: dict[object, str | None] = {}
+    group_order: list[object] = []
+    for bkey in border:
+        ident = identities.get(bkey)
+        gkey: object = ("tmdb", ident[0], ident[1]) if ident else ("title", *bkey)
+        if gkey not in group_members:
+            group_members[gkey] = []
+            group_poster[gkey] = ident[2] if ident else None
+            group_order.append(gkey)
+        group_members[gkey].extend(buckets[bkey])
+        if ident and not group_poster[gkey]:
+            group_poster[gkey] = ident[2]
+
+    return [_finalise_group(group_members[g], group_poster.get(g)) for g in group_order]

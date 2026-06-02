@@ -1,9 +1,9 @@
 """
-Tests for cross-site duplicate merging in core.search_manager._merge_by_title.
+Tests for cross-site duplicate merging in core.search_manager.merge_results.
 
-The module pulls in site scrapers transitively, so we stub the optional
-scraping dependency (module_loader) before import.  The merge logic itself is
-pure Python and needs no network.
+The merge keys on TMDB identity; the real resolver hits the network, so these
+tests inject a fake resolver.  The module also pulls in site scrapers
+transitively, so module_loader is stubbed before import.
 """
 
 import sys
@@ -16,7 +16,25 @@ _ml.get_all_site_modules = lambda: []
 _ml.get_site_module = lambda name: None
 sys.modules.setdefault("core.module_loader", _ml)
 
-from core.search_manager import _merge_by_title, _normalise, _main_key  # noqa: E402
+from core.search_manager import merge_results, _normalise  # noqa: E402
+
+
+# A stand-in for TMDB: maps a title+year to a stable (type, id).
+def fake_resolver(title, year, media_type):
+    t = title.lower()
+    if "rush hour" in t:
+        return {"media_type": "movie", "id": 2300, "poster_url": "poster_rh"}
+    if "rush" in t:
+        # The 1991 film is a different TMDB entry from the 2013 one; an unknown
+        # year resolves to the popular (2013) entry — TMDB's default ordering.
+        if year == "1991":
+            return {"media_type": "movie", "id": 9999, "poster_url": None}
+        return {"media_type": "movie", "id": 75619, "poster_url": "poster_rush"}
+    return None
+
+
+def no_match_resolver(title, year, media_type):
+    return None
 
 
 class TestNormalise(unittest.TestCase):
@@ -25,57 +43,71 @@ class TestNormalise(unittest.TestCase):
         self.assertEqual(_normalise("Pokémon (2019)"), "pokemon")
         self.assertEqual(_normalise("Straße"), "strasse")
 
-    def test_main_key_takes_part_before_separator(self):
-        self.assertEqual(_main_key("Rush - Alles für den Sieg (2013)"), "rush")
-        self.assertEqual(_main_key("Rush"), "rush")
-        self.assertEqual(_main_key("Rush Hour"), "rush hour")
 
-
-class TestMergeByTitle(unittest.TestCase):
-    def test_merges_subtitled_variants_across_sites(self):
+class TestMergeByTmdbIdentity(unittest.TestCase):
+    def test_merges_variants_that_share_a_tmdb_id(self):
         results = [
             {"title": "Rush", "url": "https://moflix-stream.xyz/titles/1/rush",
-             "type": "movie", "site": "moflix-stream.xyz", "cover": "http://m/r.jpg", "year": "2013"},
+             "type": "movie", "site": "moflix-stream.xyz", "cover": "m.jpg", "year": "2013"},
             {"title": "Rush - Alles für den Sieg (2013)", "url": "https://kinoger.com/stream/5-rush.html",
              "type": "series", "site": "kinoger.com", "cover": None, "year": None},
-            {"title": "Rush – Alles für den Sieg", "url": "https://aether.mom/movie/75619",
-             "type": "movie", "site": "aether.mom", "cover": "http://tmdb/r.jpg", "year": "2013"},
+            {"title": "Rush", "url": "https://filmpalast.to/rush",
+             "type": "movie", "site": "filmpalast.to", "cover": None, "year": None},  # no year
+            {"title": "Rush Hour", "url": "https://x/rh",
+             "type": "movie", "site": "filmpalast.to", "cover": None, "year": None},
         ]
-        merged = _merge_by_title(results)
-        self.assertEqual(len(merged), 1)
-        entry = merged[0]
-        self.assertEqual({s["site"] for s in entry["sources"]},
-                         {"moflix-stream.xyz", "kinoger.com", "aether.mom"})
-        # TMDB-backed source wins type/year/cover; longest title is kept.
-        self.assertEqual(entry["type"], "movie")
-        self.assertEqual(entry["year"], "2013")
-        self.assertEqual(entry["cover"], "http://tmdb/r.jpg")
-        self.assertIn("Alles", entry["title"])
+        merged = merge_results(results, resolver=fake_resolver)
+        self.assertEqual(len(merged), 2)  # the three Rush variants + Rush Hour
+        rush = next(m for m in merged if "Alles" in m["title"])
+        self.assertEqual({s["site"] for s in rush["sources"]},
+                         {"moflix-stream.xyz", "kinoger.com", "filmpalast.to"})
+        self.assertIn("Alles", rush["title"])  # most descriptive title kept
 
-    def test_does_not_merge_distinct_titles(self):
+    def test_aether_url_id_merges_without_a_lookup(self):
         results = [
-            {"title": "Rush", "url": "u1", "type": "movie", "site": "a", "cover": None, "year": "2013"},
-            {"title": "Rush Hour", "url": "u2", "type": "movie", "site": "b", "cover": None, "year": "1998"},
+            {"title": "Rush – Alles für den Sieg", "url": "https://aether.mom/movie/75619",
+             "type": "movie", "site": "aether.mom", "cover": "tmdb.jpg", "year": "2013"},
+            {"title": "Rush", "url": "https://moflix-stream.xyz/titles/1/rush",
+             "type": "movie", "site": "moflix-stream.xyz", "cover": None, "year": "2013"},
         ]
-        merged = _merge_by_title(results)
-        self.assertEqual(len(merged), 2)
+        merged = merge_results(results, resolver=fake_resolver)
+        self.assertEqual(len(merged), 1)
+        self.assertEqual({s["site"] for s in merged[0]["sources"]},
+                         {"aether.mom", "moflix-stream.xyz"})
 
-    def test_year_mismatch_blocks_subtitle_merge(self):
+    def test_same_title_different_year_stays_distinct(self):
         results = [
             {"title": "Rush", "url": "u1", "type": "movie", "site": "a", "cover": None, "year": "1991"},
-            {"title": "Rush - Different Film", "url": "u2", "type": "movie", "site": "b", "cover": None, "year": "2013"},
+            {"title": "Rush", "url": "u2", "type": "movie", "site": "b", "cover": None, "year": "2013"},
         ]
-        merged = _merge_by_title(results)
+        merged = merge_results(results, resolver=fake_resolver)
         self.assertEqual(len(merged), 2)
 
-    def test_same_site_not_duplicated_in_sources(self):
+    def test_falls_back_to_title_year_when_tmdb_has_no_match(self):
         results = [
-            {"title": "Foo", "url": "u1", "type": "movie", "site": "a", "cover": None, "year": None},
-            {"title": "Foo", "url": "u2", "type": "movie", "site": "a", "cover": None, "year": None},
+            {"title": "Obscure Film", "url": "u1", "type": "movie", "site": "a", "cover": None, "year": "2020"},
+            {"title": "Obscure Film", "url": "u2", "type": "movie", "site": "b", "cover": None, "year": "2020"},
+            {"title": "Obscure Film", "url": "u3", "type": "movie", "site": "c", "cover": None, "year": "2021"},
         ]
-        merged = _merge_by_title(results)
-        self.assertEqual(len(merged), 1)
-        self.assertEqual(len(merged[0]["sources"]), 1)
+        merged = merge_results(results, resolver=no_match_resolver)
+        # Same title+year merges; the different-year one stays separate.
+        self.assertEqual(len(merged), 2)
+
+    def test_no_subtitle_inference_without_tmdb(self):
+        # Bare title vs subtitled variant must NOT merge on title shape alone.
+        results = [
+            {"title": "Rush", "url": "u1", "type": "movie", "site": "a", "cover": None, "year": "2013"},
+            {"title": "Rush - Something Else", "url": "u2", "type": "movie", "site": "b", "cover": None, "year": "2013"},
+        ]
+        merged = merge_results(results, resolver=no_match_resolver)
+        self.assertEqual(len(merged), 2)
+
+    def test_tmdb_poster_used_when_sources_lack_cover(self):
+        results = [
+            {"title": "Rush", "url": "u1", "type": "movie", "site": "kinoger.com", "cover": None, "year": "2013"},
+        ]
+        merged = merge_results(results, resolver=fake_resolver)
+        self.assertEqual(merged[0]["cover"], "poster_rush")
 
 
 if __name__ == "__main__":

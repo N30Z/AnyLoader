@@ -82,6 +82,54 @@ def _poster_url(result: dict, size: str) -> str:
     return f"{_IMG_BASE}/{size}{path}" if path else ""
 
 
+def resolve_tmdb(
+    title: str,
+    year: int | str | None = None,
+    media_type: str | None = None,
+    min_score: float = 0.62,
+    size: str = HD_SIZE,
+) -> dict | None:
+    """
+    Resolve *title* to a canonical TMDB identity for cross-site deduplication.
+
+    Returns ``{"media_type": "movie"|"tv", "id": int, "poster_url": str}`` for
+    the best match whose title similarity clears *min_score*, or ``None`` when
+    nothing confident is found (lookup failure, low score, or no poster).
+
+    The numeric id is only unique within a media type, so callers must key on
+    the ``(media_type, id)`` pair.
+    """
+    if not title:
+        return None
+    title = html.unescape(title)
+    is_movie = media_type == "movie"
+    is_series = media_type in ("series", "tv", "anime")
+
+    if is_movie:
+        best = _best_result(_tmdb_search(title, year, "search/movie"), title, "title")
+        mt = "movie"
+    elif is_series:
+        best = _best_result(_tmdb_search(title, year, "search/tv"), title, "name")
+        mt = "tv"
+    else:
+        with ThreadPoolExecutor(max_workers=2) as ex:
+            f_movie = ex.submit(_tmdb_search, title, year, "search/movie")
+            f_tv = ex.submit(_tmdb_search, title, year, "search/tv")
+        best_movie = _best_result(f_movie.result(), title, "title")
+        best_tv = _best_result(f_tv.result(), title, "name")
+        sim_m = _similarity(title, (best_movie or {}).get("title") or "") if best_movie else -1.0
+        sim_t = _similarity(title, (best_tv or {}).get("name") or "") if best_tv else -1.0
+        best, mt = (best_movie, "movie") if sim_m >= sim_t else (best_tv, "tv")
+
+    if not best or best.get("id") is None:
+        return None
+    name = best.get("title") if mt == "movie" else best.get("name")
+    if _similarity(title, name or "") < min_score:
+        logger.log(TMDB, "TMDB identity for %r below threshold (%s)", title, name)
+        return None
+    return {"media_type": mt, "id": int(best["id"]), "poster_url": _poster_url(best, size)}
+
+
 # ── public API ────────────────────────────────────────────────────────────────
 
 def get_cover_url(
