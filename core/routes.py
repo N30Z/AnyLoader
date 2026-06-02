@@ -223,6 +223,30 @@ def _count_total_episodes(series_url: str) -> int:
         return -1
 
 
+def _episode_lang_keys(data: dict, lang_label: str) -> set[str]:
+    """
+    Stable keys for every episode/movie available in *lang_label*.
+
+    An empty label means "any language". When an episode doesn't advertise its
+    own language list, the series-level ``available_languages`` is used as a
+    fallback so sites that only report languages at the series level still work.
+    """
+    avail = data.get("available_languages", []) or []
+    keys: set[str] = set()
+    for eps in data.get("episodes", {}).values():
+        for ep in eps:
+            ep_langs = ep.get("languages")
+            if ep_langs:
+                ok = (not lang_label) or (lang_label in ep_langs)
+            else:
+                ok = (not lang_label) or (lang_label in avail)
+            if ok:
+                keys.add(f"S{ep.get('season')}E{ep.get('episode')}")
+    for i, mv in enumerate(data.get("movies", []) or []):
+        keys.add(f"M{mv.get('url') or i}")
+    return keys
+
+
 def _check_subscriptions_once(username: str | None = None) -> None:
     with _subs_lock:
         subs = _load_subs(username)
@@ -300,27 +324,38 @@ def _check_subscriptions_once(username: str | None = None) -> None:
                 sub["auto_downloaded_keys"] = list(auto_dl_keys)
                 sub["pending_lang_keys"] = pending
 
-            # ── notify on new episodes ─────────────────────────────────────────
-            old_count = sub.get("last_episode_count", 0)
-            if sub.get("notify") and total_count > old_count:
-                new_ep_count = total_count - old_count
-                with _notifications_lock:
-                    _subscription_notifications.append({
-                        "id": sub["id"],
-                        "title": sub["title"],
-                        "new_episodes": new_ep_count,
-                        "series_url": sub["series_url"],
-                    })
-                if _push:
-                    try:
-                        _push.send_push_to_all({
-                            "title": sub["title"],
-                            "body": f"{new_ep_count} new episode(s) available",
-                            "tag": f"newep-{sub['id']}",
-                            "url": "/",
-                        })
-                    except Exception as e:
-                        logging.error("Push notification failed for '%s': %s", sub.get("title"), e)
+            # ── notify on new episodes available in the preferred language ─────
+            if sub.get("notify"):
+                lang_label = sub.get("language", "") or ""
+                cur_keys = _episode_lang_keys(data, lang_label)
+                prev = sub.get("notified_lang_keys")
+                if prev is None:
+                    # First check: seed the baseline silently so we don't
+                    # notify about the entire existing back-catalogue.
+                    sub["notified_lang_keys"] = sorted(cur_keys)
+                else:
+                    new_keys = cur_keys - set(prev)
+                    if new_keys:
+                        with _notifications_lock:
+                            _subscription_notifications.append({
+                                "id": sub["id"],
+                                "title": sub["title"],
+                                "new_episodes": len(new_keys),
+                                "series_url": sub["series_url"],
+                                "language": lang_label,
+                            })
+                        if _push:
+                            try:
+                                _push.send_push_to_all({
+                                    "title": sub["title"],
+                                    "body": f"{len(new_keys)} new episode(s) available"
+                                            + (f" in {lang_label}" if lang_label else ""),
+                                    "tag": f"newep-{sub['id']}",
+                                    "url": "/",
+                                })
+                            except Exception as e:
+                                logging.error("Push notification failed for '%s': %s", sub.get("title"), e)
+                    sub["notified_lang_keys"] = sorted(cur_keys)
 
             sub["last_episode_count"] = total_count
             sub["last_checked"] = datetime.now().isoformat()
@@ -514,6 +549,8 @@ def _merge_episode_trees(source_data: list[dict]) -> dict:
     URL is kept at ep["url"] and all source URLs collected in ep["all_urls"].
     """
     merged: dict[tuple, dict] = {}  # (season, episode) → ep dict
+    movie_sources: list[dict] = []  # [{site, url}, ...] — all mirrors of the film
+    movie_title = ""
     best_description = ""
     languages: set[str] = set()
 
@@ -541,13 +578,32 @@ def _merge_episode_trees(source_data: list[dict]) -> dict:
                         existing.update(ep["languages"])
                         merged[key]["languages"] = sorted(existing)
 
+        # A title is either a series or a movie; collect every source's movie
+        # entry so a merged film keeps all its mirror URLs in `all_urls`.
+        for mv in data.get("movies", []) or []:
+            mv_url = mv.get("url", "")
+            if mv_url:
+                movie_sources.append({"site": site, "url": mv_url})
+            if not movie_title and mv.get("title"):
+                movie_title = mv["title"]
+
     episodes: dict[str, list] = {}
     for (season, ep_num), ep in sorted(merged.items()):
         episodes.setdefault(str(season), []).append(ep)
 
+    movies: list[dict] = []
+    if movie_sources:
+        movies = [{
+            "movie": 1,
+            "title": movie_title or "Movie",
+            "url": movie_sources[0]["url"],
+            "all_urls": movie_sources,
+            "local_path": None,
+        }]
+
     return {
         "episodes": episodes,
-        "movies": [],
+        "movies": movies,
         "description": best_description,
         "available_languages": sorted(languages),
     }
@@ -972,6 +1028,9 @@ def register_routes(app) -> None:
     @app.route("/legacy")
     @login_required
     def legacy():
+        # Server mode confines users to the anyloader.html SPA only.
+        if server_mode:
+            return redirect("/")
         return render_template("legacy.html", preferences=_load_prefs())
 
     @app.route("/mobile")
@@ -984,6 +1043,9 @@ def register_routes(app) -> None:
     @app.route("/preferences")
     @login_required
     def preferences():
+        # Server mode confines users to the anyloader.html SPA only.
+        if server_mode:
+            return redirect("/")
         return render_template("preferences.html", preferences=_load_prefs())
 
     @app.route("/offline")

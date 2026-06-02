@@ -769,7 +769,10 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
   const onStartDownload = async () => {
     const eps = [];
     seasons.forEach(sea => sea.episodes.forEach(ep => {
-      if (sel[`${sea.n}-${ep.n}`]) eps.push({ episode: ep.n, season: sea.n, url: ep.url, title: ep.title });
+      if (!sel[`${sea.n}-${ep.n}`]) return;
+      // Movies carry no season/episode so the backend files them under Movies/.
+      if (ep.movie) eps.push({ url: ep.url, title: ep.title, movie: true, all_urls: ep.allUrls });
+      else eps.push({ episode: ep.n, season: sea.n, url: ep.url, title: ep.title, all_urls: ep.allUrls });
     }));
     if (!eps.length) return;
     setDl(true);
@@ -828,6 +831,8 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
           watched: !!ep.watched,
           url:     ep.url || ep.link || "",
           langs:   ep.languages || [],
+          movie:   !!ep.movie,
+          allUrls: ep.all_urls || [],
         });
         let parsed = [];
         if (Array.isArray(data?.seasons)) {
@@ -852,6 +857,17 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
             (by[sn] = by[sn] || { n: sn, year: ep.year || "", episodes: [] }).episodes.push(_mapEp(ep));
           });
           parsed = Object.values(by);
+        }
+        // Movies have no episode tree — surface them as a one-row "Film" group.
+        if (data?.movies?.length) {
+          const sn = parsed.length ? Math.max(...parsed.map(p => p.n)) + 1 : 1;
+          parsed.push({
+            n: sn, year: data.movies[0]?.year || "", isMovie: true,
+            episodes: data.movies.map((m, i) => _mapEp({
+              episode: i + 1, season: sn, title: m.title || s.title || "Film",
+              url: m.url, local: m.local, all_urls: m.all_urls, movie: true,
+            })),
+          });
         }
         if (parsed.length) setOpenSeasons({ [parsed[0].n]: true });
         setLiveSeasons(parsed);
@@ -983,9 +999,9 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
               textAlign: "left",
             }}>
               <Icon name={openSeasons[season.n] ? "chevron-down" : "chevron-right"} size={12} style={{ color: v3.textDim }} />
-              Season {season.n}
+              {season.isMovie ? "Film" : `Season ${season.n}`}
               <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, color: v3.textMute, fontWeight: 400 }}>
-                {season.episodes.length} eps
+                {season.isMovie ? (season.year || "movie") : `${season.episodes.length} eps`}
               </span>
               <div style={{ flex: 1 }}></div>
               <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, color: v3.textDim, fontWeight: 400 }}>
