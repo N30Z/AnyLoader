@@ -158,6 +158,16 @@ function _dedupeResults(items) {
         ex._sites.push(item.site);
         ex.site = ex._sites.join(", ");
       }
+      // Merge sources lists so all_urls covers every provider found client-side too
+      if (item.sources && item.sources.length) {
+        const existingUrls = new Set((ex.sources || []).map(s => s.url));
+        for (const s of item.sources) {
+          if (!existingUrls.has(s.url)) {
+            ex.sources = [...(ex.sources || []), s];
+            existingUrls.add(s.url);
+          }
+        }
+      }
       if (!ex.cover && item.cover) ex.cover = item.cover;
       if (!ex.year  && item.year)  ex.year  = item.year;
     }
