@@ -79,6 +79,10 @@ def enqueue(
         season = ep.get("season")
         episode = ep.get("episode")
         all_urls = ep.get("all_urls")  # list of {site, url} or None
+        logger.debug(
+            "enqueue ep[%d]: url=%s  all_urls_count=%s  all_urls=%s",
+            i, url, len(all_urls) if all_urls else 0, all_urls,
+        )
         entry = _make_entry(url, anime_title, language, season, episode, all_urls, series_url, site)
         with _lock:
             _queue[entry["id"]] = entry
@@ -293,6 +297,11 @@ def _worker(download_id: str, url: str, language: str | None, preferences: dict,
             entry = _queue.get(download_id, {})
             all_url_entries = entry.get("all_urls") or [{"url": url}]
 
+        logger.debug(
+            "Download %s: primary_url=%s  all_url_entries_count=%d  all_url_entries=%s",
+            download_id[:8], url, len(all_url_entries), all_url_entries,
+        )
+
         # 1 — collect hoster links from ALL source URLs
         _set(download_id, status="fetching_links")
         links: list[dict] = []
@@ -302,9 +311,16 @@ def _worker(download_id: str, url: str, language: str | None, preferences: dict,
             src_url = src.get("url", url) if isinstance(src, dict) else src
             site = get_site_module_for_url(src_url)
             if not site:
+                logger.debug("Download %s: no site module for src_url=%s — skipping", download_id[:8], src_url)
                 continue
             try:
-                for link in (site.get_links(src_url) or []):
+                src_links = site.get_links(src_url) or []
+                logger.debug(
+                    "Download %s: get_links(%s) → %d link(s): %s",
+                    download_id[:8], src_url, len(src_links),
+                    [l.get("url", "") for l in src_links],
+                )
+                for link in src_links:
                     hoster_url = link.get("url", "")
                     if hoster_url and hoster_url not in seen_hoster_urls:
                         seen_hoster_urls.add(hoster_url)
