@@ -62,9 +62,9 @@ def _fmt_eta(seconds: int | None) -> str:
 
 # ── commands ──────────────────────────────────────────────────────────────────
 
-def cmd_search(query: str, site: str | None):
-    from core.search_manager import search
-    from core.module_loader import get_all_site_modules
+def cmd_search(query: str, site: str | None, verbose: bool = False):
+    from core.search_manager import search, _safe_search
+    from core.module_loader import get_all_site_modules, get_site_module
 
     modules = get_all_site_modules()
     if not modules:
@@ -74,10 +74,36 @@ def cmd_search(query: str, site: str | None):
     loaded = [m.NAME for m in modules]
     print(f"[*] Loaded site modules: {', '.join(loaded)}")
 
-    sites = [site] if site else None
-    _header(f"Search: {query!r}")
+    target_modules = [get_site_module(site)] if site else modules
+    target_modules = [m for m in target_modules if m is not None]
 
-    results = search(query, sites)
+    # ── Show raw per-site results before merging ──────────────────────────────
+    _header(f"Raw results per site: {query!r}")
+    import concurrent.futures as _cf
+    raw_all: list[dict] = []
+    with _cf.ThreadPoolExecutor(max_workers=len(target_modules)) as ex:
+        future_to_mod = {ex.submit(_safe_search, m, query): m for m in target_modules}
+        for fut in _cf.as_completed(future_to_mod):
+            mod = future_to_mod[fut]
+            site_results = fut.result()
+            raw_all.extend(site_results)
+            if not site_results:
+                print(f"  [{mod.NAME}]  0 results")
+            else:
+                print(f"  [{mod.NAME}]  {len(site_results)} result(s):")
+                for r in site_results:
+                    type_tag = "[M]" if r.get("type") == "movie" else "[S]"
+                    year = f" ({r['year']})" if r.get("year") else ""
+                    print(f"    {type_tag} {r['title']}{year}")
+                    print(f"         url: {r.get('url', '?')}")
+    print()
+
+    # ── Merged + enriched results ─────────────────────────────────────────────
+    _header(f"Merged results: {query!r}")
+    from core.search_manager import merge_results
+    from core.cover_downloader import enrich_results
+    merged = merge_results(raw_all)
+    results = enrich_results(merged)
 
     if not results:
         print("  No results found.")
@@ -86,11 +112,16 @@ def cmd_search(query: str, site: str | None):
     for i, r in enumerate(results, 1):
         type_tag = "[M]" if r.get("type") == "movie" else "[S]"
         year = f" ({r['year']})" if r.get("year") else ""
+        sources = r.get("sources") or []
+        sites_str = ", ".join(s["site"] for s in sources) if sources else r.get("site", "?")
         print(f"  {i:>3}. {type_tag} {r['title']}{year}")
-        print(f"       site : {r.get('site', '?')}")
-        print(f"       url  : {r.get('url', '?')}")
+        print(f"       sites  : {sites_str}")
+        print(f"       url    : {r.get('url', '?')}")
+        if len(sources) > 1:
+            for s in sources:
+                print(f"         └─ {s['site']}: {s['url']}")
         if r.get("cover"):
-            print(f"       cover: {r['cover']}")
+            print(f"       cover  : {r['cover']}")
         print()
 
     print(f"[+] {len(results)} result(s)")
@@ -516,6 +547,8 @@ def main():
     p_search.add_argument("query", help="Search query")
     p_search.add_argument("--site", metavar="NAME", default=None,
                           help="Restrict to a specific site module (e.g. filmpalast.to)")
+    p_search.add_argument("--tmdb", action="store_true", default=False,
+                          help="Show TMDB/cover resolution log lines (hidden by default)")
 
     p_links = sub.add_parser("links", help="Get hoster links from a content page")
     p_links.add_argument("url", help="Content page URL")
@@ -546,8 +579,19 @@ def main():
 
     args = parser.parse_args()
 
+    # Configure logging: suppress TMDB/COVER noise unless --tmdb is passed.
+    import logging as _logging
+    from core.log_levels import TMDB, COVER, SEARCH
+    _root = _logging.getLogger()
+    if not _root.handlers:
+        _logging.basicConfig(format="%(levelname)-8s %(name)s: %(message)s")
+    show_tmdb = getattr(args, "tmdb", False)
+    min_level = SEARCH if not show_tmdb else TMDB
+    for name in ("core.cover_downloader",):
+        _logging.getLogger(name).setLevel(min_level)
+
     if args.command == "search":
-        cmd_search(args.query, args.site)
+        cmd_search(args.query, args.site, verbose=getattr(args, "tmdb", False))
     elif args.command == "links":
         cmd_links(args.url)
     elif args.command == "extract":
