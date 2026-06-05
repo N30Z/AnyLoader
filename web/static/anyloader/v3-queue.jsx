@@ -358,7 +358,7 @@ function V3MovieModal({ series, onClose = () => {} }) {
     ? (sources.find(s => s.site === _preferredSite("movie"))?.site ?? sources[0].site)
     : null;
 
-  const [lang, setLang]               = React.useState(langs[0]);
+  const [lang, setLang]               = React.useState(langs.includes(PREFS.downloads.defaultLang) ? PREFS.downloads.defaultLang : langs[0]);
   const [hoster, setHoster]           = React.useState(hosters[0]);
   const [selectedSite, setSelectedSite] = React.useState(defaultSite);
   const [downloading, setDl]          = React.useState(false);
@@ -658,7 +658,7 @@ function V3MobileMovieSheet({ series, onClose = () => {} }) {
     ? (sources.find(s => s.site === _preferredSite("movie"))?.site ?? sources[0].site)
     : null;
 
-  const [lang, setLang]               = React.useState(langs[0]);
+  const [lang, setLang]               = React.useState(langs.includes(PREFS.downloads.defaultLang) ? PREFS.downloads.defaultLang : langs[0]);
   const [hoster, setHoster]           = React.useState(hosters[0]);
   const [selectedSite, setSelectedSite] = React.useState(defaultSite);
   const [downloading, setDl]          = React.useState(false);

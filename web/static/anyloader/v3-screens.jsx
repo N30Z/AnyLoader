@@ -298,7 +298,7 @@ function V3DownloadModal({ series, onClose = () => {} }) {
   const match   = s.match ?? 1;
 
   const [availLangs, setAvailLangs] = React.useState(langs);
-  const [lang, setLang]           = React.useState(langs[0]);
+  const [lang, setLang]           = React.useState(langs.includes(PREFS.downloads.defaultLang) ? PREFS.downloads.defaultLang : langs[0]);
   const [sel, setSel]             = React.useState({});
   const [openSeasons, setOpenSeasons] = React.useState({ 1: true, 2: true });
   const [downloading, setDl]      = React.useState(false);
