@@ -156,13 +156,27 @@ def search(query: str) -> list[dict]:
                 if src and not low.startswith("data:") and "/templates/" not in low and "noimage" not in low:
                     cover = src if src.startswith("http") else BASE_URL + src
 
+            # Extract year from "(2013)" pattern kinoger puts in movie titles
+            year_m = re.search(r'\((\d{4})\)', title)
+            year = year_m.group(1) if year_m else None
+
+            # Kinoger appends " (YYYY) Film" to movie entries — use that as type signal
+            is_movie = bool(re.search(r'\bFilm\s*$', title, re.IGNORECASE))
+            media_type = "movie" if is_movie else "series"
+
+            # Strip "(YYYY)" and trailing "Film" from the displayed title
+            title = re.sub(r'\s*\(\d{4}\)\s*', ' ', title)
+            if is_movie:
+                title = re.sub(r'\s*\bFilm\s*$', '', title, flags=re.IGNORECASE)
+            title = title.strip()
+
             results.append({
                 "title": title,
                 "url": href,
-                "type": "series",
+                "type": media_type,
                 "site": NAME,
                 "cover": cover,
-                "year": _extract_year(title),
+                "year": year,
             })
 
         return results
