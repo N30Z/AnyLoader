@@ -353,7 +353,9 @@ function V3MovieModal({ series, onClose = () => {} }) {
   const onStartDownload = async () => {
     setDl(true);
     try {
-      await window.liveActions.startDownload([{ url: m.url || "", title: m.title, kind: "movie" }], m.title, lang);
+      const ep = { url: m.url || "", title: m.title, kind: "movie" };
+      if (m.sources && m.sources.length > 1) ep.all_urls = m.sources;
+      await window.liveActions.startDownload([ep], m.title, lang);
       onClose();
     } catch (err) {
       console.warn("[movie modal] download:", err.message);
@@ -487,7 +489,7 @@ function V3MovieModal({ series, onClose = () => {} }) {
             Cancel
           </button>
           {isServerMode && m.url && (
-            <button onClick={() => setPlaying({ title: m.title, ep: "—", episode_url: m.url, lang })} style={{
+            <button onClick={() => setPlaying({ title: m.title, ep: "—", episode_url: m.url, lang, all_urls: m.sources })} style={{
               background: "transparent", border: `1px solid ${v3.borderSoft}`, color: v3.text,
               padding: "8px 18px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 12.5, fontWeight: 600,
               cursor: "pointer", display: "flex", alignItems: "center", gap: 6,
@@ -594,7 +596,9 @@ function V3MobileMovieSheet({ series, onClose = () => {} }) {
   const onStartDownload = async () => {
     setDl(true);
     try {
-      await window.liveActions.startDownload([{ url: m.url || "", title: m.title, kind: "movie" }], m.title, lang);
+      const ep = { url: m.url || "", title: m.title, kind: "movie" };
+      if (m.sources && m.sources.length > 1) ep.all_urls = m.sources;
+      await window.liveActions.startDownload([ep], m.title, lang);
       onClose();
     } catch (err) {
       console.warn("[mobile movie sheet] download:", err.message);
@@ -678,7 +682,7 @@ function V3MobileMovieSheet({ series, onClose = () => {} }) {
             {lang} · via {hoster}
           </div>
           {isServerMode && m.url && (
-            <button onClick={() => setPlaying({ title: m.title, ep: "—", episode_url: m.url, lang })} style={{
+            <button onClick={() => setPlaying({ title: m.title, ep: "—", episode_url: m.url, lang, all_urls: m.sources })} style={{
               width: "100%", background: "transparent", border: `1px solid ${v3.borderSoft}`, color: v3.text,
               padding: "14px 22px", borderRadius: 10, fontFamily: "Geist, sans-serif", fontSize: 14, fontWeight: 600,
               cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 8,

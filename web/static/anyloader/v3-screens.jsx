@@ -698,7 +698,7 @@ function V3DownloadModal({ series, onClose = () => {} }) {
                             title="Watch now"
                             onClick={(e) => {
                               e.preventDefault(); e.stopPropagation();
-                              setPlayItem({ title: s.title, ep: `S${String(season.n).padStart(2,"0")}E${String(ep.n).padStart(2,"0")}`, episode_url: ep.url, lang });
+                              setPlayItem({ title: s.title, ep: `S${String(season.n).padStart(2,"0")}E${String(ep.n).padStart(2,"0")}`, episode_url: ep.url, lang, all_urls: ep.allUrls });
                             }}
                             style={{
                               background: "transparent", border: `1px solid ${v3.borderSoft}`,

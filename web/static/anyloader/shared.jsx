@@ -185,8 +185,13 @@ function V3VideoPlayer({ item, onClose }) {
           if (v) { v.src = url; v.play().catch(() => {}); }
         });
     } else if (item.episode_url) {
-      const params = new URLSearchParams({ url: item.episode_url, lang: item.lang || "" });
-      fetch("/api/stream-play?" + params.toString())
+      const body = { url: item.episode_url, lang: item.lang || "" };
+      if (item.all_urls && item.all_urls.length > 1) body.all_urls = item.all_urls;
+      fetch("/api/stream-play", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      })
         .then(r => r.json())
         .then(data => {
           if (!data.success) { setResolveError(data.error || "Failed to resolve stream"); setResolving(false); return; }
