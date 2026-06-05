@@ -1986,7 +1986,11 @@ document.addEventListener('DOMContentLoaded', function() {
                 const movieNum = episodeKey.split('-')[1];
                 const movieData = availableMovies.find(movie => movie.movie == movieNum);
                 if (movieData) {
-                    selectedEpisodesList.push({ url: movieData.url });
+                    const movieEntry = { url: movieData.url };
+                    if (movieData.all_urls && movieData.all_urls.length > 1) {
+                        movieEntry.all_urls = movieData.all_urls;
+                    }
+                    selectedEpisodesList.push(movieEntry);
                 }
             } else {
                 const [season, episode] = episodeKey.split('-').map(Number);
