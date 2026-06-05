@@ -16,6 +16,28 @@
 /* Shared bits                                                      */
 /* ---------------------------------------------------------------- */
 
+// Preferred source site per content kind. Used to initialise the site
+// picker and to sort all_urls before sending to the backend.
+const SITE_PREFS = {
+  movie:  "kinoger.com",
+  series: "s.to",
+  anime:  "aniworld.to",
+};
+
+function _preferredSite(kind) {
+  return SITE_PREFS[kind] || SITE_PREFS[kind === "tv" ? "series" : null] || null;
+}
+
+// Reorder a sources/all_urls array so the preferred site comes first.
+function _sortSourcesByPref(sources, kind) {
+  if (!sources || sources.length <= 1) return sources;
+  const pref = _preferredSite(kind);
+  if (!pref) return sources;
+  const match = sources.find(s => s.site === pref || (s.url || "").includes(pref));
+  if (!match) return sources;
+  return [match, ...sources.filter(s => s !== match)];
+}
+
 function _qHueFor(title) {
   let h = 0;
   for (let i = 0; i < (title || "").length; i++) h = (h * 31 + title.charCodeAt(i)) >>> 0;
@@ -332,10 +354,13 @@ function V3MovieModal({ series, onClose = () => {} }) {
   const langs = m.langs && m.langs.length ? m.langs : ["de-dub", "en-sub"];
   const hosters = m.hosters && m.hosters.length ? m.hosters : ["VOE"];
   const sources = m.sources && m.sources.length > 1 ? m.sources : null;
+  const defaultSite = sources
+    ? (sources.find(s => s.site === _preferredSite("movie"))?.site ?? sources[0].site)
+    : null;
 
   const [lang, setLang]               = React.useState(langs[0]);
   const [hoster, setHoster]           = React.useState(hosters[0]);
-  const [selectedSite, setSelectedSite] = React.useState(sources ? sources[0].site : null);
+  const [selectedSite, setSelectedSite] = React.useState(defaultSite);
   const [downloading, setDl]          = React.useState(false);
   const [isFav, setIsFav]             = React.useState(() => window.favourites?.has(m.title) ?? false);
   const [playing, setPlaying]         = React.useState(null);
@@ -629,10 +654,13 @@ function V3MobileMovieSheet({ series, onClose = () => {} }) {
   const langs = m.langs && m.langs.length ? m.langs : ["de-dub", "en-sub"];
   const hosters = m.hosters && m.hosters.length ? m.hosters : ["VOE"];
   const sources = m.sources && m.sources.length > 1 ? m.sources : null;
+  const defaultSite = sources
+    ? (sources.find(s => s.site === _preferredSite("movie"))?.site ?? sources[0].site)
+    : null;
 
   const [lang, setLang]               = React.useState(langs[0]);
   const [hoster, setHoster]           = React.useState(hosters[0]);
-  const [selectedSite, setSelectedSite] = React.useState(sources ? sources[0].site : null);
+  const [selectedSite, setSelectedSite] = React.useState(defaultSite);
   const [downloading, setDl]          = React.useState(false);
   const [playing, setPlaying]         = React.useState(null);
   const isServerMode = !!window.SERVER_MODE;
