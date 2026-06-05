@@ -133,6 +133,37 @@ function LiveV3HomePage({ mobile = false, ...props }) {
   );
 }
 
+/* ── Search result deduplication ────────────────────────────────── */
+
+function _normTitle(title) {
+  let t = (title || "").toLowerCase();
+  t = t.replace(/\s*[\[(]\d{4}[\])]\s*/g, " ");           // remove (2013) / [2013]
+  t = t.replace(/\b(film|serie|series|staffel|tv)\b/g, ""); // media-type suffixes
+  t = t.replace(/[^a-z0-9\s]/g, "");                       // strip punctuation & umlauts
+  t = t.replace(/\s+/g, " ").trim();
+  return t;
+}
+
+function _dedupeResults(items) {
+  const seen = new Map();
+  for (const item of items) {
+    const key = _normTitle(item.title);
+    if (!key) continue;
+    if (!seen.has(key)) {
+      seen.set(key, { ...item, _sites: item.site ? [item.site] : [] });
+    } else {
+      const ex = seen.get(key);
+      if (item.site && !ex._sites.includes(item.site)) {
+        ex._sites.push(item.site);
+        ex.site = ex._sites.join(", ");
+      }
+      if (!ex.cover && item.cover) ex.cover = item.cover;
+      if (!ex.year  && item.year)  ex.year  = item.year;
+    }
+  }
+  return [...seen.values()].map(({ _sites, ...item }) => item);
+}
+
 let _cachedProviders = null;
 async function _getProviders() {
   if (_cachedProviders) return _cachedProviders;
@@ -191,7 +222,7 @@ function LiveV3SearchResults({ query, ...props }) {
 
       Promise.all(promises).then(() => {
         if (cancelled) return;
-        window.SEARCH_RESULTS = allItems;
+        window.SEARCH_RESULTS = _dedupeResults(allItems);
         setLoading(false);
         setResultKey(k => k + 1);
       });
@@ -438,8 +469,9 @@ function LiveV3MobileSearch({ query, ...props }) {
 
       Promise.all(promises).then(() => {
         if (cancelled) return;
-        if (allItems.length) window.SEARCH_RESULTS = allItems;
-        setLiveResults(allItems.length ? allItems : null);
+        const deduped = _dedupeResults(allItems);
+        if (deduped.length) window.SEARCH_RESULTS = deduped;
+        setLiveResults(deduped.length ? deduped : null);
         setLoading(false);
       });
     });

@@ -101,10 +101,12 @@ def _strip_accents(text: str) -> str:
 def _normalise(title: str) -> str:
     """
     Return a canonical key for deduplication.
-    Folds diacritics, strips punctuation and year suffixes, collapses whitespace.
+    Folds diacritics, strips punctuation, year suffixes, and media-type
+    suffix words, then collapses whitespace.
     """
     t = _strip_accents(html.unescape(title).lower())
-    t = re.sub(r'\(\s*\d{4}\s*\)', ' ', t)   # remove (year)
+    t = re.sub(r'\s*[\[(]\d{4}[\])]\s*', ' ', t)            # remove (2013) / [2013]
+    t = re.sub(r'\b(film|serie|series|staffel|tv)\b', '', t) # trailing type words
     t = re.sub(r'[^a-z0-9\s]', ' ', t)
     t = re.sub(r'\s+', ' ', t).strip()
     return t
