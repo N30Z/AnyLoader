@@ -32,18 +32,19 @@ function _toItem(raw, kind) {
     cover = cover.replace(/\/w\d+\//, "/w500/");
   }
   return {
-    id:     raw.url || raw.id || raw.title,
-    title:  raw.title || "Untitled",
-    url:    raw.url || raw.series_url || "",
-    site:   raw.site || "",
-    year:   raw.year || "",
+    id:      raw.url || raw.id || raw.title,
+    title:   raw.title || "Untitled",
+    url:     raw.url || raw.series_url || "",
+    site:    raw.site || "",
+    year:    raw.year || "",
     cover,
-    meta:   raw.year ? `${kind === "movie" ? "Film" : "TV"} · ${raw.year}` : (kind === "movie" ? "Film" : "TV"),
-    hue:    _hueFromTitle(raw.title),
+    meta:    raw.year ? `${kind === "movie" ? "Film" : "TV"} · ${raw.year}` : (kind === "movie" ? "Film" : "TV"),
+    hue:     _hueFromTitle(raw.title),
     kind,
-    langs:  raw.langs || raw.languages || ["de-dub", "en-sub", "de-sub"],
+    langs:   raw.langs || raw.languages || ["de-dub", "en-sub", "de-sub"],
     hosters: raw.hosters || [],
-    match:  raw.match ?? 1,
+    match:   raw.match ?? 1,
+    sources: raw.sources || [],
   };
 }
 
@@ -204,6 +205,7 @@ function LiveV3SearchResults({ query, ...props }) {
               item.id = item.id || `live-${site}-${i}`;
               if (r.sources && r.sources.length) {
                 item.site = r.sources.map(s => s.site).join(", ");
+                item.sources = r.sources;
               }
               return item;
             });
@@ -452,6 +454,10 @@ function LiveV3MobileSearch({ query, ...props }) {
             const items = (rs || []).map((r, i) => {
               const it = _toItem(r, r.type || "series");
               it.id = it.id || `live-${site}-${i}`;
+              if (r.sources && r.sources.length) {
+                it.site = r.sources.map(s => s.site).join(", ");
+                it.sources = r.sources;
+              }
               return it;
             });
             allItems.push(...items);
