@@ -908,22 +908,56 @@ def register_routes(app) -> None:
 
     # ── server-mode inline streaming ──────────────────────────────────────────
 
-    @app.route("/api/stream-play")
+    @app.route("/api/stream-play", methods=["GET", "POST"])
     @login_required
     def api_stream_play():
-        """Resolve hoster links for an episode and return a proxied stream URL."""
+        """Resolve hoster links for an episode and return a proxied stream URL.
+
+        Accepts GET (?url=...&lang=...) or POST JSON body with the same fields
+        plus an optional ``all_urls`` list ([{site, url}, ...]) so that merged
+        results (episode/movie found on multiple providers) are all tried before
+        giving up.
+        """
         if not server_mode:
             abort(404)
-        episode_url = request.args.get("url", "").strip()
-        language_label = request.args.get("lang", "").strip()
+        if request.method == "POST":
+            body = request.get_json(force=True, silent=True) or {}
+            episode_url = (body.get("url") or "").strip()
+            language_label = (body.get("lang") or "").strip()
+            all_url_entries = body.get("all_urls") or []
+        else:
+            episode_url = request.args.get("url", "").strip()
+            language_label = request.args.get("lang", "").strip()
+            all_url_entries = []
+
         if not episode_url:
             return jsonify({"success": False, "error": "Missing url"}), 400
         language = _LANG_LABEL_TO_CODE.get(language_label, language_label) or None
+
+        # Build the ordered list of source URLs to try: primary first, then extras.
+        source_urls = [episode_url]
+        for entry in all_url_entries:
+            u = (entry.get("url") or entry) if isinstance(entry, dict) else entry
+            if u and u != episode_url:
+                source_urls.append(u)
+
         try:
-            mod = get_site_module_for_url(episode_url)
-            if not mod or not hasattr(mod, "get_links"):
-                return jsonify({"success": False, "error": "No site module for this URL"}), 404
-            links = mod.get_links(episode_url) or []
+            links: list[dict] = []
+            seen_hoster_urls: set[str] = set()
+            for src_url in source_urls:
+                mod = get_site_module_for_url(src_url)
+                if not mod or not hasattr(mod, "get_links"):
+                    continue
+                try:
+                    for link in (mod.get_links(src_url) or []):
+                        hoster_url = link.get("url", "")
+                        if hoster_url and hoster_url not in seen_hoster_urls:
+                            seen_hoster_urls.add(hoster_url)
+                            link["_episode_url"] = src_url
+                            links.append(link)
+                except Exception as exc:
+                    logger.debug("get_links failed for %s: %s", src_url, exc)
+
             if not links:
                 return jsonify({"success": False, "error": "No hoster links found"}), 404
             if language:
@@ -941,7 +975,7 @@ def register_routes(app) -> None:
                         hoster_url = _sto_resolve(
                             hoster_url,
                             session=_s_to_mod._session,
-                            episode_url=episode_url,
+                            episode_url=link.get("_episode_url") or episode_url,
                         )
                     except Exception as exc:
                         logger.debug("s.to resolve_link failed: %s", exc)
