@@ -42,6 +42,33 @@ _SHOW_ALL_RE = re.compile(
 )
 
 
+# Breadcrumb category block; series carry a /stream/serie/ link inside it.
+_CATEGORY_RE = re.compile(r'<li class="category">(.*?)</li>', re.DOTALL | re.IGNORECASE)
+
+
+def _detect_is_series(html: str, pw_seasons: list[list[str]]) -> bool:
+    """
+    Decide whether a kinoger page is a series or a single movie.
+
+    kinoger encodes a movie as one "season" whose entries are alternative
+    hoster mirrors of the same film — without this check those mirrors get
+    listed as bogus episodes E1, E2, E3.  A real series either spans multiple
+    season arrays or is tagged with the /stream/serie/ category in its
+    breadcrumb (which a movie page never carries).
+    """
+    if len(pw_seasons) > 1:
+        return True
+    m = _CATEGORY_RE.search(html)
+    if m and re.search(r'/stream/serie/', m.group(1), re.IGNORECASE):
+        return True
+    return False
+
+
+def _extract_year(text: str) -> str | None:
+    m = re.search(r'((?:19|20)\d{2})', text or "")
+    return m.group(1) if m else None
+
+
 def _parse_player_arrays(html: str) -> tuple[list[list[str]], list[list[str]]]:
     """Return (pw_seasons, fsst_seasons) where each is list-of-list-of-URLs."""
     pw: list[list[str]] = []
@@ -120,8 +147,13 @@ def search(query: str) -> list[dict]:
             cover = None
             img = (card or a).find("img") if card else a.find("img")
             if img:
-                src = img.get("data-src") or img.get("src") or ""
-                if src and not src.startswith("data:"):
+                src = (img.get("data-src") or img.get("data-original")
+                       or img.get("src") or "").strip()
+                # Skip inline placeholders and the site's own chrome/logos so a
+                # missing poster falls back to the TMDB resolver rather than a
+                # broken template image.
+                low = src.lower()
+                if src and not low.startswith("data:") and "/templates/" not in low and "noimage" not in low:
                     cover = src if src.startswith("http") else BASE_URL + src
 
             results.append({
@@ -130,7 +162,7 @@ def search(query: str) -> list[dict]:
                 "type": "series",
                 "site": NAME,
                 "cover": cover,
-                "year": None,
+                "year": _extract_year(title),
             })
 
         return results
@@ -148,6 +180,9 @@ def get_links(url: str) -> list[dict]:
         params = parse_qs(parsed.query)
         s_idx = int(params.get("pw_s", ["0"])[0])
         e_idx = int(params.get("pw_e", ["0"])[0])
+        # Movies carry pw_movie=1: every entry in season 0 is a hoster mirror of
+        # the same film, so expose them all instead of just the first.
+        is_movie = params.get("pw_movie", ["0"])[0] in ("1", "true")
 
         base_url = url.split("?")[0]
         resp = requests.get(base_url, impersonate=_IMPERSONATE, timeout=15)
@@ -156,20 +191,31 @@ def get_links(url: str) -> list[dict]:
         pw_seasons, fsst_seasons = _parse_player_arrays(resp.text)
 
         links = []
+        seen: set[str] = set()
+
+        def _add(embed_url: str) -> None:
+            embed_url = embed_url.strip()
+            if not embed_url or embed_url in seen:
+                return
+            domain = urlparse(embed_url).netloc.lstrip("www.")
+            if domain:
+                seen.add(embed_url)
+                links.append({"hoster": domain, "url": embed_url, "language": "de-dub"})
+
+        if is_movie:
+            # All mirrors of the film from both players (season 0).
+            for season in (pw_seasons[:1] + fsst_seasons[:1]):
+                for embed_url in season:
+                    _add(embed_url)
+            return links
 
         # fsst.online / incvideo1.online player (pw.show)
         if pw_seasons and s_idx < len(pw_seasons) and e_idx < len(pw_seasons[s_idx]):
-            embed_url = pw_seasons[s_idx][e_idx].strip()
-            domain = urlparse(embed_url).netloc.lstrip("www.")
-            if domain:
-                links.append({"hoster": domain, "url": embed_url, "language": "de-dub"})
+            _add(pw_seasons[s_idx][e_idx])
 
         # kinoger.p2pplay.pro player (fsst.show)
         if fsst_seasons and s_idx < len(fsst_seasons) and e_idx < len(fsst_seasons[s_idx]):
-            embed_url = fsst_seasons[s_idx][e_idx].strip()
-            domain = urlparse(embed_url).netloc.lstrip("www.")
-            if domain and domain != urlparse(links[0]["url"] if links else "").netloc.lstrip("www."):
-                links.append({"hoster": domain, "url": embed_url, "language": "de-dub"})
+            _add(fsst_seasons[s_idx][e_idx])
 
         return links
     except Exception:
@@ -189,10 +235,29 @@ def get_episodes(series_url: str) -> dict:
         if og_desc:
             description = og_desc.get("content", "").strip()
 
+        og_title = soup.find("meta", property="og:title")
+        page_title = (og_title.get("content", "").strip() if og_title else "") or "Movie"
+
         pw_seasons, _fsst_seasons = _parse_player_arrays(resp.text)
 
         if not pw_seasons:
             return {"episodes": {}, "movies": [], "description": description, "available_languages": ["German Dub"]}
+
+        # A single-season page that isn't tagged as a series is a movie whose
+        # "episodes" are really mirror links — expose it as one movie entry.
+        if not _detect_is_series(resp.text, pw_seasons):
+            base = series_url.split("?")[0]
+            return {
+                "episodes": {},
+                "movies": [{
+                    "movie": 1,
+                    "url": f"{base}?pw_s=0&pw_e=0&pw_movie=1",
+                    "title": page_title,
+                    "local_path": None,
+                }],
+                "description": description,
+                "available_languages": ["German Dub"],
+            }
 
         episodes: dict[str, list] = {}
         for s_idx, season_eps in enumerate(pw_seasons):

@@ -81,15 +81,18 @@ def search(query: str) -> list[dict]:
             if not href.startswith("http"):
                 href = BASE_URL + href
 
-            card = (
+            # Result cards wrap the whole entry in <a class="poster"> with the
+            # title, year and cover inside. Scope to that anchor when present so
+            # we don't pick up a neighbouring card's data via a shared parent.
+            scope = a if a.find(["h2", "h3", "h4", "h5", "li", "img"]) else (
                 a.find_parent("article")
                 or a.find_parent("div", class_=re.compile(r"card|item|news|poster"))
                 or a.parent
             )
 
             title = ""
-            if card:
-                h = card.find(["h2", "h3", "h4", "h5"])
+            if scope:
+                h = scope.find(["h2", "h3", "h4", "h5"])
                 if h:
                     title = h.get_text(strip=True)
             if not title:
@@ -97,11 +100,23 @@ def search(query: str) -> list[dict]:
             if not title:
                 continue
 
+            # Year: poster cards list it as the first <li> of poster__subtitle,
+            # e.g. <ul class="poster__subtitle"><li>2013</li><li>genres…</li></ul>.
+            year = None
+            if scope:
+                for li in scope.find_all("li"):
+                    txt = li.get_text(strip=True)
+                    if re.fullmatch(r"(?:19|20)\d{2}", txt):
+                        year = txt
+                        break
+
             cover = None
-            img = (card or a).find("img") if card else None
+            img = (scope or a).find("img")
             if img:
-                src = img.get("data-src") or img.get("src") or ""
-                if src and not src.startswith("data:"):
+                src = (img.get("data-src") or img.get("data-original")
+                       or img.get("src") or "").strip()
+                low = src.lower()
+                if src and not low.startswith("data:") and "no-img" not in low and "/templates/" not in low:
                     cover = src if src.startswith("http") else BASE_URL + src
 
             media_type = "movie" if "/films/" in href else "series"
@@ -112,7 +127,7 @@ def search(query: str) -> list[dict]:
                 "type": media_type,
                 "site": NAME,
                 "cover": cover,
-                "year": None,
+                "year": year,
             })
 
         return results
