@@ -1269,6 +1269,13 @@ def register_routes(app) -> None:
 
         language = _LANG_LABEL_TO_CODE.get(language_label, language_label) or None
 
+        for i, ep in enumerate(episodes):
+            all_urls = ep.get("all_urls")
+            logger.debug(
+                "api_download ep[%d]: url=%s  all_urls_count=%s  all_urls=%s",
+                i, ep.get("url"), len(all_urls) if all_urls else 0, all_urls,
+            )
+
         prefs = _load_prefs()
         ids = download_manager.enqueue(episodes, anime_title, language, prefs, series_url=series_url, site=site)
         return jsonify({"success": True, "ids": ids})
