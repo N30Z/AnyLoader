@@ -331,13 +331,26 @@ function V3MovieModal({ series, onClose = () => {} }) {
   const m = series || {};
   const langs = m.langs && m.langs.length ? m.langs : ["de-dub", "en-sub"];
   const hosters = m.hosters && m.hosters.length ? m.hosters : ["VOE"];
+  const sources = m.sources && m.sources.length > 1 ? m.sources : null;
 
-  const [lang, setLang]         = React.useState(langs[0]);
-  const [hoster, setHoster]     = React.useState(hosters[0]);
-  const [downloading, setDl]    = React.useState(false);
-  const [isFav, setIsFav]       = React.useState(() => window.favourites?.has(m.title) ?? false);
-  const [playing, setPlaying]   = React.useState(null);
+  const [lang, setLang]               = React.useState(langs[0]);
+  const [hoster, setHoster]           = React.useState(hosters[0]);
+  const [selectedSite, setSelectedSite] = React.useState(sources ? sources[0].site : null);
+  const [downloading, setDl]          = React.useState(false);
+  const [isFav, setIsFav]             = React.useState(() => window.favourites?.has(m.title) ?? false);
+  const [playing, setPlaying]         = React.useState(null);
   const isServerMode = !!window.SERVER_MODE;
+
+  // Build ordered sources: user-selected site first, rest as fallback.
+  const orderedSources = React.useMemo(() => {
+    if (!sources) return m.sources || [];
+    return [
+      ...sources.filter(s => s.site === selectedSite),
+      ...sources.filter(s => s.site !== selectedSite),
+    ];
+  }, [sources, selectedSite, m.sources]);
+
+  const primaryUrl = orderedSources.length ? orderedSources[0].url : (m.url || "");
 
   React.useEffect(() => {
     const handler = () => setIsFav(window.favourites?.has(m.title) ?? false);
@@ -353,8 +366,8 @@ function V3MovieModal({ series, onClose = () => {} }) {
   const onStartDownload = async () => {
     setDl(true);
     try {
-      const ep = { url: m.url || "", title: m.title, kind: "movie" };
-      if (m.sources && m.sources.length > 1) ep.all_urls = m.sources;
+      const ep = { url: primaryUrl, title: m.title, kind: "movie" };
+      if (orderedSources.length > 1) ep.all_urls = orderedSources;
       await window.liveActions.startDownload([ep], m.title, lang);
       onClose();
     } catch (err) {
@@ -402,8 +415,36 @@ function V3MovieModal({ series, onClose = () => {} }) {
           </button>
         </div>
 
-        {/* Body — three pickers */}
+        {/* Body — pickers */}
         <div style={{ padding: "20px 28px 6px", display: "flex", flexDirection: "column", gap: 18 }}>
+
+          {/* Site — only when merged from multiple providers */}
+          {sources && (
+            <div>
+              <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, letterSpacing: "0.1em", textTransform: "uppercase", color: v3.textMute, marginBottom: 8 }}>
+                Site
+              </div>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                {sources.map((s, i) => {
+                  const on = selectedSite === s.site;
+                  return (
+                    <button key={s.site} onClick={() => setSelectedSite(s.site)} style={{
+                      background: on ? v3.text : "transparent",
+                      color: on ? v3.bg : v3.text,
+                      border: `1px solid ${on ? v3.text : v3.borderSoft}`,
+                      padding: "6px 12px", borderRadius: 5,
+                      fontFamily: "'Geist Mono', monospace", fontSize: 11, fontWeight: 600,
+                      letterSpacing: "0.04em", cursor: "pointer",
+                      display: "flex", alignItems: "center", gap: 6,
+                    }}>
+                      {s.site}
+                      {i > 0 && !on && <span style={{ fontSize: 9, opacity: 0.5, textTransform: "uppercase" }}>fallback</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* Language */}
           <div>
@@ -468,7 +509,7 @@ function V3MovieModal({ series, onClose = () => {} }) {
               One file
             </div>
             <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10.5, color: v3.textMute, marginTop: 2 }}>
-              {lang} · via {hoster}
+              {lang} · {selectedSite || m.site || "—"} · via {hoster}
             </div>
           </div>
           <div style={{ flex: 1 }} />
@@ -488,8 +529,8 @@ function V3MovieModal({ series, onClose = () => {} }) {
           }}>
             Cancel
           </button>
-          {isServerMode && m.url && (
-            <button onClick={() => setPlaying({ title: m.title, ep: "—", episode_url: m.url, lang, all_urls: m.sources })} style={{
+          {isServerMode && primaryUrl && (
+            <button onClick={() => setPlaying({ title: m.title, ep: "—", episode_url: primaryUrl, lang, all_urls: orderedSources })} style={{
               background: "transparent", border: `1px solid ${v3.borderSoft}`, color: v3.text,
               padding: "8px 18px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 12.5, fontWeight: 600,
               cursor: "pointer", display: "flex", alignItems: "center", gap: 6,
@@ -587,17 +628,30 @@ function V3MobileMovieSheet({ series, onClose = () => {} }) {
   const m = series || {};
   const langs = m.langs && m.langs.length ? m.langs : ["de-dub", "en-sub"];
   const hosters = m.hosters && m.hosters.length ? m.hosters : ["VOE"];
-  const [lang, setLang]      = React.useState(langs[0]);
-  const [hoster, setHoster]  = React.useState(hosters[0]);
-  const [downloading, setDl] = React.useState(false);
-  const [playing, setPlaying] = React.useState(null);
+  const sources = m.sources && m.sources.length > 1 ? m.sources : null;
+
+  const [lang, setLang]               = React.useState(langs[0]);
+  const [hoster, setHoster]           = React.useState(hosters[0]);
+  const [selectedSite, setSelectedSite] = React.useState(sources ? sources[0].site : null);
+  const [downloading, setDl]          = React.useState(false);
+  const [playing, setPlaying]         = React.useState(null);
   const isServerMode = !!window.SERVER_MODE;
+
+  const orderedSources = React.useMemo(() => {
+    if (!sources) return m.sources || [];
+    return [
+      ...sources.filter(s => s.site === selectedSite),
+      ...sources.filter(s => s.site !== selectedSite),
+    ];
+  }, [sources, selectedSite, m.sources]);
+
+  const primaryUrl = orderedSources.length ? orderedSources[0].url : (m.url || "");
 
   const onStartDownload = async () => {
     setDl(true);
     try {
-      const ep = { url: m.url || "", title: m.title, kind: "movie" };
-      if (m.sources && m.sources.length > 1) ep.all_urls = m.sources;
+      const ep = { url: primaryUrl, title: m.title, kind: "movie" };
+      if (orderedSources.length > 1) ep.all_urls = orderedSources;
       await window.liveActions.startDownload([ep], m.title, lang);
       onClose();
     } catch (err) {
@@ -635,6 +689,33 @@ function V3MobileMovieSheet({ series, onClose = () => {} }) {
         </div>
 
         <div style={{ padding: "16px 20px", display: "flex", flexDirection: "column", gap: 16, flex: 1, overflow: "auto" }}>
+
+          {/* Site — only when merged from multiple providers */}
+          {sources && (
+            <div>
+              <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 9.5, letterSpacing: "0.1em", textTransform: "uppercase", color: v3.textMute, marginBottom: 8 }}>
+                Site
+              </div>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                {sources.map((s, i) => {
+                  const on = selectedSite === s.site;
+                  return (
+                    <button key={s.site} onClick={() => setSelectedSite(s.site)} style={{
+                      background: on ? v3.text : "transparent", color: on ? v3.bg : v3.text,
+                      border: `1px solid ${on ? v3.text : v3.borderSoft}`,
+                      padding: "8px 12px", borderRadius: 5,
+                      fontFamily: "'Geist Mono', monospace", fontSize: 11, fontWeight: 600,
+                      cursor: "pointer", display: "flex", alignItems: "center", gap: 5,
+                    }}>
+                      {s.site}
+                      {i > 0 && !on && <span style={{ fontSize: 9, opacity: 0.5, textTransform: "uppercase" }}>fallback</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <div>
             <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 9.5, letterSpacing: "0.1em", textTransform: "uppercase", color: v3.textMute, marginBottom: 8 }}>
               Language
@@ -679,10 +760,10 @@ function V3MobileMovieSheet({ series, onClose = () => {} }) {
 
         <div style={{ padding: "14px 20px", paddingBottom: "max(14px, env(safe-area-inset-bottom))", borderTop: `1px solid ${v3.borderSoft}`, display: "flex", flexDirection: "column", gap: 8 }}>
           <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10.5, color: v3.textMute, textAlign: "center" }}>
-            {lang} · via {hoster}
+            {lang} · {selectedSite || m.site || "—"} · via {hoster}
           </div>
-          {isServerMode && m.url && (
-            <button onClick={() => setPlaying({ title: m.title, ep: "—", episode_url: m.url, lang, all_urls: m.sources })} style={{
+          {isServerMode && primaryUrl && (
+            <button onClick={() => setPlaying({ title: m.title, ep: "—", episode_url: primaryUrl, lang, all_urls: orderedSources })} style={{
               width: "100%", background: "transparent", border: `1px solid ${v3.borderSoft}`, color: v3.text,
               padding: "14px 22px", borderRadius: 10, fontFamily: "Geist, sans-serif", fontSize: 14, fontWeight: 600,
               cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 8,
