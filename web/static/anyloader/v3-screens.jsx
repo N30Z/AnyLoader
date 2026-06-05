@@ -357,10 +357,13 @@ function V3DownloadModal({ series, onClose = () => {} }) {
     const eps = [];
     seasons.forEach(sea => sea.episodes.forEach(ep => {
       if (!sel[`${sea.n}-${ep.n}`]) return;
+      // Sort all_urls so the preferred site for this kind comes first.
+      const sortedUrls = _sortSourcesByPref(ep.allUrls, ep.movie ? "movie" : kind);
+      const primaryUrl = sortedUrls && sortedUrls.length ? sortedUrls[0].url : ep.url;
       // Movies carry no season/episode — the backend keys off their absence to
       // file them under Movies/ rather than Series/.
-      if (ep.movie) eps.push({ url: ep.url, title: ep.title, movie: true, all_urls: ep.allUrls });
-      else eps.push({ episode: ep.n, season: sea.n, url: ep.url, title: ep.title, all_urls: ep.allUrls });
+      if (ep.movie) eps.push({ url: primaryUrl, title: ep.title, movie: true, all_urls: sortedUrls });
+      else eps.push({ episode: ep.n, season: sea.n, url: primaryUrl, title: ep.title, all_urls: sortedUrls });
     }));
     if (!eps.length) return;
     setDl(true);

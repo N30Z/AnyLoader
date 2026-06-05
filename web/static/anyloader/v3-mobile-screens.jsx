@@ -767,12 +767,15 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
   };
 
   const onStartDownload = async () => {
+    const skind = s.kind || "series";
     const eps = [];
     seasons.forEach(sea => sea.episodes.forEach(ep => {
       if (!sel[`${sea.n}-${ep.n}`]) return;
+      const sortedUrls = _sortSourcesByPref(ep.allUrls, ep.movie ? "movie" : skind);
+      const primaryUrl = sortedUrls && sortedUrls.length ? sortedUrls[0].url : ep.url;
       // Movies carry no season/episode so the backend files them under Movies/.
-      if (ep.movie) eps.push({ url: ep.url, title: ep.title, movie: true, all_urls: ep.allUrls });
-      else eps.push({ episode: ep.n, season: sea.n, url: ep.url, title: ep.title, all_urls: ep.allUrls });
+      if (ep.movie) eps.push({ url: primaryUrl, title: ep.title, movie: true, all_urls: sortedUrls });
+      else eps.push({ episode: ep.n, season: sea.n, url: primaryUrl, title: ep.title, all_urls: sortedUrls });
     }));
     if (!eps.length) return;
     setDl(true);
