@@ -57,6 +57,11 @@ except Exception as e:
 
 VERSION = "1.0.4"
 
+# Cache-busting token for static assets (?v=...). Computed once at import so the
+# browser can cache the ~330 KB of JSX between page loads within a server run;
+# it changes on restart (i.e. per deploy), which is the intended behaviour.
+STATIC_VERSION = f"{VERSION}-{int(time.time())}"
+
 _APP_ROOT = Path(__file__).parent.parent
 DATA_DIR = _APP_ROOT / "data"
 PREFS_FILE = DATA_DIR / "preferences.json"
@@ -1089,7 +1094,7 @@ def register_routes(app) -> None:
         return render_template(
             "anyloader.html",
             preferences=_load_prefs(),
-            static_version=int(time.time()),
+            static_version=STATIC_VERSION,
             server_mode=server_mode,
             current_user=username,
             is_admin=is_admin,

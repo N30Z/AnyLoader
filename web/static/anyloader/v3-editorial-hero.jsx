@@ -18,6 +18,45 @@ const v3 = {
 };
 
 function V3HeroCard({ item, onOpen = () => {}, pick = null }) {
+  const [subscribed, setSubscribed] = React.useState(false);
+  const [subBusy, setSubBusy] = React.useState(false);
+
+  React.useEffect(() => {
+    const subs = window.SUBSCRIPTIONS || [];
+    setSubscribed(subs.some(s =>
+      (item && s.title === item.title) ||
+      (item && item.url && s.series_url === item.url)
+    ));
+  }, [item && item.title, item && item.url]);
+
+  const onSubscribe = async (e) => {
+    e.stopPropagation();
+    if (subBusy || !item) return;
+    setSubBusy(true);
+    try {
+      if (subscribed) {
+        const subs = window.SUBSCRIPTIONS || [];
+        const sub = subs.find(s => s.title === item.title || s.series_url === item.url);
+        if (sub) {
+          await window.api.deleteSubscription(sub.id);
+          window.SUBSCRIPTIONS = subs.filter(s => s.id !== sub.id);
+        }
+        setSubscribed(false);
+      } else {
+        const newSub = await window.api.addSubscription({
+          series_url: item.url || item.series_url || "",
+          title: item.title, site: item.site || "", kind: item.kind || "series",
+        });
+        if (newSub) {
+          window.SUBSCRIPTIONS = window.SUBSCRIPTIONS || [];
+          window.SUBSCRIPTIONS.push({ id: newSub.id, title: item.title, series_url: item.url || "" });
+        }
+        setSubscribed(true);
+      }
+    } catch (err) { console.warn("[hero] subscribe:", err.message); }
+    finally { setSubBusy(false); }
+  };
+
   if (!item) return (
     <div style={{
       position: "relative", height: 340, borderRadius: 10, overflow: "hidden",
@@ -69,12 +108,14 @@ function V3HeroCard({ item, onOpen = () => {}, pick = null }) {
           }}>
             <Icon name="download" size={13} /> Download series
           </button>
-          <button style={{
-            background: "rgba(255,255,255,0.12)", color: "#fff", border: "1px solid rgba(255,255,255,0.25)",
-            padding: "9px 16px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 13, cursor: "pointer",
+          <button onClick={onSubscribe} disabled={subBusy} style={{
+            background: subscribed ? "rgba(255,255,255,0.22)" : "rgba(255,255,255,0.12)",
+            color: "#fff", border: `1px solid ${subscribed ? "rgba(255,255,255,0.5)" : "rgba(255,255,255,0.25)"}`,
+            padding: "9px 16px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 13,
+            cursor: subBusy ? "default" : "pointer", opacity: subBusy ? 0.6 : 1,
             display: "flex", alignItems: "center", gap: 6, backdropFilter: "blur(8px)",
           }}>
-            <Icon name="star" size={13} /> Subscribe
+            <Icon name="star" size={13} /> {subscribed ? "Subscribed" : "Subscribe"}
           </button>
           <div style={{ flex: 1 }}></div>
           {pick?.meta && (
@@ -233,9 +274,6 @@ function V3QueuePill({ onOpenQueue = () => {} }) {
         )}
       </div>
       <div style={{ display: "flex", gap: 4 }}>
-        <button onClick={e => e.stopPropagation()} style={{ background: "transparent", border: "none", color: v3.textDim, width: 30, height: 30, borderRadius: "50%", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
-          <Icon name="pause" size={13} />
-        </button>
         <button onClick={onOpenQueue} style={{ background: v3.text, color: v3.bg, border: "none", padding: "0 14px", height: 30, borderRadius: 999, cursor: "pointer", fontFamily: "Geist, sans-serif", fontSize: 12, fontWeight: 600, display: "flex", alignItems: "center", gap: 5 }}>
           Open queue <Icon name="chevron-up" size={11} />
         </button>
@@ -318,12 +356,16 @@ function V3HomePage({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQueu
   const [queue, setQueue]   = React.useState(window.SAMPLE_QUEUE || []);
   const [subs, setSubs]     = React.useState(window.SUBSCRIPTIONS || []);
   const [viewAll, setViewAll] = React.useState(null);
+  const [version, setVersion] = React.useState(null);
   React.useEffect(() => {
     const id = setInterval(() => {
       setQueue([...(window.SAMPLE_QUEUE || [])]);
       setSubs([...(window.SUBSCRIPTIONS || [])]);
     }, 2000);
     return () => clearInterval(id);
+  }, []);
+  React.useEffect(() => {
+    window.api?.info?.().then(d => { if (d?.version) setVersion(d.version); }).catch(() => {});
   }, []);
 
   return (
@@ -341,7 +383,7 @@ function V3HomePage({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQueu
             AnyLoader
           </span>
           <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, color: v3.textMute, letterSpacing: "0.04em" }}>
-            v0.9
+            {version ? `v${version}` : ""}
           </span>
         </div>
 
