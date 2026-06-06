@@ -1120,7 +1120,7 @@ const CHANGELOG = [
     version: "1.0.4",
     label: "current",
     entries: [
-      "Mobile server-mode: downloads go to user device, not server",
+      "Mobile server-mode: Library tab hidden, downloads go to user device",
       "Multi-source fallback for download-direct and stream-play",
       "Preferred site per kind: kinoger (movie), s.to (series), aniworld (anime)",
       "Site picker in movie modal for merged multi-provider results",

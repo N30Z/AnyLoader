@@ -4,9 +4,10 @@
 
 /* Shared mobile chrome --------------------------------------------- */
 function MobileBottomNav({ active = "home", onNavigate = () => {} }) {
+  const isServerMode = !!window.SERVER_MODE;
   const tabs = [
     { i: "library",  l: "Home",    k: "home"  },
-    { i: "tv",       l: "Library", k: "files" },
+    ...(!isServerMode ? [{ i: "tv", l: "Library", k: "files" }] : []),
     { i: "star",     l: "Subs",    k: "subs"  },
     { i: "settings", l: "Prefs",   k: "prefs" },
   ];
@@ -529,7 +530,7 @@ function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
 
         <MobilePrefGroup label="Changelog">
           {[
-            { version: "1.0.4", label: "current", entries: ["Mobile server mode: downloads to device", "Multi-source fallback for all download paths", "Preferred site: kinoger/s.to/aniworld by kind", "Watch uses preferred site URL"] },
+            { version: "1.0.4", label: "current", entries: ["Mobile server mode: Library hidden, downloads to device", "Multi-source fallback for all download paths", "Preferred site: kinoger/s.to/aniworld by kind", "Watch uses preferred site URL"] },
             { version: "1.0.3", entries: ["Search-result filters functional", "Pre-select preferred language", "Preferred site defaults per content kind", "Site picker for merged providers"] },
             { version: "1.0.2", entries: ["Push notifications (VAPID)", "Per-episode language detection", "Quick-select language buttons", "Cross-site deduplication via TMDB", "Queue refactor & display fixes", "Configurable episode stagger delay"] },
             { version: "1.0.1", entries: ["s.to Cloudflare DDoS-Guard workaround", "Turnstile CAPTCHA improvements", "Play/Stream button fixes", "Kinoger, Megakino, Moflix extractors"] },
