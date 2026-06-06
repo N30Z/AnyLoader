@@ -889,37 +889,36 @@ def register_routes(app) -> None:
             _ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
             is_hls = ".m3u8" in direct_url
             if is_hls:
-                # Stream HLS: fetch the playlist, resolve segments, yield raw TS chunks.
-                # Content-Length is unknown upfront (chunked transfer encoding is fine).
-                filename = f"{filename_stem}.ts"
-                def _hls_segments(m3u8_url: str):
-                    def _fetch(u):
-                        r = requests.get(u, headers={"User-Agent": _ua}, timeout=20)
-                        r.raise_for_status()
-                        return r
-                    def _base(u):
-                        return u.rsplit("/", 1)[0] + "/"
-                    resp = _fetch(m3u8_url)
-                    playlist, base = resp.text, _base(m3u8_url)
-                    # Follow master → variant playlist (pick last = highest bandwidth)
-                    sub = [ln.strip() for ln in playlist.splitlines()
-                           if ln.strip() and not ln.startswith("#") and ".m3u8" in ln]
-                    if sub:
-                        best = sub[-1] if sub[-1].startswith("http") else base + sub[-1]
-                        resp = _fetch(best)
-                        playlist, base = resp.text, _base(best)
-                    segs = [
-                        (ln.strip() if ln.strip().startswith("http") else base + ln.strip())
-                        for ln in playlist.splitlines()
-                        if ln.strip() and not ln.startswith("#")
-                    ]
-                    for seg_url in segs:
-                        yield _fetch(seg_url).content
+                # Remux HLS → fragmented MP4 via ffmpeg piped to stdout.
+                # frag_keyframe+empty_moov allows streaming without seeking.
+                filename = f"{filename_stem}.mp4"
+                import subprocess as _sp
+                ffmpeg_cmd = [
+                    "ffmpeg", "-y",
+                    "-headers", f"User-Agent: {_ua}\r\n",
+                    "-allowed_extensions", "ALL",
+                    "-i", direct_url,
+                    "-c", "copy",
+                    "-movflags", "frag_keyframe+empty_moov",
+                    "-f", "mp4",
+                    "pipe:1",
+                ]
+                def _ffmpeg_stream():
+                    proc = _sp.Popen(ffmpeg_cmd, stdout=_sp.PIPE, stderr=_sp.DEVNULL)
+                    try:
+                        while True:
+                            chunk = proc.stdout.read(65536)
+                            if not chunk:
+                                break
+                            yield chunk
+                    finally:
+                        proc.stdout.close()
+                        proc.wait()
                 resp_headers = {
                     "Content-Disposition": f'attachment; filename="{filename}"',
-                    "Content-Type": "video/MP2T",
+                    "Content-Type": "video/mp4",
                 }
-                return Response(stream_with_context(_hls_segments(direct_url)),
+                return Response(stream_with_context(_ffmpeg_stream()),
                                 headers=resp_headers, status=200)
             else:
                 filename = f"{filename_stem}.mp4"
