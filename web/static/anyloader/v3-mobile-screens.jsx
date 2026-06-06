@@ -910,7 +910,7 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
     if (!url || !window.api?.episodes) return;
     let cancelled = false;
     setEpStatus({ loading: true, error: null });
-    window.api.episodes(url)
+    window.api.episodes(url, s.sources && s.sources.length > 1 ? s.sources : null)
       .then(data => {
         if (cancelled) return;
         if (data?.available_languages?.length) {
