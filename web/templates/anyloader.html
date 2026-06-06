@@ -65,15 +65,16 @@
 </script>
 
 {# JSX modules — load order matters: shared base → API → screens → live wrappers. #}
-<script type="text/babel" src="{{ url_for('static', filename='anyloader/shared.jsx') }}"></script>
-<script type="text/babel" src="{{ url_for('static', filename='anyloader/api.jsx') }}"></script>
-<script type="text/babel" src="{{ url_for('static', filename='anyloader/v3-editorial-hero.jsx') }}"></script>
-<script type="text/babel" src="{{ url_for('static', filename='anyloader/v3-screens.jsx') }}"></script>
-<script type="text/babel" src="{{ url_for('static', filename='anyloader/v3-screens-2.jsx') }}"></script>
-<script type="text/babel" src="{{ url_for('static', filename='anyloader/v-mobile.jsx') }}"></script>
-<script type="text/babel" src="{{ url_for('static', filename='anyloader/v3-mobile-screens.jsx') }}"></script>
-<script type="text/babel" src="{{ url_for('static', filename='anyloader/v3-queue.jsx') }}"></script>
-<script type="text/babel" src="{{ url_for('static', filename='anyloader/v3-live.jsx') }}"></script>
+{# ?v= busts browser cache on every server restart. #}
+<script type="text/babel" src="{{ url_for('static', filename='anyloader/shared.jsx') }}?v={{ static_version }}"></script>
+<script type="text/babel" src="{{ url_for('static', filename='anyloader/api.jsx') }}?v={{ static_version }}"></script>
+<script type="text/babel" src="{{ url_for('static', filename='anyloader/v3-editorial-hero.jsx') }}?v={{ static_version }}"></script>
+<script type="text/babel" src="{{ url_for('static', filename='anyloader/v3-screens.jsx') }}?v={{ static_version }}"></script>
+<script type="text/babel" src="{{ url_for('static', filename='anyloader/v3-screens-2.jsx') }}?v={{ static_version }}"></script>
+<script type="text/babel" src="{{ url_for('static', filename='anyloader/v-mobile.jsx') }}?v={{ static_version }}"></script>
+<script type="text/babel" src="{{ url_for('static', filename='anyloader/v3-mobile-screens.jsx') }}?v={{ static_version }}"></script>
+<script type="text/babel" src="{{ url_for('static', filename='anyloader/v3-queue.jsx') }}?v={{ static_version }}"></script>
+<script type="text/babel" src="{{ url_for('static', filename='anyloader/v3-live.jsx') }}?v={{ static_version }}"></script>
 
 <script type="text/babel" data-presets="react">
 {% raw %}

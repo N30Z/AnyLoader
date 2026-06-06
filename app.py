@@ -47,6 +47,18 @@ class _ColourFormatter(logging.Formatter):
         return super().format(record)
 
 
+def _read_log_level_from_file() -> str:
+    """Read level from data/log_levels.json; returns empty string if unreadable."""
+    try:
+        p = Path("data/log_levels.json")
+        if p.exists():
+            data = json.loads(p.read_text(encoding="utf-8"))
+            return str(data.get("level", "")).upper()
+    except Exception:
+        pass
+    return ""
+
+
 def _setup_logging() -> None:
     handler = logging.StreamHandler()
     handler.setFormatter(_ColourFormatter(
@@ -54,8 +66,8 @@ def _setup_logging() -> None:
         datefmt="%H:%M:%S",
     ))
     root = logging.getLogger()
-    # LOG_LEVEL env var accepts any level name: DEBUG, TMDB, COVER, SEARCH, EXTRACT, INFO, …
-    level_name = os.environ.get("LOG_LEVEL", "DEBUG").upper()
+    # LOG_LEVEL env var takes priority; falls back to data/log_levels.json, then DEBUG
+    level_name = os.environ.get("LOG_LEVEL", "").upper() or _read_log_level_from_file() or "DEBUG"
     level = logging.getLevelName(level_name)
     if not isinstance(level, int):
         level = logging.DEBUG

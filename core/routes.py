@@ -106,10 +106,15 @@ _notifications_lock = threading.Lock()
 
 # ── helpers: preferences ──────────────────────────────────────────────────────
 
+_LANG_CODE_TO_LABEL: dict[str, str] = {v: k for k, v in _LANG_LABEL_TO_CODE.items() if k in ("German Dub", "English Sub", "German Sub")}
+
 def _load_prefs() -> dict:
     try:
         if PREFS_FILE.exists():
-            return {**DEFAULT_PREFS, **json.loads(PREFS_FILE.read_text(encoding="utf-8"))}
+            prefs = {**DEFAULT_PREFS, **json.loads(PREFS_FILE.read_text(encoding="utf-8"))}
+            # Normalize legacy code values (e.g. "de-dub") to display labels
+            prefs["default_language"] = _LANG_CODE_TO_LABEL.get(prefs["default_language"], prefs["default_language"])
+            return prefs
     except Exception:
         pass
     return dict(DEFAULT_PREFS)

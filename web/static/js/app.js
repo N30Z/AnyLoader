@@ -6,6 +6,13 @@ function escapeHtml(text) {
     return div.innerHTML;
 }
 
+// Normalizes stored language codes (legacy) to display labels
+const LANG_CODE_TO_LABEL = {
+    "de-dub": "German Dub",
+    "en-sub": "English Sub",
+    "de-sub": "German Sub",
+};
+
 // Shared language constants (used across multiple scopes)
 const LANGUAGE_FLAGS_GLOBAL = {
     "German Dub": "https://aniworld.to/public/img/german.svg",
@@ -338,7 +345,8 @@ document.addEventListener('DOMContentLoaded', function() {
 
         fetch('/api/providers')
             .then(r => {
-                if (!r.ok) throw new Error(`HTTP ${r.status}`);\n                return r.json();
+                if (!r.ok) throw new Error(`HTTP ${r.status}`);
+                return r.json();
             })
             .then(data => {
                 const providers = (data.providers || []);
@@ -430,6 +438,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
         // Determine which language to select
         let selectedLang = userPreferences.default_language || '';
+        selectedLang = LANG_CODE_TO_LABEL[selectedLang] || selectedLang;
         if (!selectedLang || !availableLanguages.includes(selectedLang)) {
             selectedLang = defaultLanguage && availableLanguages.includes(defaultLanguage) ? defaultLanguage : availableLanguages[0] || '';
         }

@@ -210,7 +210,80 @@ function V3SearchResultCard({ item, onOpen }) {
   );
 }
 
-function V3SearchResults({ query = "frieren", onNavigate = () => {}, onSearch = () => {}, onOpenSeries = () => {}, onOpenQueue = () => {} }) {
+const SORT_OPTIONS = ["Relevance", "A–Z", "Z–A", "Year ↓", "Year ↑"];
+
+function V3SearchResults({ query = "", onNavigate = () => {}, onSearch = () => {}, onOpenSeries = () => {}, onOpenQueue = () => {} }) {
+  const allResults = (typeof window !== "undefined" && Array.isArray(window.SEARCH_RESULTS))
+    ? window.SEARCH_RESULTS : [];
+
+  const [activeType, setActiveType]   = React.useState("All");
+  const [hiddenSites, setHiddenSites] = React.useState(new Set());
+  const [sort, setSort]               = React.useState("Relevance");
+  const [sortOpen, setSortOpen]       = React.useState(false);
+  const [hoveredSort, setHoveredSort] = React.useState(null);
+
+  // Derive unique provider list from real results
+  const availableSites = React.useMemo(() => {
+    const seen = new Set();
+    allResults.forEach(r => {
+      if (r.sources && r.sources.length) r.sources.forEach(s => s.site && seen.add(s.site));
+      else if (r.site) r.site.split(",").forEach(s => seen.add(s.trim()));
+    });
+    return [...seen];
+  }, [allResults.length]);
+
+  // Anything sourced from aniworld.to is anime, regardless of its kind field
+  const isAnime = r => {
+    if (r.kind === "anime") return true;
+    if (r.sources && r.sources.some(s => s.site === "aniworld.to")) return true;
+    if (typeof r.site === "string" && r.site.split(",").map(s => s.trim()).includes("aniworld.to")) return true;
+    return false;
+  };
+
+  // Count by type
+  const typeCounts = React.useMemo(() => {
+    const c = { All: allResults.length, Anime: 0, Series: 0, Movies: 0 };
+    allResults.forEach(r => {
+      if (isAnime(r))          c.Anime++;
+      else if (r.kind === "movie") c.Movies++;
+      else c.Series++;
+    });
+    return c;
+  }, [allResults.length]);
+
+  // Provider result counts
+  const siteCount = React.useCallback(site => allResults.filter(r => {
+    const sites = r.sources ? r.sources.map(s => s.site) : (r.site || "").split(",").map(s => s.trim());
+    return sites.includes(site);
+  }).length, [allResults.length]);
+
+  // Apply type + provider + sort filters
+  const visibleResults = React.useMemo(() => {
+    let out = allResults;
+    if (activeType === "Anime")       out = out.filter(r => isAnime(r));
+    else if (activeType === "Series") out = out.filter(r => !isAnime(r) && r.kind !== "movie");
+    else if (activeType === "Movies") out = out.filter(r => r.kind === "movie");
+    if (hiddenSites.size > 0) {
+      out = out.filter(r => {
+        const sites = r.sources ? r.sources.map(s => s.site) : (r.site || "").split(",").map(s => s.trim());
+        return sites.some(s => !hiddenSites.has(s));
+      });
+    }
+    if (sort === "A–Z")    out = [...out].sort((a, b) => (a.title || "").localeCompare(b.title || ""));
+    if (sort === "Z–A")    out = [...out].sort((a, b) => (b.title || "").localeCompare(a.title || ""));
+    if (sort === "Year ↓") out = [...out].sort((a, b) => (parseInt(b.year) || 0) - (parseInt(a.year) || 0));
+    if (sort === "Year ↑") out = [...out].sort((a, b) => (parseInt(a.year) || 0) - (parseInt(b.year) || 0));
+    return out;
+  }, [allResults.length, activeType, hiddenSites, sort]);
+
+  const toggleSite = site => setHiddenSites(prev => {
+    const next = new Set(prev);
+    if (next.has(site)) next.delete(site); else next.add(site);
+    return next;
+  });
+
+  const providerCount = availableSites.length;
+
   return (
     <div style={{
       width: "100%", height: "100%", background: v3.bg, color: v3.text,
@@ -224,7 +297,7 @@ function V3SearchResults({ query = "frieren", onNavigate = () => {}, onSearch = 
           Results for "{query}"
         </h1>
         <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 11, color: v3.textMute, letterSpacing: "0.04em" }}>
-          {SEARCH_RESULTS.length} matches across 4 providers · 0.42s
+          {allResults.length} match{allResults.length !== 1 ? "es" : ""} across {providerCount} provider{providerCount !== 1 ? "s" : ""}
         </span>
       </div>
 
@@ -233,49 +306,122 @@ function V3SearchResults({ query = "frieren", onNavigate = () => {}, onSearch = 
         display: "flex", alignItems: "center", gap: 24, padding: "20px 56px 16px",
         borderBottom: `1px solid ${v3.borderSoft}`, marginTop: 18, flexShrink: 0,
       }}>
+        {/* Type chips */}
         <div style={{ display: "flex", gap: 4 }}>
-          {[
-            { l: "All",    n: 12, active: true },
-            { l: "Anime",  n: 9 },
-            { l: "Series", n: 2 },
-            { l: "Movies", n: 2 },
-          ].map(c => (
-            <button key={c.l} style={{
-              background: c.active ? v3.text : "transparent",
-              color: c.active ? v3.bg : v3.text,
-              border: "none",
-              padding: "6px 12px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 12.5, fontWeight: 500,
-              display: "flex", alignItems: "center", gap: 6, cursor: "pointer",
-            }}>
-              {c.l} <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, opacity: 0.7 }}>{c.n}</span>
-            </button>
-          ))}
+          {["All", "Anime", "Series", "Movies"].map(type => {
+            const active = activeType === type;
+            return (
+              <button key={type} onClick={() => setActiveType(type)} style={{
+                background: active ? v3.text : "transparent",
+                color: active ? v3.bg : v3.text,
+                border: "none",
+                padding: "6px 12px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 12.5, fontWeight: 500,
+                display: "flex", alignItems: "center", gap: 6, cursor: "pointer",
+                transition: "background 0.15s, color 0.15s",
+              }}>
+                {type}
+                {typeCounts[type] > 0 && (
+                  <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, opacity: 0.7 }}>{typeCounts[type]}</span>
+                )}
+              </button>
+            );
+          })}
         </div>
-        <div style={{ width: 1, height: 18, background: v3.borderSoft }}></div>
+
+        {availableSites.length > 0 && <div style={{ width: 1, height: 18, background: v3.borderSoft }} />}
+
+        {/* Provider chips */}
         <div style={{ display: "flex", gap: 6 }}>
-          {["aniworld.to", "s.to", "movie4k.sx", "filmpalast.to"].map(t => (
-            <button key={t} style={{
-              background: "transparent", border: `1px solid ${v3.borderSoft}`,
-              padding: "5px 11px", borderRadius: 999, fontFamily: "'Geist Mono', monospace", fontSize: 11, color: v3.textDim,
-              cursor: "pointer", letterSpacing: "0.02em",
-            }}>{t}</button>
-          ))}
+          {availableSites.map(site => {
+            const active = !hiddenSites.has(site);
+            return (
+              <button key={site} onClick={() => toggleSite(site)} style={{
+                background: active ? "oklch(0.78 0.16 142 / 0.12)" : "transparent",
+                border: `1px solid ${active ? "oklch(0.78 0.16 142 / 0.55)" : v3.borderSoft}`,
+                padding: "5px 11px", borderRadius: 999,
+                fontFamily: "'Geist Mono', monospace", fontSize: 11,
+                color: active ? v3.text : v3.textMute,
+                cursor: "pointer", letterSpacing: "0.02em",
+                transition: "background 0.15s, border-color 0.15s, color 0.15s",
+                display: "flex", alignItems: "center", gap: 5,
+              }}>
+                {site}
+                <span style={{ opacity: 0.55, fontSize: 10 }}>{siteCount(site)}</span>
+              </button>
+            );
+          })}
         </div>
-        <div style={{ flex: 1 }}></div>
-        <div style={{ display: "flex", gap: 14, fontFamily: "Geist, sans-serif", fontSize: 12, color: v3.textDim }}>
-          <button style={{ background: "none", border: "none", color: v3.textDim, cursor: "pointer", display: "flex", alignItems: "center", gap: 4 }}>
-            Sort: Relevance <Icon name="chevron-down" size={10} />
+
+        <div style={{ flex: 1 }} />
+
+        {/* Sort dropdown — opens on hover */}
+        <div
+          style={{ position: "relative" }}
+          onMouseEnter={() => setSortOpen(true)}
+          onMouseLeave={() => setSortOpen(false)}
+        >
+          <button style={{
+            background: "none", border: "none", color: v3.textDim, cursor: "default",
+            display: "flex", alignItems: "center", gap: 4,
+            fontFamily: "Geist, sans-serif", fontSize: 12, padding: "4px 0",
+          }}>
+            Sort: <span style={{ color: v3.text }}>{sort}</span>
+            <Icon name="chevron-down" size={10} style={{ transition: "transform 0.15s", transform: sortOpen ? "rotate(180deg)" : "none" }} />
           </button>
+
+          {sortOpen && (
+            <div style={{
+              position: "absolute", right: 0, top: "100%",
+              background: v3.bgCard || "oklch(0.18 0.005 270)",
+              border: `1px solid ${v3.border}`,
+              borderRadius: 8, overflow: "hidden",
+              minWidth: 130, zIndex: 50,
+              boxShadow: "0 8px 24px rgba(0,0,0,0.4)",
+            }}>
+              {SORT_OPTIONS.map(opt => {
+                const isActive  = opt === sort;
+                const isHovered = opt === hoveredSort;
+                return (
+                  <button key={opt}
+                    onClick={() => { setSort(opt); setSortOpen(false); }}
+                    onMouseEnter={() => setHoveredSort(opt)}
+                    onMouseLeave={() => setHoveredSort(null)}
+                    style={{
+                      display: "flex", alignItems: "center", justifyContent: "space-between",
+                      width: "100%", textAlign: "left",
+                      background: isHovered ? "oklch(0.22 0.006 270)" : "transparent",
+                      color: isActive ? "oklch(0.78 0.16 142)" : v3.textDim,
+                      fontWeight: isActive ? 500 : 400,
+                      border: "none", padding: "9px 14px",
+                      fontFamily: "Geist, sans-serif", fontSize: 12.5, cursor: "pointer",
+                    }}>
+                    {opt}
+                    {isActive && <Icon name="check" size={11} />}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
 
       {/* Grid */}
       <div style={{ flex: 1, overflow: "auto", padding: "24px 56px 96px" }}>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(6, minmax(0, 1fr))", gap: "24px 18px" }}>
-          {SEARCH_RESULTS.map(it => (
-            <V3SearchResultCard key={it.id} item={it} onOpen={onOpenSeries} />
-          ))}
-        </div>
+        {visibleResults.length > 0 ? (
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(6, minmax(0, 1fr))", gap: "24px 18px" }}>
+            {visibleResults.map(it => (
+              <V3SearchResultCard key={it.id} item={it} onOpen={onOpenSeries} />
+            ))}
+          </div>
+        ) : (
+          <div style={{
+            display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
+            height: "60%", gap: 12, color: v3.textMute,
+          }}>
+            <Icon name="search" size={28} />
+            <span style={{ fontFamily: "Geist, sans-serif", fontSize: 14 }}>No results match the active filters</span>
+          </div>
+        )}
       </div>
 
       <V3QueuePillFloating onClick={onOpenQueue} />
