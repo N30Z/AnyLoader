@@ -77,6 +77,9 @@ function V3Nav({ active = "home", query = "", onNavigate = () => {}, onSearch = 
         <Icon name="bell" size={15} />
         <span style={{ position: "absolute", top: 2, right: 2, width: 6, height: 6, borderRadius: "50%", background: v3.active }}></span>
       </button>
+      <a href="https://discord.gg/5FvATPsPSa" target="_blank" rel="noopener noreferrer" title="Report a bug on Discord" style={{ background: "transparent", border: "none", color: v3.textDim, cursor: "pointer", padding: 6, display: "flex", alignItems: "center", textDecoration: "none" }}>
+        <Icon name="bug" size={15} />
+      </a>
       <button onClick={() => onNavigate("prefs")} style={{ background: "transparent", border: "none", color: v3.textDim, cursor: "pointer", padding: 6 }}>
         <Icon name="settings" size={15} />
       </button>
@@ -522,6 +525,9 @@ function V3DownloadModal({ series, onClose = () => {} }) {
           params.set("season", ep.season ?? ep.n);
           params.set("episode", ep.episode ?? ep.n);
         }
+        if (ep.all_urls && ep.all_urls.length > 1) {
+          params.set("all_urls", JSON.stringify(ep.all_urls));
+        }
         return { href: `/api/download-direct?${params}`, ep };
       });
       // Trigger browser downloads directly — backend proxies with Content-Disposition: attachment.
@@ -847,7 +853,8 @@ function V3DownloadModal({ series, onClose = () => {} }) {
                             title="Watch now"
                             onClick={(e) => {
                               e.preventDefault(); e.stopPropagation();
-                              setPlayItem({ title: s.title, ep: `S${String(season.n).padStart(2,"0")}E${String(ep.n).padStart(2,"0")}`, episode_url: ep.url, lang, all_urls: ep.allUrls });
+                              const _su = _sortSourcesByPref(ep.allUrls, kind);
+                              setPlayItem({ title: s.title, ep: `S${String(season.n).padStart(2,"0")}E${String(ep.n).padStart(2,"0")}`, episode_url: _su && _su.length ? _su[0].url : ep.url, lang, all_urls: _su });
                             }}
                             style={{
                               background: "transparent", border: `1px solid ${v3.borderSoft}`,

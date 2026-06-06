@@ -364,6 +364,12 @@ function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
     autoMobile: true,
   });
   const [checkInterval, setCheckInterval] = React.useState(PREFS.subscriptions?.checkInterval ?? 6);
+  const [appVersion, setAppVersion] = React.useState(null);
+  const [clExpanded, setClExpanded] = React.useState(null);
+
+  React.useEffect(() => {
+    window.api?.info?.().then(d => { if (d?.version) setAppVersion(d.version); }).catch(() => {});
+  }, []);
 
   React.useEffect(() => {
     if (!liveProviders) return;
@@ -507,8 +513,58 @@ function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
         </MobilePrefGroup>
 
         <MobilePrefGroup label="About">
-          <MobilePrefRow label="Version" value="v0.9.4" mono />
+          <MobilePrefRow label="Version" value={appVersion ? `v${appVersion}` : "v1.0.3"} mono />
           <MobilePrefRow label="Modules" value={`${providers.length} sites · ${liveProviders ? "live" : "—"}`} mono />
+          <div style={{ borderTop: `1px solid ${v3.borderSoft}`, padding: "13px 14px" }}>
+            <a href="https://discord.gg/5FvATPsPSa" target="_blank" rel="noopener noreferrer"
+              style={{ display: "flex", alignItems: "center", justifyContent: "space-between", textDecoration: "none" }}>
+              <span style={{ fontFamily: "Geist, sans-serif", fontSize: 13, color: v3.text }}>Bug reports</span>
+              <span style={{ display: "flex", alignItems: "center", gap: 5, fontFamily: "'Geist Mono', monospace", fontSize: 11, color: v3.textDim }}>
+                <Icon name="bug" size={11} />
+                discord.gg/5FvATPsPSa ↗
+              </span>
+            </a>
+          </div>
+        </MobilePrefGroup>
+
+        <MobilePrefGroup label="Changelog">
+          {[
+            { version: "1.0.3", label: "current", entries: ["Search-result filters functional", "Pre-select preferred language in download modals", "Preferred site defaults per content kind", "Site picker for merged providers"] },
+            { version: "1.0.2", entries: ["Push notifications (VAPID)", "Per-episode language detection", "Quick-select language buttons", "Cross-site deduplication via TMDB", "Queue refactor & display fixes", "Configurable episode stagger delay"] },
+            { version: "1.0.1", entries: ["s.to Cloudflare DDoS-Guard workaround", "Turnstile CAPTCHA improvements", "Play/Stream button fixes", "Kinoger, Megakino, Moflix extractors"] },
+            { version: "1.0.0", label: "public release", entries: ["Server mode (--serv) with multi-user auth", "Per-user data isolation", "Proxy downloads & HLS stream support"] },
+          ].map(({ version: v, label, entries }) => {
+            const isOpen = clExpanded === v;
+            return (
+              <div key={v} style={{ borderTop: `1px solid ${v3.borderSoft}` }}>
+                <div
+                  onClick={() => setClExpanded(isOpen ? null : v)}
+                  style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "13px 14px", cursor: "pointer" }}
+                >
+                  <span style={{ display: "flex", alignItems: "center", gap: 7 }}>
+                    <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 12, color: v3.text }}>v{v}</span>
+                    {label && (
+                      <span style={{
+                        fontFamily: "'Geist Mono', monospace", fontSize: 9, color: v3.active,
+                        textTransform: "uppercase", letterSpacing: "0.08em",
+                        border: `1px solid ${v3.active}60`, borderRadius: 3, padding: "1px 4px",
+                      }}>{label}</span>
+                    )}
+                  </span>
+                  <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, color: v3.textMute }}>{isOpen ? "▲" : "▼"}</span>
+                </div>
+                {isOpen && (
+                  <ul style={{ margin: 0, padding: "0 14px 12px", listStyle: "none" }}>
+                    {entries.map((e, i) => (
+                      <li key={i} style={{ display: "flex", gap: 7, padding: "3px 0", fontFamily: "Geist, sans-serif", fontSize: 12, color: v3.textDim }}>
+                        <span style={{ color: v3.textMute, flexShrink: 0 }}>—</span>{e}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            );
+          })}
         </MobilePrefGroup>
       </div>
 
@@ -1065,7 +1121,8 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
                       title="Watch now"
                       onClick={(e) => {
                         e.preventDefault(); e.stopPropagation();
-                        setPlayItem({ title: s.title, ep: `S${String(season.n).padStart(2,"0")}E${String(ep.n).padStart(2,"0")}`, episode_url: ep.url, lang, all_urls: ep.allUrls });
+                        const _su = _sortSourcesByPref(ep.allUrls, ep.movie ? "movie" : (s.kind || "series"));
+                        setPlayItem({ title: s.title, ep: `S${String(season.n).padStart(2,"0")}E${String(ep.n).padStart(2,"0")}`, episode_url: _su && _su.length ? _su[0].url : ep.url, lang, all_urls: _su });
                       }}
                       style={{
                         background: "transparent", border: `1px solid ${v3.borderSoft}`,

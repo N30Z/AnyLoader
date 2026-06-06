@@ -55,7 +55,7 @@ except Exception as e:
 
 # ── constants ─────────────────────────────────────────────────────────────────
 
-VERSION = "1.0.0"
+VERSION = "1.0.3"
 
 _APP_ROOT = Path(__file__).parent.parent
 DATA_DIR = _APP_ROOT / "data"
@@ -796,11 +796,43 @@ def register_routes(app) -> None:
             return "Missing url parameter", 400
         language = _LANG_LABEL_TO_CODE.get(language_label, language_label) or None
         username = session.get("username")
+
+        # all_urls is JSON-encoded so it survives in a query param.
+        import json as _json
         try:
-            mod = get_site_module_for_url(episode_url)
-            if not mod or not hasattr(mod, "get_links"):
-                return "No site module for this URL", 404
-            links = mod.get_links(episode_url) or []
+            all_url_entries = _json.loads(request.args.get("all_urls", "[]") or "[]")
+        except Exception:
+            all_url_entries = []
+
+        # Build ordered source list: primary first, then extras (deduped).
+        seen_su: set[str] = {episode_url}
+        source_urls: list[str] = [episode_url]
+        for entry in all_url_entries:
+            u = (entry.get("url") or entry) if isinstance(entry, dict) else entry
+            if u and u not in seen_su:
+                seen_su.add(u)
+                source_urls.append(u)
+
+        try:
+            links: list[dict] = []
+            seen_hoster_urls: set[str] = set()
+            for src_url in source_urls:
+                mod = get_site_module_for_url(src_url)
+                if not mod or not hasattr(mod, "get_links"):
+                    logger.debug("download-direct: no site module for %s", src_url)
+                    continue
+                try:
+                    src_links = mod.get_links(src_url) or []
+                    logger.debug("download-direct: get_links(%s) → %d link(s)", src_url, len(src_links))
+                    for link in src_links:
+                        hoster_url = link.get("url", "")
+                        if hoster_url and hoster_url not in seen_hoster_urls:
+                            seen_hoster_urls.add(hoster_url)
+                            link["_episode_url"] = src_url
+                            links.append(link)
+                except Exception as exc:
+                    logger.debug("download-direct: get_links failed for %s: %s", src_url, exc)
+
             if not links:
                 return "No hoster links found", 404
             if language:
@@ -818,7 +850,7 @@ def register_routes(app) -> None:
                         hoster_url = _sto_resolve(
                             hoster_url,
                             session=_s_to_mod._session,
-                            episode_url=episode_url,
+                            episode_url=link.get("_episode_url") or episode_url,
                         )
                     except Exception as exc:
                         logger.debug("s.to resolve_link failed: %s", exc)
