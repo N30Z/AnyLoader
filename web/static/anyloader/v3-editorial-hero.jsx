@@ -382,6 +382,9 @@ function V3HomePage({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQueu
           <Icon name="bell" size={15} />
           <span style={{ position: "absolute", top: 2, right: 2, width: 6, height: 6, borderRadius: "50%", background: v3.active }}></span>
         </button>
+        <a href="https://discord.gg/5FvATPsPSa" target="_blank" rel="noopener noreferrer" title="Report a bug on Discord" style={{ background: "transparent", border: "none", color: v3.textDim, cursor: "pointer", padding: 6, display: "flex", alignItems: "center", textDecoration: "none" }}>
+          <Icon name="bug" size={15} />
+        </a>
         <button onClick={() => onNavigate("prefs")} style={{ background: "transparent", border: "none", color: v3.textDim, cursor: "pointer", padding: 6 }}>
           <Icon name="settings" size={15} />
         </button>

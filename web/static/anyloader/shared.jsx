@@ -74,6 +74,7 @@ const Icon = ({ name, size = 16, style = {} }) => {
     case "bookmark":      return <svg {...props}><path d="M5 5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16l-7-3.5L5 21z" /></svg>;
     case "bookmark-fill": return <svg {...props}><path d="M5 5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16l-7-3.5L5 21z" fill="currentColor" stroke="none" /></svg>;
     case "trash":         return <svg {...props}><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6" /></svg>;
+    case "bug":           return <svg {...props}><path d="M8 2l1.5 2M16 2l-1.5 2M9 8a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0V8z" /><path d="M12 8V2M6 10H3M21 10h-3M6 14H3M21 14h-3M8 19l-2 2M16 19l2 2" /></svg>;
     default: return null;
   }
 };
