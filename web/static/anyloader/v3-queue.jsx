@@ -390,6 +390,19 @@ function V3MovieModal({ series, onClose = () => {} }) {
 
   const onStartDownload = async () => {
     setDl(true);
+    if (isServerMode) {
+      const params = new URLSearchParams({ url: primaryUrl, lang, title: m.title });
+      if (orderedSources.length > 1) params.set("all_urls", JSON.stringify(orderedSources));
+      const a = document.createElement("a");
+      a.href = `/api/download-direct?${params}`;
+      a.download = "";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setDl(false);
+      onClose();
+      return;
+    }
     try {
       const ep = { url: primaryUrl, title: m.title, kind: "movie" };
       if (orderedSources.length > 1) ep.all_urls = orderedSources;
@@ -677,6 +690,19 @@ function V3MobileMovieSheet({ series, onClose = () => {} }) {
 
   const onStartDownload = async () => {
     setDl(true);
+    if (isServerMode) {
+      const params = new URLSearchParams({ url: primaryUrl, lang, title: m.title });
+      if (orderedSources.length > 1) params.set("all_urls", JSON.stringify(orderedSources));
+      const a = document.createElement("a");
+      a.href = `/api/download-direct?${params}`;
+      a.download = "";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setDl(false);
+      onClose();
+      return;
+    }
     try {
       const ep = { url: primaryUrl, title: m.title, kind: "movie" };
       if (orderedSources.length > 1) ep.all_urls = orderedSources;

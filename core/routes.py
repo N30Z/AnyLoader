@@ -55,7 +55,7 @@ except Exception as e:
 
 # ── constants ─────────────────────────────────────────────────────────────────
 
-VERSION = "1.0.3"
+VERSION = "1.0.4"
 
 _APP_ROOT = Path(__file__).parent.parent
 DATA_DIR = _APP_ROOT / "data"

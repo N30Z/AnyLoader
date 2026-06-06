@@ -1115,19 +1115,140 @@ function V3PrefAppearance() {
   );
 }
 
+const CHANGELOG = [
+  {
+    version: "1.0.4",
+    label: "current",
+    entries: [
+      "Mobile server-mode: downloads go to user device, not server",
+      "Multi-source fallback for download-direct and stream-play",
+      "Preferred site per kind: kinoger (movie), s.to (series), aniworld (anime)",
+      "Site picker in movie modal for merged multi-provider results",
+      "Watch button uses preferred site URL for streaming",
+    ],
+  },
+  {
+    version: "1.0.3",
+    entries: [
+      "Search-result filters are now functional",
+      "Pre-select preferred language in download modals",
+      "Preferred site defaults per content kind",
+      "Site picker in movie modal when multiple providers are merged",
+    ],
+  },
+  {
+    version: "1.0.2",
+    entries: [
+      "Push notifications (VAPID) for subscription events",
+      "Per-episode language detection and filtering",
+      "Quick-select language buttons in download modal",
+      "Cross-site search deduplication via TMDB identity",
+      "Queue refactor — unified Live wrappers, display fixes",
+      "Mobile subscription interactions and cover fixes",
+      "Configurable episode stagger delay",
+    ],
+  },
+  {
+    version: "1.0.1",
+    entries: [
+      "s.to Cloudflare DDoS-Guard workaround via Camoufox",
+      "Turnstile CAPTCHA handling improvements",
+      "Play/Stream button fixes",
+      "Kinoger, Megakino, Moflix extractor improvements",
+      "Cross-site duplicate merge by TMDB identity",
+    ],
+  },
+  {
+    version: "1.0.0",
+    label: "initial public release",
+    entries: [
+      "Server mode (--serv) with multi-user authentication",
+      "Per-user data isolation",
+      "Direct proxy downloads for server mode",
+      "HLS stream proxy support",
+    ],
+  },
+];
+
 function V3PrefAbout() {
+  const [version, setVersion] = React.useState(null);
+  const [modules, setModules] = React.useState(null);
+  const [expanded, setExpanded] = React.useState(null);
+
+  React.useEffect(() => {
+    window.api?.info?.().then(d => {
+      if (d?.version) setVersion(d.version);
+    }).catch(() => {});
+    window.api?.providers?.().then(p => {
+      if (Array.isArray(p)) setModules(p.length);
+    }).catch(() => {});
+  }, []);
+
   return (
     <div>
       <SectionHeader title="About" />
       <PrefRow label="Version">
-        <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 12, color: v3.text }}>AnyLoader v0.9.4</span>
+        <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 12, color: v3.text }}>
+          AnyLoader {version ? `v${version}` : "v1.0.3"}
+        </span>
       </PrefRow>
       <PrefRow label="Modules loaded">
-        <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 12, color: v3.text }}>4 sites · 11 extractors</span>
+        <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 12, color: v3.text }}>
+          {modules != null ? `${modules} sites` : "4 sites"} · 11 extractors
+        </span>
       </PrefRow>
-      <PrefRow label="Repository">
-        <a href="#" style={{ fontFamily: "'Geist Mono', monospace", fontSize: 12, color: v3.textDim }}>github.com/N30Z/AnyLoader ↗</a>
+      <PrefRow label="Bug reports">
+        <a href="https://discord.gg/5FvATPsPSa" target="_blank" rel="noopener noreferrer" style={{ fontFamily: "'Geist Mono', monospace", fontSize: 12, color: v3.textDim, display: "flex", alignItems: "center", gap: 5, textDecoration: "none" }}>
+          <Icon name="bug" size={12} />
+          discord.gg/5FvATPsPSa ↗
+        </a>
       </PrefRow>
+
+      <SectionHeader title="Changelog" />
+      <div style={{ paddingBottom: 8 }}>
+        {CHANGELOG.map(({ version: v, label, entries }) => {
+          const isOpen = expanded === v;
+          return (
+            <div key={v} style={{ borderBottom: `1px solid ${v3.borderSoft}40` }}>
+              <button
+                onClick={() => setExpanded(isOpen ? null : v)}
+                style={{
+                  width: "100%", display: "flex", alignItems: "center", justifyContent: "space-between",
+                  background: "transparent", border: "none", cursor: "pointer",
+                  padding: "10px 0", color: v3.text,
+                }}
+              >
+                <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 12, color: v3.text }}>v{v}</span>
+                  {label && (
+                    <span style={{
+                      fontFamily: "'Geist Mono', monospace", fontSize: 9.5, color: v3.active,
+                      textTransform: "uppercase", letterSpacing: "0.08em",
+                      border: `1px solid ${v3.active}60`, borderRadius: 4, padding: "1px 5px",
+                    }}>{label}</span>
+                  )}
+                </span>
+                <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 11, color: v3.textMute, userSelect: "none" }}>
+                  {isOpen ? "▲" : "▼"}
+                </span>
+              </button>
+              {isOpen && (
+                <ul style={{ margin: "0 0 10px 0", padding: "0 0 0 4px", listStyle: "none" }}>
+                  {entries.map((e, i) => (
+                    <li key={i} style={{
+                      display: "flex", alignItems: "flex-start", gap: 8,
+                      padding: "3px 0", fontFamily: "Geist, sans-serif", fontSize: 12, color: v3.textDim,
+                    }}>
+                      <span style={{ color: v3.textMute, fontSize: 10, marginTop: 2, flexShrink: 0 }}>—</span>
+                      {e}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }

@@ -529,7 +529,8 @@ function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
 
         <MobilePrefGroup label="Changelog">
           {[
-            { version: "1.0.3", label: "current", entries: ["Search-result filters functional", "Pre-select preferred language in download modals", "Preferred site defaults per content kind", "Site picker for merged providers"] },
+            { version: "1.0.4", label: "current", entries: ["Mobile server mode: downloads to device", "Multi-source fallback for all download paths", "Preferred site: kinoger/s.to/aniworld by kind", "Watch uses preferred site URL"] },
+            { version: "1.0.3", entries: ["Search-result filters functional", "Pre-select preferred language", "Preferred site defaults per content kind", "Site picker for merged providers"] },
             { version: "1.0.2", entries: ["Push notifications (VAPID)", "Per-episode language detection", "Quick-select language buttons", "Cross-site deduplication via TMDB", "Queue refactor & display fixes", "Configurable episode stagger delay"] },
             { version: "1.0.1", entries: ["s.to Cloudflare DDoS-Guard workaround", "Turnstile CAPTCHA improvements", "Play/Stream button fixes", "Kinoger, Megakino, Moflix extractors"] },
             { version: "1.0.0", label: "public release", entries: ["Server mode (--serv) with multi-user auth", "Per-user data isolation", "Proxy downloads & HLS stream support"] },
@@ -835,6 +836,39 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
     }));
     if (!eps.length) return;
     setDl(true);
+
+    if (isServerMode) {
+      const seriesUrl = s.url || s.series_url || "";
+      const links = eps.map(ep => {
+        const params = new URLSearchParams({ url: ep.url, lang, title: s.title, series_url: seriesUrl });
+        if (!ep.movie) {
+          params.set("season", ep.season ?? ep.n);
+          params.set("episode", ep.episode ?? ep.n);
+        }
+        if (ep.all_urls && ep.all_urls.length > 1) {
+          params.set("all_urls", JSON.stringify(ep.all_urls));
+        }
+        return `/api/download-direct?${params}`;
+      });
+      // Mobile: open each download in a new tab so the browser saves it to the device.
+      // 5+ episodes: stagger to avoid browser throttling.
+      const stagger = links.length >= 5 ? 5000 : 400;
+      (async () => {
+        for (let i = 0; i < links.length; i++) {
+          if (i > 0) await new Promise(r => setTimeout(r, stagger));
+          const a = document.createElement("a");
+          a.href = links[i];
+          a.download = "";
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+        }
+      })();
+      setDl(false);
+      onClose();
+      return;
+    }
+
     try {
       await window.liveActions.startDownload(eps, s.title, lang, s.url || s.series_url || "", s.site || "");
       onClose();
