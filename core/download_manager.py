@@ -642,8 +642,15 @@ def _parse_eta(s: str) -> int:
 
 
 def _download_m3u8(download_id: str, url: str, dest: Path, preferences: dict) -> None:
-    """Download an HLS stream: yt-dlp → ffmpeg → pure-Python segments."""
+    """Download an HLS stream: yt-dlp → ffmpeg → pure-Python segments.
+
+    The fallbacks cover transient yt-dlp failures (e.g. a CDN 5xx on the
+    playlist fetch), not just a missing yt-dlp binary — so a momentary
+    Bad Gateway no longer aborts the whole download.
+    """
     if _try_ytdlp(download_id, url, dest, preferences):
+        return
+    if _is_cancelled(download_id):
         return
     try:
         _download_m3u8_ffmpeg(download_id, url, dest)
@@ -654,7 +661,9 @@ def _download_m3u8(download_id: str, url: str, dest: Path, preferences: dict) ->
 def _try_ytdlp(download_id: str, url: str, dest: Path, preferences: dict) -> bool:
     """
     Attempt download with yt-dlp.
-    Returns True if yt-dlp was found and ran (success or error), False if not installed.
+    Returns True only if yt-dlp produced the file (or the job was cancelled).
+    Returns False if yt-dlp is not installed OR ran but failed, so the caller
+    can fall back to ffmpeg / the next source.
     --concurrent-fragments matches the chunks preference for parallel segment fetching.
     """
     chunks = max(1, int(preferences.get("chunks", 10)))
@@ -665,6 +674,12 @@ def _try_ytdlp(download_id: str, url: str, dest: Path, preferences: dict) -> boo
         "--newline",
         "--no-warnings",
         "--concurrent-fragments", str(chunks),
+        # Survive transient CDN hiccups (e.g. HTTP 502 on the playlist/fragments)
+        # instead of failing the whole download on the first error.
+        "--retries", "5",
+        "--fragment-retries", "10",
+        "--extractor-retries", "3",
+        "--retry-sleep", "3",
         "-o", out_tmpl,
         url,
     ]
@@ -720,14 +735,14 @@ def _try_ytdlp(download_id: str, url: str, dest: Path, preferences: dict) -> boo
                 "yt-dlp failed for %s (exit code %s) on %s\n%s",
                 download_id[:8], proc.returncode, url, tail or "(no output captured)",
             )
-            detail = f": {output_tail[-1]}" if output_tail else ""
-            _set(download_id, status="error",
-                 error=f"yt-dlp exited with code {proc.returncode}{detail}")
+            # Don't set status=error here — returning False lets the caller fall
+            # back to ffmpeg / the segment downloader / the next hoster, which is
+            # the real failure path. That fallback reports the final error.
     finally:
         if not ytdlp_completed:
             for f in dest.parent.glob(dest.stem + ".*"):
                 _safe_unlink(f)
-    return True
+    return ytdlp_completed
 
 
 def _download_m3u8_ffmpeg(download_id: str, url: str, dest: Path) -> None:
