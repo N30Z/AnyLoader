@@ -78,17 +78,31 @@ library.
 
 ### `users.json` (server mode)
 
-Only used when the app runs with `--serv`. There is **no auto-seeded admin**, so
-to bootstrap the first account create this file by hand. `password_hash` must be
-a Werkzeug hash — the examples use `REPLACE_ME_WITH_A_REAL_HASH` as a clearly
-invalid placeholder. Generate a real one:
+Only used when the app runs with `--serv`. There is **no auto-seeded admin**.
+The easiest way to bootstrap the first account — or reset a forgotten
+password — is the built-in CLI:
+
+```bash
+# create/reset the 'admin' account (prompts for the password, no echo)
+python app.py set-password
+
+# or name the account / pass the password inline / set the admin flag
+python app.py set-password alice --no-admin
+python app.py set-password admin -p 'your-password' --admin
+```
+
+It creates the account (new accounts are admins by default) or updates the
+password of an existing one, hashing it correctly and creating the per-user
+directory. After the first admin exists, additional users are also manageable
+through the in-app admin UI / `/api/admin/users`.
+
+If you prefer to edit this file by hand, `password_hash` must be a Werkzeug
+hash — the examples use `REPLACE_ME_WITH_A_REAL_HASH` as a clearly invalid
+placeholder. Generate a real one with:
 
 ```bash
 python -c "from werkzeug.security import generate_password_hash; print(generate_password_hash('your-password'))"
 ```
-
-Paste the output as `password_hash`. After the first admin exists, additional
-users are best managed through the in-app admin UI / `/api/admin/users`.
 
 ### `vapid_keys.json` & `push_subscriptions.json`
 
