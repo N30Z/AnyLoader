@@ -55,7 +55,7 @@ except Exception as e:
 
 # ── constants ─────────────────────────────────────────────────────────────────
 
-VERSION = "1.0.4"
+VERSION = "1.0.5"
 
 # Cache-busting token for static assets (?v=...). Computed once at import so the
 # browser can cache the ~330 KB of JSX between page loads within a server run;

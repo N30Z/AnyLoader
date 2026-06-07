@@ -30,6 +30,9 @@
 - [X] `extractors/doodstream.py` — doodstream.com
 - [X] `extractors/streamtape.py` — streamtape.com
 - [X] `extractors/vidoza.py` — vidoza.net
+- [X] `extractors/vidhide.py` — VidHide family (filelions, dhtpre, vidhideplus, moflix-stream.click, …)
+- [X] `extractors/mixdrop.py` — mixdrop.co + 10 mirror domains
+- [X] `extractors/streamruby.py` — streamruby.com + stmruby/rubystm/rubyvid/moflix-stream.fans
 - [ ] Check `data/unknown_providers.json` after first real searches to find additional hosters
 
 ## Polish

@@ -1124,8 +1124,16 @@ function V3PrefAppearance() {
 
 const CHANGELOG = [
   {
-    version: "1.0.4",
+    version: "1.0.5",
     label: "current",
+    entries: [
+      "New extractor: MixDrop (mixdrop.co + 10 mirror domains)",
+      "New extractor: StreamRuby, incl. moflix-stream.fans mirror",
+      "VidHide extractor generalized to cover filelions, dhtpre and more",
+    ],
+  },
+  {
+    version: "1.0.4",
     entries: [
       "Mobile server-mode: Library tab hidden, downloads go to user device",
       "Multi-source fallback for download-direct and stream-play",
