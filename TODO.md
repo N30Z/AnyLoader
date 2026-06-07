@@ -23,6 +23,8 @@
 - [X] `sites/sto.py` — s.to (series)
 - [X] `sites/movie4k.py` — movie4k.sx (movies)
 - [X] `sites/filmpalast.py` — filmpalast.to
+- [X] `sites/einschalten.py` — einschalten.in (German movies)
+- [X] `sites/hdfilme.py` — hdfilme.win (German movies & series)
 
 ## Extractor modules
 

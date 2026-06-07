@@ -1124,8 +1124,15 @@ function V3PrefAppearance() {
 
 const CHANGELOG = [
   {
-    version: "1.0.5",
+    version: "1.1.0",
     label: "current",
+    entries: [
+      "New site: einschalten.in (German movies)",
+      "New site: hdfilme.win (German movies & series)",
+    ],
+  },
+  {
+    version: "1.0.5",
     entries: [
       "New extractor: MixDrop (mixdrop.co + 10 mirror domains)",
       "New extractor: StreamRuby, incl. moflix-stream.fans mirror",
