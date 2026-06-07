@@ -1,0 +1,17 @@
+[
+  {
+    "id": 1,
+    "series_url": "https://aniworld.to/anime/stream/one-piece",
+    "title": "One Piece",
+    "cover": "https://image.tmdb.org/t/p/w500/cMD9Ygz11zjJzAovURpO75Qg7rT.jpg",
+    "site": "aniworld",
+    "language": "German Sub",
+    "notify": true,
+    "auto_download": false,
+    "last_episode_count": 1100,
+    "auto_downloaded_keys": [],
+    "pending_lang_keys": {},
+    "last_checked": "2026-06-07T08:30:00",
+    "created_at": "2026-06-03T11:00:00"
+  }
+]

@@ -1,0 +1,13 @@
+{
+  "theme": "dark",
+  "accent_color": "purple",
+  "custom_accent_hex": "",
+  "download_dir": "/home/youruser/Downloads/AnyLoader",
+  "default_language": "German Dub",
+  "preferred_hoster": "VOE",
+  "chunks": 10,
+  "stagger_delay": 1,
+  "animations_enabled": true,
+  "plex_enabled": false,
+  "plex_token": ""
+}

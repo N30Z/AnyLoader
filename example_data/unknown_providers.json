@@ -1,0 +1,16 @@
+{
+  "examplehoster.com": {
+    "count": 3,
+    "links": [
+      "https://examplehoster.com/embed/abc123",
+      "https://examplehoster.com/embed/def456",
+      "https://examplehoster.com/e/ghi789"
+    ]
+  },
+  "anotherhoster.net": {
+    "count": 1,
+    "links": [
+      "https://anotherhoster.net/v/xyz000"
+    ]
+  }
+}

@@ -1,0 +1,5 @@
+{
+  "_comment": "AUTO-GENERATED at first run by core/push.py — you normally do NOT create this by hand. The values below are placeholders showing the shape only; they are NOT valid keys. If copied into data/, the app will detect the invalid PEM and regenerate a real keypair automatically.",
+  "private_pem": "-----BEGIN PRIVATE KEY-----\nPLACEHOLDER_NOT_A_REAL_KEY\n-----END PRIVATE KEY-----\n",
+  "public_b64url": "BPlaceholderPublicKeyBase64UrlEncoded_NotARealKey"
+}
