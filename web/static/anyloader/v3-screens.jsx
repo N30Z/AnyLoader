@@ -439,7 +439,7 @@ function V3DownloadModal({ series, onClose = () => {} }) {
   const s = series || SEARCH_RESULTS[0] || {};
   // Defensive defaults — items from home rows / subscriptions don't always
   // carry every field the modal expects.
-  const langs   = s.langs && s.langs.length     ? s.langs   : ["de-dub", "en-sub", "de-sub"];
+  const langs   = _sortLangsPreferred(s.langs && s.langs.length ? s.langs : ["de-dub", "en-sub", "de-sub"]);
   const hosters = s.hosters && s.hosters.length ? s.hosters : ["VOE", "Vidoza"];
   const site    = s.site || "—";
   const year    = s.year || "—";
@@ -447,7 +447,7 @@ function V3DownloadModal({ series, onClose = () => {} }) {
   const match   = s.match ?? 1;
 
   const [availLangs, setAvailLangs] = React.useState(langs);
-  const [lang, setLang]           = React.useState(langs.includes(PREFS.downloads.defaultLang) ? PREFS.downloads.defaultLang : langs[0]);
+  const [lang, setLang]           = React.useState(_matchLang(PREFS.downloads.defaultLang, langs));
   const [sel, setSel]             = React.useState({});
   const [openSeasons, setOpenSeasons] = React.useState({ 1: true, 2: true });
   const [downloading, setDl]      = React.useState(false);
@@ -571,8 +571,9 @@ function V3DownloadModal({ series, onClose = () => {} }) {
         if (cancelled) return;
         // Normalise the backend's shape into [{n, year, episodes:[{n,title,runtime,…}]}]
         if (data?.available_languages?.length) {
-          setAvailLangs(data.available_languages);
-          setLang(l => data.available_languages.includes(l) ? l : data.available_languages[0]);
+          const sorted = _sortLangsPreferred(data.available_languages);
+          setAvailLangs(sorted);
+          setLang(() => _matchLang(PREFS.downloads.defaultLang, sorted));
         }
         let parsed = [];
         const _mapEp = ep => ({

@@ -18,7 +18,7 @@ const PREFS = {
 /* ---------------------------------------------------------------- */
 /* Library helpers                                                  */
 /* ---------------------------------------------------------------- */
-function LibrarySeriesHeader({ series, episodes, onOpenSeries }) {
+function LibrarySeriesHeader({ series, episodes, onOpenSeries, onPlay: onPlayEp }) {
   const [subscribed, setSubscribed] = React.useState(false);
   const [subBusy, setSubBusy] = React.useState(false);
 
@@ -51,7 +51,8 @@ function LibrarySeriesHeader({ series, episodes, onOpenSeries }) {
 
   const onPlay = () => {
     const first = episodes.find(e => !e.watched) || episodes[0];
-    if (first?.path) window.open(window.api.streamUrl(first.path), "_blank");
+    if (first?.path && onPlayEp) onPlayEp(first);
+    else if (first?.path) window.open(window.api.streamUrl(first.path), "_blank");
   };
 
   return (
@@ -106,11 +107,12 @@ function LibrarySeriesHeader({ series, episodes, onOpenSeries }) {
   );
 }
 
-function EpisodeRow({ ep, onDelete }) {
+function EpisodeRow({ ep, onDelete, onPlay: onPlayEp }) {
   const [deleting, setDeleting] = React.useState(false);
 
   const onPlay = () => {
-    if (ep.path) window.open(window.api.streamUrl(ep.path), "_blank");
+    if (ep.path && onPlayEp) onPlayEp(ep);
+    else if (ep.path) window.open(window.api.streamUrl(ep.path), "_blank");
   };
 
   const onDeleteClick = async (e) => {
@@ -168,6 +170,7 @@ function V3FileBrowser({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQ
   const [tab, setTab]            = React.useState("series");
   const [activeSeries, setActive] = React.useState(null);
   const [episodes, setEpisodes]  = React.useState([]);
+  const [playing, setPlaying]    = React.useState(null);
   const series = activeSeries 
     ? LIBRARY.series.find(s => s.id === activeSeries)
     : LIBRARY.series[0];
@@ -333,7 +336,7 @@ function V3FileBrowser({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQ
               No series in library yet.
             </div>
           ) : null}
-          {series && <LibrarySeriesHeader series={series} episodes={episodes} onOpenSeries={onOpenSeries} />}
+          {series && <LibrarySeriesHeader series={series} episodes={episodes} onOpenSeries={onOpenSeries} onPlay={ep => setPlaying({ file_path: ep.path, title: ep.title, ep: `E${String(ep.n).padStart(2,"0")}` })} />}
 
           {/* Episodes table */}
           <div style={{
@@ -354,7 +357,7 @@ function V3FileBrowser({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQ
               <span style={{ textAlign: "right" }}>Actions</span>
             </div>
             {episodes.map(ep => (
-              <EpisodeRow key={ep.n} ep={ep} onDelete={path => setEpisodes(prev => prev.filter(e => e.path !== path))} />
+              <EpisodeRow key={ep.n} ep={ep} onDelete={path => setEpisodes(prev => prev.filter(e => e.path !== path))} onPlay={ep => setPlaying({ file_path: ep.path, title: ep.title, ep: `E${String(ep.n).padStart(2,"0")}` })} />
             ))}
           </div>
         </div>
@@ -363,6 +366,7 @@ function V3FileBrowser({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQ
       </div>
 
       <V3QueuePillFloating onClick={onOpenQueue} />
+      {playing && <V3VideoPlayer item={playing} onClose={() => setPlaying(null)} />}
     </div>
   );
 }
