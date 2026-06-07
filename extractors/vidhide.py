@@ -1,19 +1,34 @@
 """
-Extractor for moflix-stream.click embed player (VidHide-based).
+Extractor for the VidHide family of embed players.
 
-URL pattern: https://moflix-stream.click/embed/{file_code}
+VidHide is rebranded/mirrored under many domains (filelions, dhtpre, the
+moflix-stream.click embed, …) but they all serve the same packed-JS player:
+the embed page contains a Dean Edwards packer eval(function(p,a,c,k,e,d){...})
+block that decodes to a `links` JS object with signed HLS stream URLs keyed
+as hls/hls2/hls3/hls4. We unpack the packer in Python and extract the m3u8
+URL directly.
 
-The embed page contains a Dean Edwards packer eval(function(p,a,c,k,e,d){...})
-block that decodes to a `links` JS object with signed HLS stream URLs.
-We unpack the packer in Python and extract the m3u8 URL directly.
+URL pattern: https://<domain>/embed/{file_code}
 """
 
 import re
 from typing import Optional
+from urllib.parse import urlparse
 
 from curl_cffi import requests
 
-DOMAINS = ["moflix-stream.click"]
+DOMAINS = [
+    "moflix-stream.click",
+    "filelions.to",
+    "dhtpre.com",
+    "peytonepre.com",
+    "vidhideplus.com",
+    "dingtezuni.com",
+    "dintezuvio.com",
+    "minochinos.com",
+    "dr0pstream.com",
+    "supervideo.cc",
+]
 
 _UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
 
@@ -44,10 +59,13 @@ def _unpack(code: str, base: int, keys: list) -> str:
 
 def extract(url: str) -> Optional[str]:
     try:
+        # VidHide checks Referer/Origin against the embed's own domain
+        origin = f"{urlparse(url).scheme}://{urlparse(url).netloc}"
+
         resp = requests.get(
             url,
             impersonate="chrome120",
-            headers={"User-Agent": _UA, "Referer": "https://moflix-stream.xyz/"},
+            headers={"User-Agent": _UA, "Referer": origin + "/", "Origin": origin},
             timeout=15,
         )
         resp.raise_for_status()

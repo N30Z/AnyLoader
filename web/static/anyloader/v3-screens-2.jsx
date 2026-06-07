@@ -1124,8 +1124,38 @@ function V3PrefAppearance() {
 
 const CHANGELOG = [
   {
-    version: "1.0.4",
+    version: "1.1.2",
     label: "current",
+    entries: [
+      "hdfilme: meinecloud.click mirror pages now unwrapped to their real hosters",
+      "Fixed protocol-relative URL handling in hdfilme link parsing",
+      "VidHide extractor now covers dr0pstream.com and supervideo.cc",
+      "Fixed MixDrop packer regex for an additional obfuscation variant",
+    ],
+  },
+  {
+    version: "1.1.1",
+    entries: [
+      "DoodStream extractor: browser-based Turnstile fallback for playmogo.com",
+    ],
+  },
+  {
+    version: "1.1.0",
+    entries: [
+      "New site: einschalten.in (German movies)",
+      "New site: hdfilme.win (German movies & series)",
+    ],
+  },
+  {
+    version: "1.0.5",
+    entries: [
+      "New extractor: MixDrop (mixdrop.co + 10 mirror domains)",
+      "New extractor: StreamRuby, incl. moflix-stream.fans mirror",
+      "VidHide extractor generalized to cover filelions, dhtpre and more",
+    ],
+  },
+  {
+    version: "1.0.4",
     entries: [
       "Mobile server-mode: Library tab hidden, downloads go to user device",
       "Multi-source fallback for download-direct and stream-play",

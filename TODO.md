@@ -23,13 +23,18 @@
 - [X] `sites/sto.py` — s.to (series)
 - [X] `sites/movie4k.py` — movie4k.sx (movies)
 - [X] `sites/filmpalast.py` — filmpalast.to
+- [X] `sites/einschalten.py` — einschalten.in (German movies)
+- [X] `sites/hdfilme.py` — hdfilme.win (German movies & series)
 
 ## Extractor modules
 
 - [X] `extractors/voe.py` — voe.sx
-- [X] `extractors/doodstream.py` — doodstream.com
+- [X] `extractors/doodstream.py` — doodstream.com (+ camoufox-based Turnstile fallback for playmogo.com via `extractors/playmogo_resolve.py`)
 - [X] `extractors/streamtape.py` — streamtape.com
 - [X] `extractors/vidoza.py` — vidoza.net
+- [X] `extractors/vidhide.py` — VidHide family (filelions, dhtpre, vidhideplus, moflix-stream.click, …)
+- [X] `extractors/mixdrop.py` — mixdrop.co + 10 mirror domains
+- [X] `extractors/streamruby.py` — streamruby.com + stmruby/rubystm/rubyvid/moflix-stream.fans
 - [ ] Check `data/unknown_providers.json` after first real searches to find additional hosters
 
 ## Polish

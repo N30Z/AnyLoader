@@ -530,7 +530,11 @@ function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
 
         <MobilePrefGroup label="Changelog">
           {[
-            { version: "1.0.4", label: "current", entries: ["Mobile server mode: Library hidden, downloads to device", "Multi-source fallback for all download paths", "Preferred site: kinoger/s.to/aniworld by kind", "Watch uses preferred site URL"] },
+            { version: "1.1.2", label: "current", entries: ["hdfilme: meinecloud.click mirrors unwrapped to real hosters", "VidHide now covers dr0pstream.com & supervideo.cc", "Fixed MixDrop packer regex variant"] },
+            { version: "1.1.1", entries: ["DoodStream: browser-based Turnstile fallback for playmogo.com"] },
+            { version: "1.1.0", entries: ["New site: einschalten.in (German movies)", "New site: hdfilme.win (German movies & series)"] },
+            { version: "1.0.5", entries: ["New extractor: MixDrop (+ 10 mirror domains)", "New extractor: StreamRuby incl. moflix-stream.fans", "VidHide extractor now covers filelions, dhtpre & more"] },
+            { version: "1.0.4", entries: ["Mobile server mode: Library hidden, downloads to device", "Multi-source fallback for all download paths", "Preferred site: kinoger/s.to/aniworld by kind", "Watch uses preferred site URL"] },
             { version: "1.0.3", entries: ["Search-result filters functional", "Pre-select preferred language", "Preferred site defaults per content kind", "Site picker for merged providers"] },
             { version: "1.0.2", entries: ["Push notifications (VAPID)", "Per-episode language detection", "Quick-select language buttons", "Cross-site deduplication via TMDB", "Queue refactor & display fixes", "Configurable episode stagger delay"] },
             { version: "1.0.1", entries: ["s.to Cloudflare DDoS-Guard workaround", "Turnstile CAPTCHA improvements", "Play/Stream button fixes", "Kinoger, Megakino, Moflix extractors"] },
