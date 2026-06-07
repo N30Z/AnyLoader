@@ -676,11 +676,16 @@ def _try_ytdlp(download_id: str, url: str, dest: Path, preferences: dict) -> boo
         return False  # yt-dlp not installed
 
     ytdlp_completed = False
+    output_tail: list[str] = []
     try:
         for line in proc.stdout:
             if _is_cancelled(download_id):
                 proc.kill()
                 return True  # finally cleans up all stem files
+
+            line = line.rstrip()
+            if not line:
+                continue
 
             m = _YTDLP_RE.search(line)
             if m:
@@ -693,6 +698,14 @@ def _try_ytdlp(download_id: str, url: str, dest: Path, preferences: dict) -> boo
                      progress=pct, current_episode_progress=pct,
                      downloaded_bytes=dl_bytes, total_bytes=total_bytes,
                      speed_bps=speed_bps, eta_s=eta_s)
+                continue
+
+            # Non-progress output (extractor/error messages). Keep a rolling tail
+            # so a failing download can actually be diagnosed instead of just
+            # reporting an exit code with no context.
+            output_tail.append(line)
+            if len(output_tail) > 25:
+                output_tail.pop(0)
 
         proc.wait()
         if proc.returncode == 0:
@@ -702,7 +715,14 @@ def _try_ytdlp(download_id: str, url: str, dest: Path, preferences: dict) -> boo
                  speed_bps=0.0, eta_s=0, file_path=file_path)
             ytdlp_completed = True
         else:
-            _set(download_id, status="error", error=f"yt-dlp exited with code {proc.returncode}")
+            tail = "\n".join(output_tail[-15:])
+            logger.error(
+                "yt-dlp failed for %s (exit code %s) on %s\n%s",
+                download_id[:8], proc.returncode, url, tail or "(no output captured)",
+            )
+            detail = f": {output_tail[-1]}" if output_tail else ""
+            _set(download_id, status="error",
+                 error=f"yt-dlp exited with code {proc.returncode}{detail}")
     finally:
         if not ytdlp_completed:
             for f in dest.parent.glob(dest.stem + ".*"):
