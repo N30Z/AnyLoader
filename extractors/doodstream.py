@@ -2,7 +2,7 @@ import random
 import re
 import time
 from typing import Optional
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
 
 import requests
 
@@ -18,6 +18,34 @@ _PASS_RE = re.compile(r"\$\.get\('([^']*\/pass_md5\/[^']*)'" )
 _TOKEN_RE = re.compile(r"token=([a-zA-Z0-9]+)")
 _CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
 
+# playmogo.com gates its embeds behind a Cloudflare Turnstile widget
+# (rendered into #turnstile-container after clicking the play button).
+# When the standard HTTP fetch lands on that challenge page instead of the
+# real embed markup, we fall back to a browser-based resolve.
+_TURNSTILE_DOMAINS = {"playmogo.com"}
+_TURNSTILE_MARKERS = ("turnstile-container", "cf-turnstile", "challenges.cloudflare.com")
+
+
+def _build_stream_url(html: str, headers: dict) -> Optional[str]:
+    pass_m = _PASS_RE.search(html)
+    token_m = _TOKEN_RE.search(html)
+    if not pass_m or not token_m:
+        return None
+
+    pass_url = pass_m.group(1)
+    if not pass_url.startswith("http"):
+        pass_url = urljoin(_BASE, pass_url)
+    token = token_m.group(1)
+
+    md5_resp = requests.get(pass_url, headers=headers, timeout=15, verify=False)
+    md5_resp.raise_for_status()
+    base = md5_resp.text.strip()
+    if not base:
+        return None
+
+    rand = "".join(random.choice(_CHARS) for _ in range(10))
+    return f"{base}{rand}?token={token}&expiry={int(time.time())}"
+
 
 def extract(url: str) -> Optional[str]:
     try:
@@ -26,23 +54,18 @@ def extract(url: str) -> Optional[str]:
         resp.raise_for_status()
         html = resp.text
 
-        pass_m = _PASS_RE.search(html)
-        token_m = _TOKEN_RE.search(html)
-        if not pass_m or not token_m:
-            return None
+        stream_url = _build_stream_url(html, headers)
+        if stream_url:
+            return stream_url
 
-        pass_url = pass_m.group(1)
-        if not pass_url.startswith("http"):
-            pass_url = urljoin(_BASE, pass_url)
-        token = token_m.group(1)
+        domain = urlparse(url).netloc.lower().lstrip("www.")
+        if domain in _TURNSTILE_DOMAINS and any(m in html for m in _TURNSTILE_MARKERS):
+            from extractors.playmogo_resolve import resolve_html
 
-        md5_resp = requests.get(pass_url, headers=headers, timeout=15, verify=False)
-        md5_resp.raise_for_status()
-        base = md5_resp.text.strip()
-        if not base:
-            return None
+            challenged_html = resolve_html(url)
+            if challenged_html:
+                return _build_stream_url(challenged_html, headers)
 
-        rand = "".join(random.choice(_CHARS) for _ in range(10))
-        return f"{base}{rand}?token={token}&expiry={int(time.time())}"
+        return None
     except Exception:
         return None

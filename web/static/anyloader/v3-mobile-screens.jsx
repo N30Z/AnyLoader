@@ -530,7 +530,8 @@ function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
 
         <MobilePrefGroup label="Changelog">
           {[
-            { version: "1.1.0", label: "current", entries: ["New site: einschalten.in (German movies)", "New site: hdfilme.win (German movies & series)"] },
+            { version: "1.1.1", label: "current", entries: ["DoodStream: browser-based Turnstile fallback for playmogo.com"] },
+            { version: "1.1.0", entries: ["New site: einschalten.in (German movies)", "New site: hdfilme.win (German movies & series)"] },
             { version: "1.0.5", entries: ["New extractor: MixDrop (+ 10 mirror domains)", "New extractor: StreamRuby incl. moflix-stream.fans", "VidHide extractor now covers filelions, dhtpre & more"] },
             { version: "1.0.4", entries: ["Mobile server mode: Library hidden, downloads to device", "Multi-source fallback for all download paths", "Preferred site: kinoger/s.to/aniworld by kind", "Watch uses preferred site URL"] },
             { version: "1.0.3", entries: ["Search-result filters functional", "Pre-select preferred language", "Preferred site defaults per content kind", "Site picker for merged providers"] },

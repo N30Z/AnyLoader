@@ -1124,8 +1124,14 @@ function V3PrefAppearance() {
 
 const CHANGELOG = [
   {
-    version: "1.1.0",
+    version: "1.1.1",
     label: "current",
+    entries: [
+      "DoodStream extractor: browser-based Turnstile fallback for playmogo.com",
+    ],
+  },
+  {
+    version: "1.1.0",
     entries: [
       "New site: einschalten.in (German movies)",
       "New site: hdfilme.win (German movies & series)",

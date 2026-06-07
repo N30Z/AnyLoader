@@ -29,7 +29,7 @@
 ## Extractor modules
 
 - [X] `extractors/voe.py` — voe.sx
-- [X] `extractors/doodstream.py` — doodstream.com
+- [X] `extractors/doodstream.py` — doodstream.com (+ camoufox-based Turnstile fallback for playmogo.com via `extractors/playmogo_resolve.py`)
 - [X] `extractors/streamtape.py` — streamtape.com
 - [X] `extractors/vidoza.py` — vidoza.net
 - [X] `extractors/vidhide.py` — VidHide family (filelions, dhtpre, vidhideplus, moflix-stream.click, …)
