@@ -284,6 +284,31 @@ def _sanitize_path_component(value: str | None) -> str:
 
 # ── worker ────────────────────────────────────────────────────────────────────
 
+def _download_succeeded(download_id: str) -> bool:
+    with _lock:
+        return _queue.get(download_id, {}).get("status") == "completed"
+
+
+def _download_error(download_id: str) -> str:
+    with _lock:
+        return _queue.get(download_id, {}).get("error", "") or ""
+
+
+def _attempt_download(download_id: str, direct_url: str, preferences: dict) -> bool:
+    """Run one download attempt and report success, never raising.
+
+    Returns True iff the attempt produced the final file. A failure — whether the
+    download function set status=error or raised — returns False so the caller can
+    fail over to the next hoster.
+    """
+    try:
+        _download_file(download_id, direct_url, preferences)
+    except Exception as exc:
+        logger.warning("Download attempt errored for %s: %s", download_id[:8], exc)
+        _set(download_id, status="error", error=str(exc))
+    return _download_succeeded(download_id)
+
+
 def _worker(download_id: str, url: str, language: str | None, preferences: dict,
             start_delay: int = 0) -> None:
     if start_delay > 0:
@@ -350,16 +375,22 @@ def _worker(download_id: str, url: str, language: str | None, preferences: dict,
         if preferred_hoster:
             links.sort(key=lambda l: (0 if preferred_hoster in l.get("hoster", "") else 1))
 
-        # 4 — try each link: known extractor first, then yt-dlp fallback
-        direct_url: str | None = None
+        # 4 — try each hoster link in turn (preferred first, across all merged
+        #     sites): known extractor → download. Fail over to the next hoster on
+        #     ANY failure, so a dead link or a transient CDN error (e.g. HTTP 502)
+        #     doesn't abort the whole download. Unknown hosters are collected and
+        #     handed to yt-dlp afterwards (extractors are more reliable).
         unknown_links: list[dict] = []
+        last_error = "No extractor could resolve a media URL"
 
         for link in links:
             if _is_cancelled(download_id):
                 return
             hoster_url = link.get("url", "")
+            if not hoster_url:
+                continue
 
-            # Resolve s.to /r?t=... redirect tokens on-demand (only for the chosen link)
+            # Resolve s.to /r?t=... redirect tokens on-demand (only for this link)
             if "s.to/r" in hoster_url and "?t=" in hoster_url:
                 from sites.sto_resolve import resolve_link as _sto_resolve
                 from sites import s_to as _s_to_module
@@ -373,56 +404,60 @@ def _worker(download_id: str, url: str, language: str | None, preferences: dict,
                     )
                 except Exception as exc:
                     logger.warning("s.to resolve_link failed for %s: %s", hoster_url[:60], exc)
-                    unknown_links.append(link)
+                    last_error = f"s.to resolve failed: {exc}"
                     continue
 
             extractor = get_extractor_for_url(hoster_url)
             if not extractor:
-                unknown_links.append(link)
+                unknown_links.append({**link, "url": hoster_url})
                 log_unknown_provider(hoster_url)
                 continue
+
             _set(download_id, status="extracting")
-            direct_url = extractor.extract(hoster_url)
-            if direct_url:
-                break
+            try:
+                direct_url = extractor.extract(hoster_url)
+            except Exception as exc:
+                logger.warning("Extractor failed for %s: %s", hoster_url[:60], exc)
+                last_error = f"Extractor error ({urlparse(hoster_url).netloc})"
+                continue
+            if not direct_url:
+                last_error = f"Extractor returned no URL ({urlparse(hoster_url).netloc})"
+                continue
+
+            _set(download_id, status="downloading")
+            if _attempt_download(download_id, direct_url, preferences):
+                return
+            last_error = _download_error(download_id) or "Download failed"
+            logger.info("Download %s: hoster %s failed (%s) — trying next",
+                        download_id[:8], urlparse(hoster_url).netloc, last_error)
 
         if _is_cancelled(download_id):
             return
 
-        # 5 — if no extractor succeeded, try yt-dlp directly on each unknown hoster URL
-        if not direct_url and unknown_links:
+        # 5 — fall back to yt-dlp directly on each unknown hoster, in turn.
+        for link in unknown_links:
+            if _is_cancelled(download_id):
+                return
+            hoster_url = link.get("url", "")
+            if not hoster_url:
+                continue
+            logger.info("Download %s: trying yt-dlp on unknown hoster %s",
+                        download_id[:8], urlparse(hoster_url).netloc)
+            dest = _make_dest_path(download_id, preferences)
             _set(download_id, status="downloading")
-            for link in unknown_links:
-                if _is_cancelled(download_id):
-                    return
-                hoster_url = link.get("url", "")
-                if not hoster_url:
-                    continue
-                logger.info("Download %s: trying yt-dlp on unknown hoster %s",
-                            download_id[:8], urlparse(hoster_url).netloc)
-                dest = _make_dest_path(download_id, preferences)
-                if _try_ytdlp(download_id, hoster_url, dest, preferences):
-                    with _lock:
-                        if _queue.get(download_id, {}).get("status") == "completed":
-                            return
-            # Check once more if yt-dlp completed it
-            with _lock:
-                if _queue.get(download_id, {}).get("status") == "completed":
-                    return
-            msg = "No extractor could resolve a media URL"
-            logger.error("Download %s failed: %s  url=%s", download_id[:8], msg, url)
-            _set(download_id, status="error", error=msg)
+            _try_ytdlp(download_id, hoster_url, dest, preferences)
+            if _download_succeeded(download_id):
+                return
+            last_error = f"yt-dlp could not download from {urlparse(hoster_url).netloc}"
+
+        if _is_cancelled(download_id):
             return
 
-        if not direct_url:
-            msg = "No extractor could resolve a media URL"
-            logger.error("Download %s failed: %s  url=%s", download_id[:8], msg, url)
-            _set(download_id, status="error", error=msg)
-            return
-
-        # 6 — download the resolved direct URL
-        _set(download_id, status="downloading")
-        _download_file(download_id, direct_url, preferences)
+        # 6 — every hoster across every site has been exhausted.
+        logger.error("Download %s failed: all hosters exhausted (last: %s)  url=%s",
+                     download_id[:8], last_error, url)
+        _set(download_id, status="error", error=last_error)
+        return
 
     except Exception as exc:
         error_msg = str(exc)
