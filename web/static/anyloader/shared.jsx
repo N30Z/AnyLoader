@@ -144,6 +144,14 @@ favourites.init();
 /*   { file_path, title, ep }          — local downloaded file        */
 /*   { episode_url, lang, title, ep }  — online stream via proxy      */
 /* ------------------------------------------------------------------ */
+function _fmtCastTime(s) {
+  if (!s || s < 0) return "0:00";
+  const m = Math.floor(s / 60), sec = Math.floor(s % 60);
+  return m + ":" + String(sec).padStart(2, "0");
+}
+function _castCtrlBtn() {
+  return { background: "rgba(255,255,255,0.1)", border: "1px solid rgba(255,255,255,0.15)", color: "rgba(255,255,255,0.9)", width: 36, height: 36, borderRadius: 6, cursor: "pointer", fontSize: 14, display: "flex", alignItems: "center", justifyContent: "center" };
+}
 function V3VideoPlayer({ item, onClose }) {
   const videoRef = React.useRef(null);
   const hlsRef   = React.useRef(null);
@@ -152,6 +160,82 @@ function V3VideoPlayer({ item, onClose }) {
 
   const [resolving, setResolving] = React.useState(!!item.episode_url && !item.file_path);
   const [resolveError, setResolveError] = React.useState(null);
+
+  const [castOpen, setCastOpen]       = React.useState(false);
+  const [castDevices, setCastDevices] = React.useState(null);
+  const [castScanning, setCastScanning] = React.useState(false);
+  const [castDevice, setCastDevice]   = React.useState(null);
+  const [casting, setCasting]         = React.useState(false);
+  const [castStatus, setCastStatus]   = React.useState(null);
+  const castPollRef = React.useRef(null);
+
+  const scanCast = () => {
+    setCastScanning(true);
+    setCastDevices(null);
+    fetch("/api/chromecast/discover")
+      .then(r => r.json())
+      .then(d => { setCastDevices(d.success ? d.devices : []); })
+      .catch(() => setCastDevices([]))
+      .finally(() => setCastScanning(false));
+  };
+
+  const startCast = (device) => {
+    setCastDevice(device);
+    setCasting(true);
+    const v = videoRef.current;
+    const startTime = v && v.currentTime > 1 ? v.currentTime : 0;
+    if (v) v.pause();
+    fetch("/api/chromecast/cast", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ device_uuid: device.uuid, file_path: item.file_path }),
+    })
+      .then(r => r.json())
+      .then(d => {
+        if (d.success) {
+          if (startTime > 0) {
+            setTimeout(() => {
+              fetch("/api/chromecast/control", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ device_uuid: device.uuid, action: "seek", value: startTime }),
+              }).catch(() => {});
+            }, 2000);
+          }
+          castPollRef.current = setInterval(() => {
+            fetch(`/api/chromecast/status?device_uuid=${device.uuid}`)
+              .then(r => r.json())
+              .then(s => { if (s.success) setCastStatus(s.status); })
+              .catch(() => {});
+          }, 1000);
+        } else {
+          setCasting(false);
+        }
+      })
+      .catch(() => setCasting(false));
+  };
+
+  const castControl = (action, value) => {
+    if (!castDevice) return;
+    const body = { device_uuid: castDevice.uuid, action };
+    if (value != null) body.value = value;
+    fetch("/api/chromecast/control", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }).catch(() => {});
+  };
+
+  const stopCast = () => {
+    castControl("stop");
+    if (castPollRef.current) { clearInterval(castPollRef.current); castPollRef.current = null; }
+    setCasting(false);
+    setCastStatus(null);
+  };
+
+  React.useEffect(() => {
+    return () => { if (castPollRef.current) clearInterval(castPollRef.current); };
+  }, []);
 
   const saveProgress = React.useCallback(() => {
     const v = videoRef.current;
@@ -245,9 +329,104 @@ function V3VideoPlayer({ item, onClose }) {
         <span style={{
           fontFamily: "Geist, sans-serif", fontSize: 14, fontWeight: 600,
           color: "rgba(255,255,255,0.9)", letterSpacing: "-0.01em",
-          overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+          overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1,
         }}>{label}</span>
+        {item.file_path && (
+          <button onClick={() => { setCastOpen(true); if (!castDevices && !castScanning) scanCast(); }} style={{
+            background: casting ? "rgba(255,255,255,0.25)" : "rgba(255,255,255,0.1)",
+            border: "1px solid rgba(255,255,255,0.15)",
+            color: "rgba(255,255,255,0.9)", cursor: "pointer", pointerEvents: "auto",
+            width: 32, height: 32, borderRadius: 6,
+            display: "flex", alignItems: "center", justifyContent: "center",
+          }} title="Cast to device">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M2 16.1A5 5 0 0 1 5.9 20M2 12.05A9 9 0 0 1 9.95 20M2 8V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6M2 20h.01"/>
+            </svg>
+          </button>
+        )}
       </div>
+
+      {/* Cast overlay */}
+      {castOpen && (
+        <div style={{
+          position: "absolute", top: 0, right: 0, bottom: 0, width: 320, zIndex: 10,
+          background: "rgba(0,0,0,0.92)", borderLeft: "1px solid rgba(255,255,255,0.1)",
+          display: "flex", flexDirection: "column", padding: 20, gap: 16, overflowY: "auto",
+        }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+            <span style={{ fontFamily: "Geist, sans-serif", fontSize: 14, fontWeight: 600, color: "rgba(255,255,255,0.9)" }}>
+              Cast
+            </span>
+            <button onClick={() => setCastOpen(false)} style={{
+              background: "transparent", border: "none", color: "rgba(255,255,255,0.6)", cursor: "pointer", fontSize: 18,
+            }}>✕</button>
+          </div>
+
+          {casting && castStatus ? (
+            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+              <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 11, color: "rgba(255,255,255,0.5)", textTransform: "uppercase", letterSpacing: "0.08em" }}>
+                Casting to {castDevice.name}
+              </div>
+              <div style={{ height: 4, background: "rgba(255,255,255,0.1)", borderRadius: 2, overflow: "hidden" }}>
+                <div style={{ height: "100%", background: "rgba(255,255,255,0.7)", borderRadius: 2, width: castStatus.duration ? `${(castStatus.current_time / castStatus.duration) * 100}%` : "0%" }} />
+              </div>
+              <div style={{ display: "flex", justifyContent: "space-between", fontFamily: "'Geist Mono', monospace", fontSize: 10, color: "rgba(255,255,255,0.4)" }}>
+                <span>{_fmtCastTime(castStatus.current_time)}</span>
+                <span>{_fmtCastTime(castStatus.duration)}</span>
+              </div>
+              <div style={{ display: "flex", gap: 8, justifyContent: "center" }}>
+                <button onClick={() => castControl("seek", Math.max(0, (castStatus.current_time || 0) - 10))} style={_castCtrlBtn()}>⏪</button>
+                <button onClick={() => castControl(castStatus.is_playing ? "pause" : "play")} style={_castCtrlBtn()}>
+                  {castStatus.is_playing ? "⏸" : "▶"}
+                </button>
+                <button onClick={() => castControl("seek", (castStatus.current_time || 0) + 30)} style={_castCtrlBtn()}>⏩</button>
+                <button onClick={stopCast} style={{ ..._castCtrlBtn(), color: "rgba(255,100,100,0.9)" }}>⏹</button>
+              </div>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 4 }}>
+                <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, color: "rgba(255,255,255,0.4)" }}>VOL</span>
+                <input type="range" min="0" max="100" value={castStatus.volume || 0}
+                  onChange={(e) => castControl("volume", parseInt(e.target.value))}
+                  style={{ flex: 1, accentColor: "white" }}
+                />
+              </div>
+            </div>
+          ) : casting ? (
+            <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 11, color: "rgba(255,255,255,0.5)", textAlign: "center", padding: 20 }}>
+              Connecting…
+            </div>
+          ) : (
+            <>
+              <button onClick={scanCast} disabled={castScanning} style={{
+                background: "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.15)",
+                color: "rgba(255,255,255,0.8)", padding: "8px 14px", borderRadius: 6,
+                fontFamily: "Geist, sans-serif", fontSize: 12, cursor: castScanning ? "default" : "pointer",
+              }}>
+                {castScanning ? "Scanning…" : "Scan for devices"}
+              </button>
+              {castDevices && castDevices.length === 0 && (
+                <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 11, color: "rgba(255,255,255,0.4)", textAlign: "center", padding: 12 }}>
+                  No devices found
+                </div>
+              )}
+              {castDevices && castDevices.map(d => (
+                <button key={d.uuid} onClick={() => startCast(d)} style={{
+                  background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.12)",
+                  borderRadius: 8, padding: "12px 14px", cursor: "pointer",
+                  display: "flex", alignItems: "center", gap: 10, width: "100%", textAlign: "left",
+                }}>
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.7)" strokeWidth="1.5">
+                    <rect x="2" y="7" width="20" height="15" rx="2" ry="2"/><polyline points="17 2 12 7 7 2"/>
+                  </svg>
+                  <div>
+                    <div style={{ fontFamily: "Geist, sans-serif", fontSize: 12.5, color: "rgba(255,255,255,0.9)" }}>{d.name}</div>
+                    <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, color: "rgba(255,255,255,0.4)" }}>{d.model}</div>
+                  </div>
+                </button>
+              ))}
+            </>
+          )}
+        </div>
+      )}
 
       {(resolving || resolveError) && (
         <div style={{
