@@ -61,7 +61,7 @@ function QueueProgressBar({ pct, active }) {
 }
 
 /* one queue row */
-function QueueRow({ item, onPause, onCancel, onRestart, onPlay }) {
+function QueueRow({ item, onCancel, onRestart, onPlay }) {
   const isActive = item.status === "downloading";
   const isDone   = item.status === "complete";
   const isError  = item.status === "error";
@@ -108,11 +108,6 @@ function QueueRow({ item, onPause, onCancel, onRestart, onPlay }) {
         {isDone && item.file_path && onPlay && (
           <button onClick={onPlay} title="Watch" style={{ ...iconBtn(), color: v3.active, borderColor: v3.active + "60" }}>
             <Icon name="play" size={12} />
-          </button>
-        )}
-        {isActive && (
-          <button onClick={onPause} title="Pause" style={iconBtn()}>
-            <Icon name="pause" size={12} />
           </button>
         )}
         {(isError || isDone) && (
@@ -184,9 +179,6 @@ function V3QueueModal({ onClose = () => {}, items = null }) {
   const restartOne = (id) => {
     setQueue(qs => qs.map(q => q.id === id ? { ...q, status: "queued", pct: 0 } : q));
     if (window.liveActions?.restartDownload) window.liveActions.restartDownload(id);
-  };
-  const pauseOne = (id) => {
-    setQueue(qs => qs.map(q => q.id === id ? { ...q, status: "queued", speed: "—" } : q));
   };
 
   return (
@@ -290,7 +282,6 @@ function V3QueueModal({ onClose = () => {}, items = null }) {
               <QueueRow
                 key={q.id}
                 item={q}
-                onPause={()  => pauseOne(q.id)}
                 onCancel={() => cancelOne(q.id)}
                 onRestart={()=> restartOne(q.id)}
                 onPlay={q.file_path ? () => setPlaying(q) : null}
@@ -359,7 +350,6 @@ function V3MovieModal({ series, onClose = () => {} }) {
     : null;
 
   const [lang, setLang]               = React.useState(langs.includes(PREFS.downloads.defaultLang) ? PREFS.downloads.defaultLang : langs[0]);
-  const [hoster, setHoster]           = React.useState(hosters[0]);
   const [selectedSite, setSelectedSite] = React.useState(defaultSite);
   const [downloading, setDl]          = React.useState(false);
   const [isFav, setIsFav]             = React.useState(() => window.favourites?.has(m.title) ?? false);
@@ -508,33 +498,6 @@ function V3MovieModal({ series, onClose = () => {} }) {
               })}
             </div>
           </div>
-
-          {/* Hoster */}
-          <div>
-            <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, letterSpacing: "0.1em", textTransform: "uppercase", color: v3.textMute, marginBottom: 8 }}>
-              Hoster
-            </div>
-            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-              {hosters.map((h, i) => {
-                const on = hoster === h;
-                return (
-                  <button key={h} onClick={() => setHoster(h)} style={{
-                    background: on ? v3.text : "transparent",
-                    color: on ? v3.bg : v3.text,
-                    border: `1px solid ${on ? v3.text : v3.borderSoft}`,
-                    padding: "6px 12px", borderRadius: 5,
-                    fontFamily: "'Geist Mono', monospace", fontSize: 11, fontWeight: 600,
-                    letterSpacing: "0.04em",
-                    cursor: "pointer",
-                    display: "flex", alignItems: "center", gap: 6,
-                  }}>
-                    {h}
-                    {i === 0 && <span style={{ fontSize: 9, opacity: on ? 0.7 : 0.5, textTransform: "uppercase" }}>preferred</span>}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
         </div>
 
         {/* Footer */}
@@ -547,7 +510,7 @@ function V3MovieModal({ series, onClose = () => {} }) {
               One file
             </div>
             <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10.5, color: v3.textMute, marginTop: 2 }}>
-              {lang} · {selectedSite || m.site || "—"} · via {hoster}
+              {lang} · {selectedSite || m.site || "—"} · via {hosters[0]}
             </div>
           </div>
           <div style={{ flex: 1 }} />
@@ -640,7 +603,6 @@ function V3MobileQueueSheet({ onClose = () => {}, items = null }) {
           {[...active, ...queued, ...complete].map(q => (
             <QueueRow
               key={q.id} item={q}
-              onPause={() => setQueue(qs => qs.map(x => x.id === q.id ? { ...x, status: "queued" } : x))}
               onCancel={() => setQueue(qs => qs.filter(x => x.id !== q.id))}
               onRestart={() => setQueue(qs => qs.map(x => x.id === q.id ? { ...x, status: "queued", pct: 0 } : x))}
               onPlay={q.file_path ? () => setPlaying(q) : null}
@@ -672,7 +634,6 @@ function V3MobileMovieSheet({ series, onClose = () => {} }) {
     : null;
 
   const [lang, setLang]               = React.useState(langs.includes(PREFS.downloads.defaultLang) ? PREFS.downloads.defaultLang : langs[0]);
-  const [hoster, setHoster]           = React.useState(hosters[0]);
   const [selectedSite, setSelectedSite] = React.useState(defaultSite);
   const [downloading, setDl]          = React.useState(false);
   const [playing, setPlaying]         = React.useState(null);
@@ -791,30 +752,11 @@ function V3MobileMovieSheet({ series, onClose = () => {} }) {
             </div>
           </div>
 
-          <div>
-            <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 9.5, letterSpacing: "0.1em", textTransform: "uppercase", color: v3.textMute, marginBottom: 8 }}>
-              Hoster
-            </div>
-            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-              {hosters.map(h => {
-                const on = hoster === h;
-                return (
-                  <button key={h} onClick={() => setHoster(h)} style={{
-                    background: on ? v3.text : "transparent", color: on ? v3.bg : v3.text,
-                    border: `1px solid ${on ? v3.text : v3.borderSoft}`,
-                    padding: "8px 12px", borderRadius: 5,
-                    fontFamily: "'Geist Mono', monospace", fontSize: 11, fontWeight: 600,
-                    cursor: "pointer",
-                  }}>{h}</button>
-                );
-              })}
-            </div>
-          </div>
         </div>
 
         <div style={{ padding: "14px 20px", paddingBottom: "max(14px, env(safe-area-inset-bottom))", borderTop: `1px solid ${v3.borderSoft}`, display: "flex", flexDirection: "column", gap: 8 }}>
           <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10.5, color: v3.textMute, textAlign: "center" }}>
-            {lang} · {selectedSite || m.site || "—"} · via {hoster}
+            {lang} · {selectedSite || m.site || "—"} · via {hosters[0]}
           </div>
           {isServerMode && primaryUrl && (
             <button onClick={() => setPlaying({ title: m.title, ep: "—", episode_url: primaryUrl, lang, all_urls: orderedSources })} style={{

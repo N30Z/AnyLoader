@@ -1,0 +1,10 @@
+[
+  {
+    "endpoint": "https://fcm.googleapis.com/fcm/send/EXAMPLE-endpoint-token-replaced-at-runtime",
+    "expirationTime": null,
+    "keys": {
+      "p256dh": "BExampleClientPublicKeyBase64UrlEncodedValueGoesHere",
+      "auth": "ExampleAuthSecretBase64Url"
+    }
+  }
+]

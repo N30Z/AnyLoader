@@ -401,6 +401,13 @@ function V3Subscriptions({ onNavigate = () => {}, onOpenSeries = () => {}, onOpe
     catch (err) { console.warn("[subs] patch:", err.message); }
   };
 
+  const removeSub = async (id) => {
+    setSubs(prev => prev.filter(s => s.id !== id));
+    window.SUBSCRIPTIONS = (window.SUBSCRIPTIONS || []).filter(s => s.id !== id);
+    try { await window.api.deleteSubscription(id); }
+    catch (err) { console.warn("[subs] delete:", err.message); }
+  };
+
   const openSub = (s) => onOpenSeries({
     id: s.id, title: s.title, kind: s.kind || "series", site: s.site,
     cover: s.cover, hue: s.hue, year: s.year || "",
@@ -535,8 +542,8 @@ function V3Subscriptions({ onNavigate = () => {}, onOpenSeries = () => {}, onOpe
               }}>
                 <Icon name="download" size={11} /> Episodes
               </button>
-              <button onClick={e => e.stopPropagation()} style={{ background: "transparent", border: "none", color: v3.textDim, cursor: "pointer", padding: 6 }}>
-                <Icon name="more" size={14} />
+              <button onClick={e => { e.stopPropagation(); removeSub(s.id); }} title="Remove subscription" style={{ background: "transparent", border: "none", color: v3.textDim, cursor: "pointer", padding: 6 }}>
+                <Icon name="trash" size={14} />
               </button>
             </div>
           ))}

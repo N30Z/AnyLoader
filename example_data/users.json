@@ -1,0 +1,14 @@
+[
+  {
+    "username": "admin",
+    "password_hash": "REPLACE_ME_WITH_A_REAL_HASH",
+    "is_admin": true,
+    "created_at": "2026-06-01T09:00:00"
+  },
+  {
+    "username": "alice",
+    "password_hash": "REPLACE_ME_WITH_A_REAL_HASH",
+    "is_admin": false,
+    "created_at": "2026-06-02T14:20:00"
+  }
+]

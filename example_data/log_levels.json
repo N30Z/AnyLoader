@@ -1,0 +1,4 @@
+{
+  "level": "INFO",
+  "_comment": "Controls console log verbosity. One of: DEBUG, TMDB, COVER, SEARCH, EXTRACT, INFO, WARNING, ERROR (custom bands are defined in core/log_levels.py). The LOG_LEVEL environment variable overrides this file. Only the 'level' key is read; this comment is ignored."
+}

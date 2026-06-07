@@ -156,12 +156,75 @@ def _after_request(response):
     return response
 
 
+# ── CLI: account management ───────────────────────────────────────────────────
+
+def _cli_set_password(username: str, password: str | None, admin: bool | None) -> None:
+    """Create a user or change an existing user's password (and admin flag).
+
+    Used to bootstrap the first admin in server mode (no account is auto-seeded)
+    or to reset a forgotten password without editing data/users.json by hand.
+    """
+    import re
+    from datetime import datetime
+    from getpass import getpass
+
+    from werkzeug.security import generate_password_hash
+
+    from core.routes import _load_users, _save_users, _user_dir
+
+    username = (username or "admin").strip()
+    if not re.match(r"^[a-zA-Z0-9_\-\.]+$", username):
+        sys.exit("Error: username may only contain letters, numbers, and _ - .")
+
+    if not password:
+        password = getpass(f"New password for '{username}': ")
+        if password != getpass("Confirm password: "):
+            sys.exit("Error: passwords do not match.")
+    if len(password) < 6:
+        sys.exit("Error: password must be at least 6 characters.")
+
+    users = _load_users()
+    existing = next((u for u in users if u["username"] == username), None)
+    if existing:
+        existing["password_hash"] = generate_password_hash(password)
+        if admin is not None:
+            existing["is_admin"] = admin
+        is_admin, action = existing.get("is_admin", False), "Updated password for"
+    else:
+        is_admin = True if admin is None else admin  # new accounts default to admin
+        users.append({
+            "username": username,
+            "password_hash": generate_password_hash(password),
+            "is_admin": is_admin,
+            "created_at": datetime.now().isoformat(),
+        })
+        action = "Created"
+    _save_users(users)
+    _user_dir(username).mkdir(parents=True, exist_ok=True)
+    print(f"{action} user '{username}' (admin={is_admin}). Start the server with --serv to log in.")
+
+
 # ── entry point ───────────────────────────────────────────────────────────────
 
 if __name__ == "__main__":
     import argparse
 
     parser = argparse.ArgumentParser(description="AnyLoader web server")
+    sub = parser.add_subparsers(dest="command")
+    pw = sub.add_parser(
+        "set-password",
+        help="Create or reset a user's password (bootstrap/reset the admin account)",
+    )
+    pw.add_argument("username", nargs="?", default="admin",
+                    help="Account name (default: admin)")
+    pw.add_argument("-p", "--password", default=None,
+                    help="New password (omit to be prompted securely, without echo)")
+    admin_grp = pw.add_mutually_exclusive_group()
+    admin_grp.add_argument("--admin", dest="admin", action="store_true", default=None,
+                           help="Grant admin rights (the default for new accounts)")
+    admin_grp.add_argument("--no-admin", dest="admin", action="store_false", default=None,
+                           help="Revoke admin rights")
+
     parser.add_argument("--host",  default="0.0.0.0")
     parser.add_argument("--port",  type=int, default=5000)
     parser.add_argument("--cert",  default=os.environ.get("SSL_CERT"), metavar="cert.pem",
@@ -172,6 +235,10 @@ if __name__ == "__main__":
     parser.add_argument("--serv", action="store_true", default=False,
                         help="Enable Server Mode (multi-user login, per-user data, direct downloads)")
     args = parser.parse_args()
+
+    if args.command == "set-password":
+        _cli_set_password(args.username, args.password, args.admin)
+        sys.exit(0)
 
     ssl_context = None
     scheme = "http"

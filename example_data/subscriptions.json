@@ -1,0 +1,32 @@
+[
+  {
+    "id": 1,
+    "series_url": "https://aniworld.to/anime/stream/one-piece",
+    "title": "One Piece",
+    "cover": "https://image.tmdb.org/t/p/w500/cMD9Ygz11zjJzAovURpO75Qg7rT.jpg",
+    "site": "aniworld",
+    "language": "German Sub",
+    "notify": true,
+    "auto_download": false,
+    "last_episode_count": 1100,
+    "auto_downloaded_keys": [],
+    "pending_lang_keys": {},
+    "last_checked": "2026-06-07T08:30:00",
+    "created_at": "2026-06-01T09:30:00"
+  },
+  {
+    "id": 2,
+    "series_url": "https://s.to/serie/stream/the-mandalorian",
+    "title": "The Mandalorian",
+    "cover": "https://image.tmdb.org/t/p/w500/eU1i6eHXlzMOlEq0ku1Rzq7Y4wA.jpg",
+    "site": "s.to",
+    "language": "German Dub",
+    "notify": true,
+    "auto_download": true,
+    "last_episode_count": 24,
+    "auto_downloaded_keys": ["3-1", "3-2"],
+    "pending_lang_keys": {},
+    "last_checked": "2026-06-07T08:30:00",
+    "created_at": "2026-05-20T18:05:00"
+  }
+]
