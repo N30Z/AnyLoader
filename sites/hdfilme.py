@@ -28,6 +28,8 @@ _EPISODE_RE = re.compile(r"Folge\s+(\d+)", re.IGNORECASE)
 def _abs_url(href: str | None) -> str | None:
     if not href:
         return None
+    if href.startswith("//"):
+        return "https:" + href
     if href.startswith("http"):
         return href
     return BASE_URL + ("" if href.startswith("/") else "/") + href
@@ -135,19 +137,31 @@ def get_episodes(content_url: str) -> dict:
         return empty
 
 
+# meinecloud.click is itself an aggregator page — it serves the exact same
+# "_player-mirrors" markup as hdfilme.win, re-exposing the real hosters
+# (dr0pstream, supervideo, mixdrop, doodstream, …). Rather than surfacing the
+# wrapper as an "unknown" hoster, we follow it and return its real mirrors.
+_AGGREGATOR_DOMAINS = {"meinecloud.click"}
+
+
+def _player_mirrors(soup: BeautifulSoup) -> list[dict]:
+    links = []
+    for item in soup.select("ul._player-mirrors li[data-link]"):
+        link_url = _abs_url(item.get("data-link"))
+        if not link_url:
+            continue
+        domain = urlparse(link_url).netloc.lower().lstrip("www.")
+        links.append({"hoster": domain, "url": link_url, "language": "de-dub"})
+    return links
+
+
 def get_links(url: str) -> list[dict]:
     try:
         resp = requests.get(url, headers=_HEADERS, impersonate=_IMPERSONATE, timeout=15)
         resp.raise_for_status()
         soup = BeautifulSoup(resp.text, "html.parser")
 
-        links = []
-        for item in soup.select("ul._player-mirrors li[data-link]"):
-            link_url = _abs_url(item.get("data-link"))
-            if not link_url:
-                continue
-            domain = urlparse(link_url).netloc.lower().lstrip("www.")
-            links.append({"hoster": domain, "url": link_url, "language": "de-dub"})
+        links = _player_mirrors(soup)
 
         if not links:
             iframe = soup.select_one("iframe[src*='meinecloud.click']") or soup.select_one("iframe[src]")
@@ -156,6 +170,25 @@ def get_links(url: str) -> list[dict]:
                 domain = urlparse(src).netloc.lower().lstrip("www.")
                 links.append({"hoster": domain, "url": src, "language": "de-dub"})
 
-        return links
+        resolved = []
+        for link in links:
+            if link["hoster"] in _AGGREGATOR_DOMAINS:
+                try:
+                    sub_resp = requests.get(
+                        link["url"],
+                        headers={**_HEADERS, "Referer": url},
+                        impersonate=_IMPERSONATE,
+                        timeout=15,
+                    )
+                    sub_resp.raise_for_status()
+                    sub_links = _player_mirrors(BeautifulSoup(sub_resp.text, "html.parser"))
+                    if sub_links:
+                        resolved.extend(sub_links)
+                        continue
+                except Exception:
+                    pass
+            resolved.append(link)
+
+        return resolved
     except Exception:
         return []

@@ -21,7 +21,10 @@ DOMAINS = [
 
 _UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
 
-_PACKER_RE = re.compile(r"eval\(function\(p,a,c,k,e,d\)\{.*?\}\('(.*?)',(\d+),\d+,'([^']*)'\.split\('\|'\)\)\)", re.DOTALL)
+_PACKER_RE = re.compile(
+    r"eval\(function\(p,a,c,k,e,d\)\{.*?\}\('(.*?)',(\d+),\d+,'([^']*)'\.split\('\|'\)(?:,\d+,\{\})?\)\)",
+    re.DOTALL,
+)
 _WURL_RE = re.compile(r'wurl.*?=.*?"(.*?)"')
 
 # strip "/f/" → "/e/", normalize the .club mirror to .ag, and drop trailing query/fragment

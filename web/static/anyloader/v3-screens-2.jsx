@@ -1124,8 +1124,17 @@ function V3PrefAppearance() {
 
 const CHANGELOG = [
   {
-    version: "1.1.1",
+    version: "1.1.2",
     label: "current",
+    entries: [
+      "hdfilme: meinecloud.click mirror pages now unwrapped to their real hosters",
+      "Fixed protocol-relative URL handling in hdfilme link parsing",
+      "VidHide extractor now covers dr0pstream.com and supervideo.cc",
+      "Fixed MixDrop packer regex for an additional obfuscation variant",
+    ],
+  },
+  {
+    version: "1.1.1",
     entries: [
       "DoodStream extractor: browser-based Turnstile fallback for playmogo.com",
     ],
