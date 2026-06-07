@@ -342,14 +342,14 @@ function V3QueueModal({ onClose = () => {}, items = null }) {
 /* ---------------------------------------------------------------- */
 function V3MovieModal({ series, onClose = () => {} }) {
   const m = series || {};
-  const langs = m.langs && m.langs.length ? m.langs : ["de-dub", "en-sub"];
+  const langs = _sortLangsPreferred(m.langs && m.langs.length ? m.langs : ["de-dub", "en-sub"]);
   const hosters = m.hosters && m.hosters.length ? m.hosters : ["VOE"];
   const sources = m.sources && m.sources.length > 1 ? m.sources : null;
   const defaultSite = sources
     ? (sources.find(s => s.site === _preferredSite("movie"))?.site ?? sources[0].site)
     : null;
 
-  const [lang, setLang]               = React.useState(langs.includes(PREFS.downloads.defaultLang) ? PREFS.downloads.defaultLang : langs[0]);
+  const [lang, setLang]               = React.useState(_matchLang(PREFS.downloads.defaultLang, langs));
   const [selectedSite, setSelectedSite] = React.useState(defaultSite);
   const [downloading, setDl]          = React.useState(false);
   const [isFav, setIsFav]             = React.useState(() => window.favourites?.has(m.title) ?? false);
@@ -626,14 +626,14 @@ function V3MobileQueueSheet({ onClose = () => {}, items = null }) {
 
 function V3MobileMovieSheet({ series, onClose = () => {} }) {
   const m = series || {};
-  const langs = m.langs && m.langs.length ? m.langs : ["de-dub", "en-sub"];
+  const langs = _sortLangsPreferred(m.langs && m.langs.length ? m.langs : ["de-dub", "en-sub"]);
   const hosters = m.hosters && m.hosters.length ? m.hosters : ["VOE"];
   const sources = m.sources && m.sources.length > 1 ? m.sources : null;
   const defaultSite = sources
     ? (sources.find(s => s.site === _preferredSite("movie"))?.site ?? sources[0].site)
     : null;
 
-  const [lang, setLang]               = React.useState(langs.includes(PREFS.downloads.defaultLang) ? PREFS.downloads.defaultLang : langs[0]);
+  const [lang, setLang]               = React.useState(_matchLang(PREFS.downloads.defaultLang, langs));
   const [selectedSite, setSelectedSite] = React.useState(defaultSite);
   const [downloading, setDl]          = React.useState(false);
   const [playing, setPlaying]         = React.useState(null);

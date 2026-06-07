@@ -139,6 +139,32 @@ const favourites = {
 favourites.init();
 
 /* ------------------------------------------------------------------ */
+/* Language normalization — maps between short ("de-dub") and long     */
+/* ("German Dub") forms so preferred-language matching works across    */
+/* sites that use different naming conventions.                        */
+/* ------------------------------------------------------------------ */
+const _LANG_SHORT_TO_LONG = { "de-dub": "German Dub", "en-sub": "English Sub", "de-sub": "German Sub", "en-dub": "English Dub" };
+const _LANG_LONG_TO_SHORT = Object.fromEntries(Object.entries(_LANG_SHORT_TO_LONG).map(([k, v]) => [v, k]));
+
+function _matchLang(pref, list) {
+  if (!pref || !list || !list.length) return list ? list[0] : pref;
+  if (list.includes(pref)) return pref;
+  const longForm = _LANG_SHORT_TO_LONG[pref];
+  if (longForm && list.includes(longForm)) return longForm;
+  const shortForm = _LANG_LONG_TO_SHORT[pref];
+  if (shortForm && list.includes(shortForm)) return shortForm;
+  return list[0];
+}
+
+function _sortLangsPreferred(list) {
+  if (!list || !list.length) return list;
+  const pref = (window.PREFS || PREFS)?.downloads?.defaultLang || "de-dub";
+  const matched = _matchLang(pref, list);
+  if (!matched || matched === list[0]) return list;
+  return [matched, ...list.filter(l => l !== matched)];
+}
+
+/* ------------------------------------------------------------------ */
 /* V3VideoPlayer — fullscreen in-app video player.                    */
 /* item can have:                                                      */
 /*   { file_path, title, ep }          — local downloaded file        */

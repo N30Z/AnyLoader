@@ -807,9 +807,9 @@ function V3MobileSearch({ query = "", liveResults = null, onNavigate = () => {},
 /* ---------------------------------------------------------------- */
 function V3MobileDownloadSheet({ series, onClose = () => {} }) {
   const s = series || SEARCH_RESULTS[0] || {};
-  const langs = s.langs && s.langs.length ? s.langs : ["de-dub", "en-sub", "de-sub"];
+  const langs = _sortLangsPreferred(s.langs && s.langs.length ? s.langs : ["de-dub", "en-sub", "de-sub"]);
   const [availLangs, setAvailLangs] = React.useState(langs);
-  const [lang, setLang]           = React.useState(langs[0]);
+  const [lang, setLang]           = React.useState(_matchLang(PREFS.downloads.defaultLang, langs));
   const [sel, setSel]             = React.useState({});
   const [openSeasons, setOpenSeasons] = React.useState({});
   const [downloading, setDl]      = React.useState(false);
@@ -918,8 +918,9 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
       .then(data => {
         if (cancelled) return;
         if (data?.available_languages?.length) {
-          setAvailLangs(data.available_languages);
-          setLang(l => data.available_languages.includes(l) ? l : data.available_languages[0]);
+          const sorted = _sortLangsPreferred(data.available_languages);
+          setAvailLangs(sorted);
+          setLang(() => _matchLang(PREFS.downloads.defaultLang, sorted));
         }
         const _mapEp = ep => ({
           n:       ep.episode || ep.n || ep.number || 0,
