@@ -89,6 +89,13 @@ def _cleanup_stale_temp_files() -> None:
     except Exception:
         pass
     cleanup_orphaned_temp_files(download_dir)
+    # Remove any HLS remux temp files left behind by a crashed server-mode
+    # direct-download request.
+    for f in Path("data/tmp").glob("*.mp4"):
+        try:
+            f.unlink()
+        except OSError:
+            pass
 
 
 _setup_logging()

@@ -157,6 +157,88 @@ def get_entry(download_id: str) -> dict | None:
         return dict(e) if e else None
 
 
+def register_direct_download(anime_title: str, season: int | None, episode: int | None,
+                               series_url: str = "", site: str = "") -> str:
+    """Add a queue entry for a server-mode direct download (e.g. an HLS remux)
+    so its progress shows up alongside regular downloads."""
+    entry = _make_entry("", anime_title, None, season, episode, None, series_url, site)
+    entry["status"] = "downloading"
+    with _lock:
+        _queue[entry["id"]] = entry
+    return entry["id"]
+
+
+def finish_direct_download(download_id: str, success: bool, error: str | None = None) -> None:
+    if success:
+        _set(download_id, status="completed", progress=100.0, current_episode_progress=100.0)
+    else:
+        _set(download_id, status="error", error=error or "Download failed")
+
+
+def is_cancelled(download_id: str) -> bool:
+    return _is_cancelled(download_id)
+
+
+def remux_hls_to_mp4(download_id: str, url: str, user_agent: str, dest: Path) -> tuple[bool, str]:
+    """
+    Remux an HLS stream to `dest` as MP4 via ffmpeg, updating queue progress for
+    `download_id` as it goes. Retries once without the aac_adtstoasc bitstream
+    filter if the first attempt fails (for non-AAC audio).
+
+    Returns (success, detail) where detail is "cancelled" or an ffmpeg stderr tail.
+    """
+    detail = ""
+    for extra_args in (["-bsf:a", "aac_adtstoasc"], []):
+        dest.unlink(missing_ok=True)
+        ok, detail = _run_ffmpeg_remux(download_id, url, user_agent, dest, extra_args)
+        if ok or detail == "cancelled":
+            return ok, detail
+    return False, detail
+
+
+def _run_ffmpeg_remux(download_id: str, url: str, user_agent: str, dest: Path,
+                       extra_args: list[str]) -> tuple[bool, str]:
+    cmd = [
+        "ffmpeg", "-y",
+        "-headers", f"User-Agent: {user_agent}\r\n",
+        "-allowed_extensions", "ALL",
+        "-fflags", "+genpts",
+        "-i", url,
+        "-c", "copy",
+        *extra_args,
+        "-movflags", "+faststart",
+        "-f", "mp4",
+        str(dest),
+    ]
+    proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    stderr_tail: list[str] = []
+    duration_s: float | None = None
+    for line in proc.stderr:
+        if _is_cancelled(download_id):
+            proc.kill()
+            break
+        stderr_tail.append(line.rstrip())
+        if len(stderr_tail) > 20:
+            stderr_tail.pop(0)
+        if duration_s is None:
+            m = re.search(r"Duration:\s*(\d+):(\d+):(\d+\.?\d*)", line)
+            if m:
+                h, mn, s = int(m.group(1)), int(m.group(2)), float(m.group(3))
+                duration_s = h * 3600 + mn * 60 + s
+        m = re.search(r"time=(\d+):(\d+):(\d+\.?\d*)", line)
+        if m and duration_s:
+            h, mn, s = int(m.group(1)), int(m.group(2)), float(m.group(3))
+            elapsed = h * 3600 + mn * 60 + s
+            pct = round(min(elapsed / duration_s * 100, 99.9), 1)
+            _set(download_id, progress=pct, current_episode_progress=pct)
+    proc.wait()
+    if _is_cancelled(download_id):
+        return False, "cancelled"
+    if proc.returncode == 0 and dest.exists() and dest.stat().st_size > 0:
+        return True, ""
+    return False, "\n".join(stderr_tail[-10:])
+
+
 # ── internal helpers ──────────────────────────────────────────────────────────
 
 def _make_entry(url: str, anime_title: str, language: str | None,

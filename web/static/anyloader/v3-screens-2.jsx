@@ -1134,8 +1134,14 @@ function V3PrefAppearance() {
 
 const CHANGELOG = [
   {
-    version: "1.2.3",
+    version: "1.2.4",
     label: "current",
+    entries: [
+      "Server-mode HLS direct downloads now show remux progress in the download queue",
+    ],
+  },
+  {
+    version: "1.2.3",
     entries: [
       "Server-mode HLS direct downloads are now fully remuxed to MP4 before sending, fixing truncated downloads",
     ],

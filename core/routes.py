@@ -55,7 +55,7 @@ except Exception as e:
 
 # ── constants ─────────────────────────────────────────────────────────────────
 
-VERSION = "1.2.3"
+VERSION = "1.2.4"
 
 # Cache-busting token for static assets (?v=...). Computed once at import so the
 # browser can cache the ~330 KB of JSX between page loads within a server run;
@@ -1038,39 +1038,26 @@ def register_routes(app) -> None:
                 # stdout) lets ffmpeg write a normal moov atom up front, gives us a
                 # real Content-Length, and lets us detect a failed remux *before*
                 # sending any bytes instead of silently delivering a truncated file.
+                # The remux runs as a queue entry so its progress is visible to the user.
                 filename = f"{filename_stem}.mp4"
-                import subprocess as _sp
                 import uuid as _uuid
                 tmp_dir = DATA_DIR / "tmp"
                 tmp_dir.mkdir(parents=True, exist_ok=True)
                 tmp_path = tmp_dir / f"{_uuid.uuid4().hex}.mp4"
 
-                def _remux(extra_args: list[str]) -> "_sp.CompletedProcess":
-                    cmd = [
-                        "ffmpeg", "-y",
-                        "-headers", f"User-Agent: {_ua}\r\n",
-                        "-allowed_extensions", "ALL",
-                        "-fflags", "+genpts",
-                        "-i", direct_url,
-                        "-c", "copy",
-                        *extra_args,
-                        "-movflags", "+faststart",
-                        "-f", "mp4",
-                        str(tmp_path),
-                    ]
-                    return _sp.run(cmd, stdout=_sp.PIPE, stderr=_sp.PIPE)
-
-                proc = _remux(["-bsf:a", "aac_adtstoasc"])
-                if proc.returncode != 0:
+                queue_id = download_manager.register_direct_download(
+                    anime_title, season, episode_num, series_url=series_url)
+                ok, detail = download_manager.remux_hls_to_mp4(queue_id, direct_url, _ua, tmp_path)
+                if not ok:
                     tmp_path.unlink(missing_ok=True)
-                    proc = _remux([])  # retry: audio isn't ADTS AAC
-                if proc.returncode != 0 or not tmp_path.exists() or tmp_path.stat().st_size == 0:
+                    if detail == "cancelled":
+                        return "Download cancelled", 499
+                    download_manager.finish_direct_download(queue_id, False, error="ffmpeg remux failed")
                     logger.error(
-                        "download-direct: ffmpeg remux failed (code=%s) for %s\n%s",
-                        proc.returncode, direct_url, proc.stderr.decode(errors="replace")[-2000:],
+                        "download-direct: ffmpeg remux failed for %s\n%s", direct_url, detail,
                     )
-                    tmp_path.unlink(missing_ok=True)
                     return "ffmpeg remux failed", 500
+                download_manager.finish_direct_download(queue_id, True)
 
                 resp_headers = {
                     "Content-Disposition": f'attachment; filename="{filename}"',
