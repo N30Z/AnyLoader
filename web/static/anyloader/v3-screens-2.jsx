@@ -1134,8 +1134,28 @@ function V3PrefAppearance() {
 
 const CHANGELOG = [
   {
-    version: "1.2.2",
+    version: "1.3.0",
     label: "current",
+    entries: [
+      "Server-mode direct downloads are now staged on the server (download + convert) and shown in the queue",
+      "Once ready, fetch the finished MP4 to your device from the queue's download button",
+      "Up to 10 staged downloads per user; unfetched files auto-expire after 30 minutes",
+    ],
+  },
+  {
+    version: "1.2.4",
+    entries: [
+      "Server-mode HLS direct downloads now show remux progress in the download queue",
+    ],
+  },
+  {
+    version: "1.2.3",
+    entries: [
+      "Server-mode HLS direct downloads are now fully remuxed to MP4 before sending, fixing truncated downloads",
+    ],
+  },
+  {
+    version: "1.2.2",
     entries: [
       "Fixed s.to streaming/downloads failing with a Playwright asyncio error",
       "In-app HLS playback now proxies playlists and segments through the server, fixing CORS/403 failures on some CDNs",

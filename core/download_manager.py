@@ -50,6 +50,10 @@ from core.module_loader import (
 _lock = threading.Lock()
 _queue: dict[str, dict] = {}  # id → entry
 
+# Server-mode "direct download" staging (download → convert → fetch to device).
+DIRECT_DOWNLOAD_LIMIT = 10
+DIRECT_DOWNLOAD_TTL_S = 30 * 60
+
 
 # ── public API ────────────────────────────────────────────────────────────────
 
@@ -142,19 +146,278 @@ def restart(download_id: str, preferences: dict) -> bool:
     return True
 
 
-def cancel(download_id: str) -> bool:
+def cancel(download_id: str, username: str | None = None) -> bool:
+    """Cancel an active download, or remove a finished one.
+
+    For server-mode "direct download" entries, ``username`` must match the
+    entry's owner. A finished direct-download entry is removed entirely
+    (and its temp file deleted) — this is what the queue's "Remove" action
+    triggers for ready-to-fetch items.
+    """
+    file_to_remove: str | None = None
     with _lock:
         entry = _queue.get(download_id)
-        if entry and entry["status"] not in ("completed", "error", "cancelled"):
+        if not entry:
+            return False
+        if entry.get("is_direct"):
+            if username is not None and entry.get("username") != username:
+                return False
+            if entry["status"] in ("completed", "error", "cancelled"):
+                file_to_remove = entry.get("file_path")
+                del _queue[download_id]
+                ok = True
+            else:
+                entry["status"] = "cancelled"
+                ok = True
+        elif entry["status"] not in ("completed", "error", "cancelled"):
             entry["status"] = "cancelled"
-            return True
-    return False
+            ok = True
+        else:
+            ok = False
+    if file_to_remove:
+        _safe_unlink(Path(file_to_remove))
+    return ok
 
 
 def get_entry(download_id: str) -> dict | None:
     with _lock:
         e = _queue.get(download_id)
         return dict(e) if e else None
+
+
+def finish_direct_download(download_id: str, success: bool, error: str | None = None) -> None:
+    if success:
+        _set(download_id, status="completed", progress=100.0, current_episode_progress=100.0)
+    else:
+        _set(download_id, status="error", error=error or "Download failed")
+
+
+def is_cancelled(download_id: str) -> bool:
+    return _is_cancelled(download_id)
+
+
+# ── server-mode staged direct downloads ─────────────────────────────────────
+#
+# Flow: client requests a download → server stages it (download to a per-user
+# temp dir, converting to MP4 if needed) while a queue entry shows progress →
+# once "ready", the client fetches the finished file and the temp file is
+# removed (or expires after DIRECT_DOWNLOAD_TTL_S if never fetched).
+
+def count_pending_direct_downloads(username: str) -> int:
+    """Count this user's staged direct downloads that haven't been fetched yet
+    (active, converting, or completed-but-not-yet-downloaded)."""
+    with _lock:
+        return sum(
+            1 for e in _queue.values()
+            if e.get("is_direct") and e.get("username") == username
+            and e["status"] not in ("error", "cancelled")
+        )
+
+
+def register_staged_download(anime_title: str, season: int | None, episode: int | None,
+                               username: str, series_url: str = "", site: str = "") -> str | None:
+    """Add a queue entry for a staged server-mode direct download.
+
+    Returns None if the user has reached DIRECT_DOWNLOAD_LIMIT pending entries.
+    """
+    if count_pending_direct_downloads(username) >= DIRECT_DOWNLOAD_LIMIT:
+        return None
+    entry = _make_entry("", anime_title, None, season, episode, None, series_url, site)
+    entry.update({
+        "status": "downloading",
+        "is_direct": True,
+        "username": username,
+        "created_at": time.time(),
+        "ready": False,
+    })
+    with _lock:
+        _queue[entry["id"]] = entry
+    return entry["id"]
+
+
+def set_stage(download_id: str, stage: str) -> None:
+    """Switch a staged direct download to its next stage ("converting"),
+    resetting progress for that stage."""
+    _set(download_id, status=stage, progress=0.0, current_episode_progress=0.0)
+
+
+def download_to_temp(download_id: str, url: str, headers: dict, dest: Path) -> tuple[bool, str, str]:
+    """Download `url` to `dest`, updating queue progress for `download_id`.
+
+    Returns (success, detail, content_type) where detail is "cancelled" or an
+    error message.
+    """
+    try:
+        resp = requests.get(url, stream=True, timeout=30, headers=headers)
+        resp.raise_for_status()
+        content_type = resp.headers.get("Content-Type", "")
+        total = int(resp.headers.get("Content-Length") or 0)
+        downloaded = 0
+        last_update = 0.0
+        with open(dest, "wb") as f:
+            for chunk in resp.iter_content(chunk_size=65536):
+                if _is_cancelled(download_id):
+                    return False, "cancelled", content_type
+                if not chunk:
+                    continue
+                f.write(chunk)
+                downloaded += len(chunk)
+                now = time.monotonic()
+                if now - last_update > 0.3:
+                    pct = round(min(downloaded / total * 100, 99.9), 1) if total else 0.0
+                    _set(download_id, progress=pct, current_episode_progress=pct,
+                         downloaded_bytes=downloaded, total_bytes=total)
+                    last_update = now
+        return True, "", content_type
+    except Exception as exc:
+        return False, str(exc), ""
+
+
+def mark_ready(download_id: str, file_path: Path, filename: str) -> None:
+    """Mark a staged direct download as finished and ready to be fetched."""
+    size = file_path.stat().st_size if file_path.exists() else 0
+    _set(
+        download_id,
+        status="completed",
+        progress=100.0,
+        current_episode_progress=100.0,
+        file_path=str(file_path),
+        download_filename=filename,
+        file_size=size,
+        ready=True,
+        completed_at=time.time(),
+    )
+
+
+def get_ready_entry(download_id: str, username: str) -> dict | None:
+    """Return a ready-to-fetch direct-download entry owned by `username`."""
+    with _lock:
+        e = _queue.get(download_id)
+        if e and e.get("is_direct") and e.get("username") == username and e.get("ready"):
+            return dict(e)
+    return None
+
+
+def delete_direct_download(download_id: str, username: str | None = None) -> bool:
+    """Remove a staged direct-download entry and delete its temp file, if any."""
+    with _lock:
+        e = _queue.get(download_id)
+        if not e or not e.get("is_direct"):
+            return False
+        if username is not None and e.get("username") != username:
+            return False
+        file_path = e.get("file_path")
+        del _queue[download_id]
+    if file_path:
+        _safe_unlink(Path(file_path))
+    return True
+
+
+def cleanup_expired_direct_downloads() -> None:
+    """Remove ready-but-unfetched direct downloads older than the TTL."""
+    now = time.time()
+    expired_ids = []
+    with _lock:
+        for did, e in _queue.items():
+            if e.get("is_direct") and e.get("ready") and e.get("completed_at"):
+                if now - e["completed_at"] > DIRECT_DOWNLOAD_TTL_S:
+                    expired_ids.append(did)
+    for did in expired_ids:
+        delete_direct_download(did)
+
+
+def start_direct_download_cleanup() -> None:
+    """Start a background thread that periodically expires stale staged downloads."""
+    def _loop():
+        while True:
+            time.sleep(60)
+            try:
+                cleanup_expired_direct_downloads()
+            except Exception:
+                logger.exception("direct-download cleanup failed")
+    threading.Thread(target=_loop, daemon=True).start()
+
+
+def remux_hls_to_mp4(download_id: str, url: str, user_agent: str, dest: Path) -> tuple[bool, str]:
+    """
+    Remux an HLS stream to `dest` as MP4 via ffmpeg, updating queue progress for
+    `download_id` as it goes. Retries once without the aac_adtstoasc bitstream
+    filter if the first attempt fails (for non-AAC audio).
+
+    Returns (success, detail) where detail is "cancelled" or an ffmpeg stderr tail.
+    """
+    detail = ""
+    for extra_args in (["-bsf:a", "aac_adtstoasc"], []):
+        dest.unlink(missing_ok=True)
+        ok, detail = _run_ffmpeg_remux(download_id, url, user_agent, dest, extra_args)
+        if ok or detail == "cancelled":
+            return ok, detail
+    return False, detail
+
+
+def _run_ffmpeg_remux(download_id: str, url: str, user_agent: str, dest: Path,
+                       extra_args: list[str]) -> tuple[bool, str]:
+    cmd = [
+        "ffmpeg", "-y",
+        "-headers", f"User-Agent: {user_agent}\r\n",
+        "-allowed_extensions", "ALL",
+        "-fflags", "+genpts",
+        "-i", url,
+        "-c", "copy",
+        *extra_args,
+        "-movflags", "+faststart",
+        "-f", "mp4",
+        str(dest),
+    ]
+    return _run_ffmpeg_progress(download_id, cmd, dest)
+
+
+def convert_to_mp4(download_id: str, src: Path, dest: Path) -> tuple[bool, str]:
+    """Remux a local file to MP4 (no re-encode), updating queue progress for
+    `download_id`. Used for the "convert" stage of a staged direct download
+    when the downloaded file isn't already an MP4.
+
+    Returns (success, detail) where detail is "cancelled" or an ffmpeg stderr tail.
+    """
+    cmd = [
+        "ffmpeg", "-y",
+        "-i", str(src),
+        "-c", "copy",
+        "-movflags", "+faststart",
+        "-f", "mp4",
+        str(dest),
+    ]
+    return _run_ffmpeg_progress(download_id, cmd, dest)
+
+
+def _run_ffmpeg_progress(download_id: str, cmd: list[str], dest: Path) -> tuple[bool, str]:
+    proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    stderr_tail: list[str] = []
+    duration_s: float | None = None
+    for line in proc.stderr:
+        if _is_cancelled(download_id):
+            proc.kill()
+            break
+        stderr_tail.append(line.rstrip())
+        if len(stderr_tail) > 20:
+            stderr_tail.pop(0)
+        if duration_s is None:
+            m = re.search(r"Duration:\s*(\d+):(\d+):(\d+\.?\d*)", line)
+            if m:
+                h, mn, s = int(m.group(1)), int(m.group(2)), float(m.group(3))
+                duration_s = h * 3600 + mn * 60 + s
+        m = re.search(r"time=(\d+):(\d+):(\d+\.?\d*)", line)
+        if m and duration_s:
+            h, mn, s = int(m.group(1)), int(m.group(2)), float(m.group(3))
+            elapsed = h * 3600 + mn * 60 + s
+            pct = round(min(elapsed / duration_s * 100, 99.9), 1)
+            _set(download_id, progress=pct, current_episode_progress=pct)
+    proc.wait()
+    if _is_cancelled(download_id):
+        return False, "cancelled"
+    if proc.returncode == 0 and dest.exists() and dest.stat().st_size > 0:
+        return True, ""
+    return False, "\n".join(stderr_tail[-10:])
 
 
 # ── internal helpers ──────────────────────────────────────────────────────────

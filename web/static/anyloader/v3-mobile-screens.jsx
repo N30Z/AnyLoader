@@ -536,7 +536,10 @@ function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
 
         <MobilePrefGroup label="Changelog">
           {[
-            { version: "1.2.2", label: "current", entries: ["Fixed s.to streaming/downloads (asyncio crash)", "In-app HLS playback now proxied to fix CORS/403 errors", "Fixed direct download truncated to a few seconds (server mode)", "Hardened HLS-to-MP4 remux against muxing errors"] },
+            { version: "1.3.0", label: "current", entries: ["Direct downloads now staged on server (download + convert)", "Fetch finished MP4 to device from the queue when ready", "Max 10 staged files/user, auto-expire after 30 min"] },
+            { version: "1.2.4", entries: ["HLS direct downloads now show remux progress in queue"] },
+            { version: "1.2.3", entries: ["HLS direct downloads fully remuxed to MP4 before sending"] },
+            { version: "1.2.2", entries: ["Fixed s.to streaming/downloads (asyncio crash)", "In-app HLS playback now proxied to fix CORS/403 errors", "Fixed direct download truncated to a few seconds (server mode)", "Hardened HLS-to-MP4 remux against muxing errors"] },
             { version: "1.2.0", entries: ["Notification center: unread dot, auto-open, check/delete", "New: episode, language-added & auto-download alerts", "Tap a notification to jump to its download, pre-selected", "Subscriptions show a working next-check countdown"] },
             { version: "1.1.2", entries: ["hdfilme: meinecloud.click mirrors unwrapped to real hosters", "VidHide now covers dr0pstream.com & supervideo.cc", "Fixed MixDrop packer regex variant"] },
             { version: "1.1.1", entries: ["DoodStream: browser-based Turnstile fallback for playmogo.com"] },
@@ -863,7 +866,7 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
 
     if (isServerMode) {
       const seriesUrl = s.url || s.series_url || "";
-      const links = eps.map(ep => {
+      const reqs = eps.map(ep => {
         const params = new URLSearchParams({ url: ep.url, lang, title: s.title, series_url: seriesUrl });
         if (!ep.movie) {
           params.set("season", ep.season ?? ep.n);
@@ -872,20 +875,23 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
         if (ep.all_urls && ep.all_urls.length > 1) {
           params.set("all_urls", JSON.stringify(ep.all_urls));
         }
-        return `/api/download-direct?${params}`;
+        return params;
       });
-      // Mobile: open each download in a new tab so the browser saves it to the device.
-      // 5+ episodes: stagger to avoid browser throttling.
-      const stagger = links.length >= 5 ? 5000 : 400;
+      // Stage each download server-side — they show up in the queue with
+      // progress, then become downloadable to the device once ready.
       (async () => {
-        for (let i = 0; i < links.length; i++) {
-          if (i > 0) await new Promise(r => setTimeout(r, stagger));
-          const a = document.createElement("a");
-          a.href = links[i];
-          a.download = "";
-          document.body.appendChild(a);
-          a.click();
-          document.body.removeChild(a);
+        for (const params of reqs) {
+          try {
+            const res = await fetch(`/api/download-direct?${params}`);
+            const data = await res.json().catch(() => ({}));
+            if (!data.success) {
+              alert(data.error || "Could not start download.");
+              break;
+            }
+          } catch (err) {
+            console.warn("[mobile sheet] download-direct:", err.message);
+            break;
+          }
         }
       })();
       setDl(false);
