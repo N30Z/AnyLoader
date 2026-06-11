@@ -1128,8 +1128,15 @@ function V3PrefAppearance() {
 
 const CHANGELOG = [
   {
-    version: "1.1.2",
+    version: "1.1.3",
     label: "current",
+    entries: [
+      "Fixed server-mode direct download producing only a few seconds of video",
+      "Hardened HLS-to-MP4 remux against timestamp/muxing errors",
+    ],
+  },
+  {
+    version: "1.1.2",
     entries: [
       "hdfilme: meinecloud.click mirror pages now unwrapped to their real hosters",
       "Fixed protocol-relative URL handling in hdfilme link parsing",

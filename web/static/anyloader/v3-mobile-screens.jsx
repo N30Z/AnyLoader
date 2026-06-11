@@ -530,7 +530,8 @@ function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
 
         <MobilePrefGroup label="Changelog">
           {[
-            { version: "1.1.2", label: "current", entries: ["hdfilme: meinecloud.click mirrors unwrapped to real hosters", "VidHide now covers dr0pstream.com & supervideo.cc", "Fixed MixDrop packer regex variant"] },
+            { version: "1.1.3", label: "current", entries: ["Fixed direct download truncated to a few seconds (server mode)", "Hardened HLS-to-MP4 remux against muxing errors"] },
+            { version: "1.1.2", entries: ["hdfilme: meinecloud.click mirrors unwrapped to real hosters", "VidHide now covers dr0pstream.com & supervideo.cc", "Fixed MixDrop packer regex variant"] },
             { version: "1.1.1", entries: ["DoodStream: browser-based Turnstile fallback for playmogo.com"] },
             { version: "1.1.0", entries: ["New site: einschalten.in (German movies)", "New site: hdfilme.win (German movies & series)"] },
             { version: "1.0.5", entries: ["New extractor: MixDrop (+ 10 mirror domains)", "New extractor: StreamRuby incl. moflix-stream.fans", "VidHide extractor now covers filelions, dhtpre & more"] },
