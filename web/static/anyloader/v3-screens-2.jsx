@@ -1134,8 +1134,15 @@ function V3PrefAppearance() {
 
 const CHANGELOG = [
   {
-    version: "1.2.0",
+    version: "1.2.1",
     label: "current",
+    entries: [
+      "Fixed s.to streaming/downloads failing with a Playwright asyncio error",
+      "In-app HLS playback now proxies playlists and segments through the server, fixing CORS/403 failures on some CDNs",
+    ],
+  },
+  {
+    version: "1.2.0",
     entries: [
       "Notification center: bell now shows a dot only with unread items, opens automatically on unread, and the modal lets you check off, delete, or jump straight into the matching download with the episode pre-selected",
       "New notification types for new episodes, newly added preferred languages, and auto-downloaded episodes",

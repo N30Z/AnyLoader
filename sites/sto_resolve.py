@@ -31,6 +31,7 @@ shared session, making the browser unnecessary for the queued call.
 
 from __future__ import annotations
 
+import asyncio
 import atexit
 import concurrent.futures
 import logging
@@ -60,12 +61,29 @@ _browser_executor = concurrent.futures.ThreadPoolExecutor(
 )
 
 
+def _clear_stray_running_loop() -> None:
+    """Clear a stale asyncio "running loop" flag on this thread, if present.
+
+    Playwright's sync API refuses to start if `asyncio.get_running_loop()`
+    succeeds on the calling thread. The dedicated `_browser_executor` worker
+    thread can end up with this flag still set from a previous Playwright
+    connection's greenlet-based dispatcher, even though no loop is actually
+    running here. Clearing it mirrors the workaround used by nest_asyncio.
+    """
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    asyncio.events._set_running_loop(None)
+
+
 def _ensure_browser() -> None:
     global _browser, _camoufox_ctx
     if _browser is not None:
         return
     from camoufox.sync_api import Camoufox
 
+    _clear_stray_running_loop()
     logger.info("[sto_resolve] Starting camoufox (headless=False for Turnstile) ...")
     _camoufox_ctx = Camoufox(headless=False)
     _browser = _camoufox_ctx.__enter__()

@@ -14,7 +14,7 @@ import time
 from datetime import datetime
 from functools import wraps
 from pathlib import Path
-from urllib.parse import quote, urlparse
+from urllib.parse import quote, urljoin, urlparse
 
 import requests
 from bs4 import BeautifulSoup
@@ -55,7 +55,7 @@ except Exception as e:
 
 # ── constants ─────────────────────────────────────────────────────────────────
 
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 
 # Cache-busting token for static assets (?v=...). Computed once at import so the
 # browser can cache the ~330 KB of JSX between page loads within a server run;
@@ -79,6 +79,33 @@ _SERVER_MODE = False
 
 _VIDEO_EXTS = {".mp4", ".mkv", ".avi", ".webm", ".ts", ".m4v", ".mov"}
 _HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+
+_M3U8_URI_ATTR_RE = re.compile(r'URI="([^"]+)"')
+
+
+def _stream_proxy_url(raw_url: str, base_url: str) -> str:
+    """Resolve a (possibly relative) playlist/segment URL and wrap it in stream-proxy."""
+    return "/api/stream-proxy?url=" + quote(urljoin(base_url, raw_url), safe="")
+
+
+def _rewrite_m3u8(text: str, base_url: str) -> str:
+    """Rewrite all playlist/segment/key URIs in an HLS playlist to route through
+    /api/stream-proxy, so the browser only ever talks to our own origin."""
+    out_lines = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            out_lines.append(line)
+        elif stripped.startswith("#"):
+            if "URI=" in stripped:
+                stripped = _M3U8_URI_ATTR_RE.sub(
+                    lambda m: 'URI="%s"' % _stream_proxy_url(m.group(1), base_url),
+                    stripped,
+                )
+            out_lines.append(stripped)
+        else:
+            out_lines.append(_stream_proxy_url(stripped, base_url))
+    return "\n".join(out_lines)
 
 DEFAULT_PREFS: dict = {
     "theme": "dark",
@@ -1144,12 +1171,9 @@ def register_routes(app) -> None:
             if not direct_url:
                 return jsonify({"success": False, "error": "Could not resolve a direct media URL"}), 404
             is_hls = ".m3u8" in direct_url
-            if is_hls:
-                # HLS URLs are IP-locked by the CDN; browser must fetch segments directly.
-                stream_url = direct_url
-            else:
-                # MP4: proxy through server to support Range requests and avoid CORS issues.
-                stream_url = "/api/stream-proxy?url=" + quote(direct_url, safe="")
+            # Proxy through the server to support Range requests and avoid CORS
+            # issues — many CDNs reject cross-origin playlist/segment requests.
+            stream_url = "/api/stream-proxy?url=" + quote(direct_url, safe="")
             return jsonify({"success": True, "url": stream_url, "is_hls": is_hls})
         except Exception as exc:
             logger.error("stream-play error: %s", exc)
@@ -1158,7 +1182,13 @@ def register_routes(app) -> None:
     @app.route("/api/stream-proxy")
     @login_required
     def api_stream_proxy():
-        """Proxy a CDN MP4 URL for inline playback with Range request support."""
+        """Proxy a CDN media URL for inline playback with Range request support.
+
+        HLS playlists (.m3u8) are fetched, parsed, and rewritten so that every
+        referenced playlist/segment/key URL also routes back through this proxy —
+        otherwise the browser would hit the CDN cross-origin directly and most
+        CDNs either reject it (no CORS headers) or return 403 for foreign referrers.
+        """
         if not server_mode:
             abort(404)
         target_url = request.args.get("url", "").strip()
@@ -1166,8 +1196,18 @@ def register_routes(app) -> None:
             return "Missing url", 400
         _ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
         try:
-            range_header = request.headers.get("Range")
             upstream_headers = {"User-Agent": _ua}
+            if urlparse(target_url).path.endswith(".m3u8"):
+                upstream = requests.get(target_url, timeout=30, headers=upstream_headers)
+                if not upstream.ok:
+                    return jsonify({"error": f"Upstream returned {upstream.status_code}"}), upstream.status_code
+                body = _rewrite_m3u8(upstream.text, target_url)
+                return Response(
+                    body,
+                    headers={"Content-Type": "application/vnd.apple.mpegurl"},
+                    status=200,
+                )
+            range_header = request.headers.get("Range")
             if range_header:
                 upstream_headers["Range"] = range_header
             upstream = requests.get(target_url, stream=True, timeout=30, headers=upstream_headers)
