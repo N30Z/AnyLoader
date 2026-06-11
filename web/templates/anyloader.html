@@ -75,6 +75,7 @@
 <script type="text/babel" src="{{ url_for('static', filename='anyloader/v3-mobile-screens.jsx') }}?v={{ static_version }}"></script>
 <script type="text/babel" src="{{ url_for('static', filename='anyloader/v3-queue.jsx') }}?v={{ static_version }}"></script>
 <script type="text/babel" src="{{ url_for('static', filename='anyloader/v3-live.jsx') }}?v={{ static_version }}"></script>
+<script type="text/babel" src="{{ url_for('static', filename='anyloader/v3-notifications.jsx') }}?v={{ static_version }}"></script>
 
 <script type="text/babel" data-presets="react">
 {% raw %}
@@ -118,6 +119,7 @@ function App() {
   const [query, setQuery]       = React.useState("");
   const [modalItem, setModal]   = React.useState(null);
   const [showQueue, setQueue]   = React.useState(false);
+  const [showNotifs, setShowNotifs] = React.useState(false);
   const [scale, setScale]       = React.useState(1);
   const [isMobile, setMobile]   = React.useState(isSmartphone());
 
@@ -139,10 +141,31 @@ function App() {
 
   React.useEffect(() => {
     const onKey = e => {
-      if (e.key === "Escape") { setModal(null); setQueue(false); }
+      if (e.key === "Escape") { setModal(null); setQueue(false); setShowNotifs(false); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // Notifications: load on mount, auto-open the modal once if there are
+  // unread items, and react to bell clicks / store updates from anywhere.
+  React.useEffect(() => {
+    let autoOpened = false;
+    const maybeAutoOpen = () => {
+      if (!autoOpened && window.notificationsStore?.loaded() && window.notificationsStore.unreadCount() > 0) {
+        autoOpened = true;
+        setShowNotifs(true);
+      }
+    };
+    const onChanged = () => maybeAutoOpen();
+    const onOpen = () => setShowNotifs(true);
+    window.addEventListener("al:notifications-changed", onChanged);
+    window.addEventListener("al:open-notifications", onOpen);
+    window.notificationsStore?.refresh().then(maybeAutoOpen);
+    return () => {
+      window.removeEventListener("al:notifications-changed", onChanged);
+      window.removeEventListener("al:open-notifications", onOpen);
+    };
   }, []);
 
   const onNavigate = (t, p) => {
@@ -172,6 +195,8 @@ function App() {
     prefs:  <LiveV3Preferences    onNavigate={onNavigate} onOpenQueue={onOpenQueue} />,
   };
 
+  const onOpenSeriesFromNotif = (item) => { setShowNotifs(false); onOpenSeries(item); };
+
   if (isMobile) {
     return (
       <div style={{
@@ -183,6 +208,7 @@ function App() {
         {modalItem && !isMovie(modalItem) && <V3MobileDownloadSheet series={modalItem} onClose={() => setModal(null)} />}
         {modalItem &&  isMovie(modalItem) && <V3MobileMovieSheet    series={modalItem} onClose={() => setModal(null)} />}
         {showQueue && <LiveV3Queue mobile={true} onClose={() => setQueue(false)} />}
+        {showNotifs && <V3NotificationModal mobile={true} onClose={() => setShowNotifs(false)} onOpenSeries={onOpenSeriesFromNotif} />}
       </div>
     );
   }
@@ -195,6 +221,7 @@ function App() {
           {modalItem && !isMovie(modalItem) && <V3DownloadModal series={modalItem} onClose={() => setModal(null)} />}
           {modalItem &&  isMovie(modalItem) && <V3MovieModal    series={modalItem} onClose={() => setModal(null)} />}
           {showQueue && <LiveV3Queue onClose={() => setQueue(false)} />}
+          {showNotifs && <V3NotificationModal onClose={() => setShowNotifs(false)} onOpenSeries={onOpenSeriesFromNotif} />}
         </div>
       </div>
     </div>

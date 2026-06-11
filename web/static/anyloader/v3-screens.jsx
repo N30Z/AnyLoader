@@ -73,10 +73,7 @@ function V3Nav({ active = "home", query = "", onNavigate = () => {}, onSearch = 
         <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, color: v3.textMute }}>⌘K</span>
       </div>
 
-      <button onClick={() => onNavigate("subs")} style={{ background: "transparent", border: "none", color: v3.textDim, cursor: "pointer", padding: 6, position: "relative" }}>
-        <Icon name="bell" size={15} />
-        <span style={{ position: "absolute", top: 2, right: 2, width: 6, height: 6, borderRadius: "50%", background: v3.active }}></span>
-      </button>
+      <NotificationBellButton size={15} />
       <a href="https://discord.gg/5FvATPsPSa" target="_blank" rel="noopener noreferrer" title="Report a bug on Discord" style={{ background: "transparent", border: "none", color: v3.textDim, cursor: "pointer", padding: 6, display: "flex", alignItems: "center", textDecoration: "none" }}>
         <Icon name="bug" size={15} />
       </a>
@@ -448,8 +445,19 @@ function V3DownloadModal({ series, onClose = () => {} }) {
 
   const [availLangs, setAvailLangs] = React.useState(langs);
   const [lang, setLang]           = React.useState(_matchLang(PREFS.downloads.defaultLang, langs));
-  const [sel, setSel]             = React.useState({});
-  const [openSeasons, setOpenSeasons] = React.useState({ 1: true, 2: true });
+  const [sel, setSel]             = React.useState(() => {
+    if (s.preselect && s.preselect.length) {
+      return Object.fromEntries(s.preselect.map(p => [`${p.season}-${p.episode}`, true]));
+    }
+    return {};
+  });
+  const [openSeasons, setOpenSeasons] = React.useState(() => {
+    const open = { 1: true, 2: true };
+    if (s.preselect && s.preselect.length) {
+      s.preselect.forEach(p => { open[p.season] = true; });
+    }
+    return open;
+  });
   const [downloading, setDl]      = React.useState(false);
   const [playItem, setPlayItem]   = React.useState(null);
   const [subscribed, setSubscribed]   = React.useState(s.isSubscribed ?? false);

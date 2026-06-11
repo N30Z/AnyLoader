@@ -384,6 +384,12 @@ function V3Subscriptions({ onNavigate = () => {}, onOpenSeries = () => {}, onOpe
   React.useEffect(() => { setSubs([...SUBSCRIPTIONS]); }, [SUBSCRIPTIONS.length]);
 
   const interval = PREFS.subscriptions?.checkInterval ?? 6;
+  const [nextCheck, setNextCheck] = React.useState(() => _fmtCountdown(window.NEXT_CHECK_AT));
+
+  React.useEffect(() => {
+    const id = setInterval(() => setNextCheck(_fmtCountdown(window.NEXT_CHECK_AT)), 30000);
+    return () => clearInterval(id);
+  }, []);
 
   const onCheckNow = async () => {
     if (checking) return;
@@ -434,7 +440,7 @@ function V3Subscriptions({ onNavigate = () => {}, onOpenSeries = () => {}, onOpe
           Subscriptions
         </h1>
         <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 11, color: v3.textMute, letterSpacing: "0.04em" }}>
-          {subs.length} active · auto-checked every {interval} h
+          {subs.length} active · auto-checked every {interval} h · next check in {nextCheck}
         </span>
         <div style={{ flex: 1 }}></div>
         <button onClick={onCheckNow} disabled={checking} style={{
@@ -1128,11 +1134,21 @@ function V3PrefAppearance() {
 
 const CHANGELOG = [
   {
-    version: "1.1.3",
+    version: "1.2.2",
     label: "current",
     entries: [
+      "Fixed s.to streaming/downloads failing with a Playwright asyncio error",
+      "In-app HLS playback now proxies playlists and segments through the server, fixing CORS/403 failures on some CDNs",
       "Fixed server-mode direct download producing only a few seconds of video",
       "Hardened HLS-to-MP4 remux against timestamp/muxing errors",
+    ],
+  },
+  {
+    version: "1.2.0",
+    entries: [
+      "Notification center: bell now shows a dot only with unread items, opens automatically on unread, and the modal lets you check off, delete, or jump straight into the matching download with the episode pre-selected",
+      "New notification types for new episodes, newly added preferred languages, and auto-downloaded episodes",
+      "Subscriptions now show an accurate next-check countdown driven by the configured check interval",
     ],
   },
   {
