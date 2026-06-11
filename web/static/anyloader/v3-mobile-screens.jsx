@@ -536,7 +536,8 @@ function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
 
         <MobilePrefGroup label="Changelog">
           {[
-            { version: "1.2.2", label: "current", entries: ["Fixed s.to streaming/downloads (asyncio crash)", "In-app HLS playback now proxied to fix CORS/403 errors", "Fixed direct download truncated to a few seconds (server mode)", "Hardened HLS-to-MP4 remux against muxing errors"] },
+            { version: "1.2.3", label: "current", entries: ["HLS direct downloads fully remuxed to MP4 before sending"] },
+            { version: "1.2.2", entries: ["Fixed s.to streaming/downloads (asyncio crash)", "In-app HLS playback now proxied to fix CORS/403 errors", "Fixed direct download truncated to a few seconds (server mode)", "Hardened HLS-to-MP4 remux against muxing errors"] },
             { version: "1.2.0", entries: ["Notification center: unread dot, auto-open, check/delete", "New: episode, language-added & auto-download alerts", "Tap a notification to jump to its download, pre-selected", "Subscriptions show a working next-check countdown"] },
             { version: "1.1.2", entries: ["hdfilme: meinecloud.click mirrors unwrapped to real hosters", "VidHide now covers dr0pstream.com & supervideo.cc", "Fixed MixDrop packer regex variant"] },
             { version: "1.1.1", entries: ["DoodStream: browser-based Turnstile fallback for playmogo.com"] },

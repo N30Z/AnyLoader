@@ -55,7 +55,7 @@ except Exception as e:
 
 # ── constants ─────────────────────────────────────────────────────────────────
 
-VERSION = "1.2.2"
+VERSION = "1.2.3"
 
 # Cache-busting token for static assets (?v=...). Computed once at import so the
 # browser can cache the ~330 KB of JSX between page loads within a server run;
@@ -1033,54 +1033,61 @@ def register_routes(app) -> None:
             _ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
             is_hls = ".m3u8" in direct_url
             if is_hls:
-                # Remux HLS → fragmented MP4 via ffmpeg piped to stdout.
-                # frag_keyframe+empty_moov allows streaming without seeking.
+                # Remux HLS → MP4 via ffmpeg into a temp file, then stream that file.
+                # Writing to a seekable file (rather than piping a fragmented MP4 to
+                # stdout) lets ffmpeg write a normal moov atom up front, gives us a
+                # real Content-Length, and lets us detect a failed remux *before*
+                # sending any bytes instead of silently delivering a truncated file.
                 filename = f"{filename_stem}.mp4"
                 import subprocess as _sp
-                import threading as _threading
-                ffmpeg_cmd = [
-                    "ffmpeg", "-y",
-                    "-headers", f"User-Agent: {_ua}\r\n",
-                    "-allowed_extensions", "ALL",
-                    "-fflags", "+genpts",
-                    "-i", direct_url,
-                    "-c", "copy",
-                    "-movflags", "frag_keyframe+empty_moov+default_base_moof",
-                    "-avoid_negative_ts", "make_zero",
-                    "-max_muxing_queue_size", "9999",
-                    "-f", "mp4",
-                    "pipe:1",
-                ]
-                def _ffmpeg_stream():
-                    proc = _sp.Popen(ffmpeg_cmd, stdout=_sp.PIPE, stderr=_sp.PIPE)
-                    stderr_tail: list[str] = []
-                    def _drain_stderr():
-                        for line in proc.stderr:
-                            stderr_tail.append(line.decode(errors="replace").rstrip())
-                            if len(stderr_tail) > 20:
-                                stderr_tail.pop(0)
-                    t = _threading.Thread(target=_drain_stderr, daemon=True)
-                    t.start()
-                    try:
-                        while True:
-                            chunk = proc.stdout.read(65536)
-                            if not chunk:
-                                break
-                            yield chunk
-                    finally:
-                        proc.stdout.close()
-                        proc.wait()
-                        t.join(timeout=2)
-                        if proc.returncode != 0:
-                            logger.error(
-                                "download-direct: ffmpeg exited with code %s for %s\n%s",
-                                proc.returncode, direct_url, "\n".join(stderr_tail[-10:]),
-                            )
+                import uuid as _uuid
+                tmp_dir = DATA_DIR / "tmp"
+                tmp_dir.mkdir(parents=True, exist_ok=True)
+                tmp_path = tmp_dir / f"{_uuid.uuid4().hex}.mp4"
+
+                def _remux(extra_args: list[str]) -> "_sp.CompletedProcess":
+                    cmd = [
+                        "ffmpeg", "-y",
+                        "-headers", f"User-Agent: {_ua}\r\n",
+                        "-allowed_extensions", "ALL",
+                        "-fflags", "+genpts",
+                        "-i", direct_url,
+                        "-c", "copy",
+                        *extra_args,
+                        "-movflags", "+faststart",
+                        "-f", "mp4",
+                        str(tmp_path),
+                    ]
+                    return _sp.run(cmd, stdout=_sp.PIPE, stderr=_sp.PIPE)
+
+                proc = _remux(["-bsf:a", "aac_adtstoasc"])
+                if proc.returncode != 0:
+                    tmp_path.unlink(missing_ok=True)
+                    proc = _remux([])  # retry: audio isn't ADTS AAC
+                if proc.returncode != 0 or not tmp_path.exists() or tmp_path.stat().st_size == 0:
+                    logger.error(
+                        "download-direct: ffmpeg remux failed (code=%s) for %s\n%s",
+                        proc.returncode, direct_url, proc.stderr.decode(errors="replace")[-2000:],
+                    )
+                    tmp_path.unlink(missing_ok=True)
+                    return "ffmpeg remux failed", 500
+
                 resp_headers = {
                     "Content-Disposition": f'attachment; filename="{filename}"',
                     "Content-Type": "video/mp4",
+                    "Content-Length": str(tmp_path.stat().st_size),
                 }
-                return Response(stream_with_context(_ffmpeg_stream()),
+                def _stream_and_cleanup():
+                    try:
+                        with open(tmp_path, "rb") as f:
+                            while True:
+                                chunk = f.read(65536)
+                                if not chunk:
+                                    break
+                                yield chunk
+                    finally:
+                        tmp_path.unlink(missing_ok=True)
+                return Response(stream_with_context(_stream_and_cleanup()),
                                 headers=resp_headers, status=200)
             else:
                 filename = f"{filename_stem}.mp4"

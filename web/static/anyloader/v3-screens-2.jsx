@@ -1134,8 +1134,14 @@ function V3PrefAppearance() {
 
 const CHANGELOG = [
   {
-    version: "1.2.2",
+    version: "1.2.3",
     label: "current",
+    entries: [
+      "Server-mode HLS direct downloads are now fully remuxed to MP4 before sending, fixing truncated downloads",
+    ],
+  },
+  {
+    version: "1.2.2",
     entries: [
       "Fixed s.to streaming/downloads failing with a Playwright asyncio error",
       "In-app HLS playback now proxies playlists and segments through the server, fixing CORS/403 failures on some CDNs",
