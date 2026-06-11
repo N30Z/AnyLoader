@@ -383,10 +383,7 @@ function V3MobileHomePage({ onNavigate = () => {}, onOpenSeries = () => {}, onOp
           <button onClick={() => onNavigate("search")} style={{ background: "transparent", border: "none", color: v3.textDim, padding: 4, position: "relative", cursor: "pointer" }}>
             <Icon name="search" size={18} />
           </button>
-          <button onClick={() => onNavigate("subs")} style={{ background: "transparent", border: "none", color: v3.textDim, padding: 4, position: "relative", cursor: "pointer" }}>
-            <Icon name="bell" size={18} />
-            <span style={{ position: "absolute", top: 2, right: 2, width: 6, height: 6, borderRadius: "50%", background: v3.active }}></span>
-          </button>
+          <NotificationBellButton size={18} style={{ padding: 4 }} />
         </div>
       </div>
 

@@ -96,9 +96,14 @@ const api = {
   async addSubscription(sub)      { return (await _fetch("POST", "/api/subscriptions", sub)).subscription; },
   async checkSubscriptionUrl(url) { return (await _fetch("POST", "/api/subscriptions/check-url", { series_url: url })).subscription; },
   async triggerSubscriptionCheck() { return _fetch("POST", "/api/subscriptions/check"); },
-  async subscriptionNotifications() { return (await _fetch("GET", "/api/subscriptions/notifications")).notifications; },
   async updateSubscription(id, patch)  { return _fetch("PUT", `/api/subscriptions/${id}`, patch); },
   async deleteSubscription(id)    { return _fetch("DELETE", `/api/subscriptions/${id}`); },
+
+  /* ── Notifications ──────────────────────────────────────────────── */
+  async notifications()           { return (await _fetch("GET", "/api/notifications")).notifications; },
+  async setNotificationRead(id, read) { return _fetch("PUT", `/api/notifications/${id}`, { read }); },
+  async markAllNotificationsRead()    { return _fetch("POST", "/api/notifications/read-all"); },
+  async deleteNotification(id)        { return _fetch("DELETE", `/api/notifications/${id}`); },
 
   /* ── Favourites ─────────────────────────────────────────────────── */
   async getFavourites()           { return (await _fetch("GET",  "/api/favourites")).picks; },

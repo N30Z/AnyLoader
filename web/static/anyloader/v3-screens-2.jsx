@@ -384,6 +384,12 @@ function V3Subscriptions({ onNavigate = () => {}, onOpenSeries = () => {}, onOpe
   React.useEffect(() => { setSubs([...SUBSCRIPTIONS]); }, [SUBSCRIPTIONS.length]);
 
   const interval = PREFS.subscriptions?.checkInterval ?? 6;
+  const [nextCheck, setNextCheck] = React.useState(() => _fmtCountdown(window.NEXT_CHECK_AT));
+
+  React.useEffect(() => {
+    const id = setInterval(() => setNextCheck(_fmtCountdown(window.NEXT_CHECK_AT)), 30000);
+    return () => clearInterval(id);
+  }, []);
 
   const onCheckNow = async () => {
     if (checking) return;
@@ -434,7 +440,7 @@ function V3Subscriptions({ onNavigate = () => {}, onOpenSeries = () => {}, onOpe
           Subscriptions
         </h1>
         <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 11, color: v3.textMute, letterSpacing: "0.04em" }}>
-          {subs.length} active · auto-checked every {interval} h
+          {subs.length} active · auto-checked every {interval} h · next check in {nextCheck}
         </span>
         <div style={{ flex: 1 }}></div>
         <button onClick={onCheckNow} disabled={checking} style={{
@@ -1128,8 +1134,16 @@ function V3PrefAppearance() {
 
 const CHANGELOG = [
   {
-    version: "1.1.2",
+    version: "1.2.0",
     label: "current",
+    entries: [
+      "Notification center: bell now shows a dot only with unread items, opens automatically on unread, and the modal lets you check off, delete, or jump straight into the matching download with the episode pre-selected",
+      "New notification types for new episodes, newly added preferred languages, and auto-downloaded episodes",
+      "Subscriptions now show an accurate next-check countdown driven by the configured check interval",
+    ],
+  },
+  {
+    version: "1.1.2",
     entries: [
       "hdfilme: meinecloud.click mirror pages now unwrapped to their real hosters",
       "Fixed protocol-relative URL handling in hdfilme link parsing",

@@ -139,6 +139,54 @@ const favourites = {
 favourites.init();
 
 /* ------------------------------------------------------------------ */
+/* Notifications store — backed by /api/notifications. Caches the list */
+/* in memory, emits "al:notifications-changed" on every mutation, and  */
+/* "al:open-notifications" when a bell button is clicked (the App      */
+/* shell listens for this to open the notification modal).             */
+/* ------------------------------------------------------------------ */
+const notificationsStore = {
+  _items: [],
+  _loaded: false,
+
+  async refresh() {
+    try {
+      const notifs = await window.api.notifications();
+      this._items = notifs || [];
+    } catch (e) {
+      this._items = [];
+    }
+    this._loaded = true;
+    this._emit();
+  },
+
+  _emit() { window.dispatchEvent(new Event("al:notifications-changed")); },
+
+  loaded() { return this._loaded; },
+  getAll() { return [...this._items]; },
+  unreadCount() { return this._items.filter(n => !n.read).length; },
+
+  async setRead(id, read) {
+    this._items = this._items.map(n => n.id === id ? { ...n, read } : n);
+    this._emit();
+    try { await window.api.setNotificationRead(id, read); } catch (e) { console.warn("[notifications] setRead:", e.message); }
+  },
+
+  async markAllRead() {
+    this._items = this._items.map(n => ({ ...n, read: true }));
+    this._emit();
+    try { await window.api.markAllNotificationsRead(); } catch (e) { console.warn("[notifications] markAllRead:", e.message); }
+  },
+
+  async remove(id) {
+    this._items = this._items.filter(n => n.id !== id);
+    this._emit();
+    try { await window.api.deleteNotification(id); } catch (e) { console.warn("[notifications] remove:", e.message); }
+  },
+
+  open() { window.dispatchEvent(new Event("al:open-notifications")); },
+};
+
+/* ------------------------------------------------------------------ */
 /* Language normalization — maps between short ("de-dub") and long     */
 /* ("German Dub") forms so preferred-language matching works across    */
 /* sites that use different naming conventions.                        */
@@ -498,4 +546,4 @@ function V3VideoPlayer({ item, onClose }) {
   );
 }
 
-Object.assign(window, { SAMPLE_TITLES, SAMPLE_QUEUE, SAMPLE_SUBS, STATS, MediaCover, Icon, favourites, V3VideoPlayer });
+Object.assign(window, { SAMPLE_TITLES, SAMPLE_QUEUE, SAMPLE_SUBS, STATS, MediaCover, Icon, favourites, notificationsStore, V3VideoPlayer });

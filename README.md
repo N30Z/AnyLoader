@@ -180,7 +180,9 @@ data/                    # Created at runtime
 | GET/PUT/DELETE | `/api/subscriptions/<id>` | Get, update, or delete a subscription |
 | GET/POST | `/api/subscriptions/check-url` | Validate a series URL for subscription |
 | POST | `/api/subscriptions/check` | Trigger manual new-episode check |
-| GET | `/api/subscriptions/notifications` | Poll pending subscription notifications |
+| GET | `/api/notifications` | List notifications (new episodes, language added, auto-downloads) |
+| POST | `/api/notifications/read-all` | Mark all notifications as read |
+| PUT/DELETE | `/api/notifications/<id>` | Mark a notification read/unread, or delete it |
 | POST | `/api/admin/reload` | Hot-reload site + extractor modules |
 | POST | `/api/debug/links` | Debug: extract raw hoster links for a URL |
 

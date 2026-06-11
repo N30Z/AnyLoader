@@ -16,6 +16,19 @@
 
 /* ── normalisers: API → screen shape ─────────────────────────────── */
 
+// Format an epoch-seconds timestamp as a short "in Xh Ym" / "in Xm" countdown,
+// or "now" / "—" for past / missing values.
+function _fmtCountdown(epochSeconds) {
+  if (!epochSeconds) return "—";
+  const diff = Math.round(epochSeconds - Date.now() / 1000);
+  if (diff <= 0) return "now";
+  const mins = Math.round(diff / 60);
+  if (mins < 60) return `${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  const rem = mins % 60;
+  return rem ? `${hrs}h ${rem}m` : `${hrs}h`;
+}
+
 // pick a stable colour hue from a string so each title looks different
 function _hueFromTitle(t) {
   let h = 0;
@@ -354,6 +367,10 @@ function LiveV3Subscriptions({ mobile = false, ...props }) {
     () => api.subscriptions(),
     data => {
       const subs = data.subscriptions || [];
+      window.NEXT_CHECK_AT = data.next_check_at || null;
+      if (data.check_interval) {
+        PREFS.subscriptions = { ...PREFS.subscriptions, checkInterval: data.check_interval };
+      }
       if (subs.length) {
         window.SUBSCRIPTIONS = subs.map(s => {
           let lastChecked = "Never";

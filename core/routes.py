@@ -55,7 +55,7 @@ except Exception as e:
 
 # ── constants ─────────────────────────────────────────────────────────────────
 
-VERSION = "1.1.2"
+VERSION = "1.2.0"
 
 # Cache-busting token for static assets (?v=...). Computed once at import so the
 # browser can cache the ~330 KB of JSX between page loads within a server run;
@@ -67,8 +67,12 @@ DATA_DIR = _APP_ROOT / "data"
 PREFS_FILE = DATA_DIR / "preferences.json"
 PROGRESS_FILE = DATA_DIR / "watch_progress.json"
 SUBS_FILE = DATA_DIR / "subscriptions.json"
+NOTIFS_FILE = DATA_DIR / "notifications.json"
 USERS_FILE = DATA_DIR / "users.json"
 USERS_DIR = DATA_DIR / "users"
+
+# Max persisted notifications per user — older entries are dropped.
+_MAX_NOTIFICATIONS = 200
 
 # Set by register_routes() — controls auth enforcement and per-user data.
 _SERVER_MODE = False
@@ -88,6 +92,7 @@ DEFAULT_PREFS: dict = {
     "animations_enabled": True,
     "plex_enabled": False,
     "plex_token": "",
+    "check_interval": 6,
 }
 
 # Maps frontend language labels → download_manager language codes
@@ -106,8 +111,11 @@ _prefs_lock = threading.Lock()
 _progress_lock = threading.Lock()
 _subs_lock = threading.Lock()
 _users_lock = threading.Lock()
-_subscription_notifications: list[dict] = []
 _notifications_lock = threading.Lock()
+
+# Updated by the subscription checker loop — epoch seconds of the next
+# scheduled check. Exposed via /api/subscriptions for the UI countdown.
+_next_check_at: float = time.time() + 30
 
 # ── helpers: preferences ──────────────────────────────────────────────────────
 
@@ -164,6 +172,41 @@ def _save_subs(subs: list, username: str | None = None) -> None:
     target = _user_dir(username) / "subscriptions.json" if (_SERVER_MODE and username) else SUBS_FILE
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(subs, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+# ── helpers: notifications ────────────────────────────────────────────────────
+
+def _load_notifications(username: str | None = None) -> list:
+    target = _user_dir(username) / "notifications.json" if (_SERVER_MODE and username) else NOTIFS_FILE
+    try:
+        if target.exists():
+            return json.loads(target.read_text(encoding="utf-8"))
+    except Exception:
+        pass
+    return []
+
+
+def _save_notifications(notifs: list, username: str | None = None) -> None:
+    target = _user_dir(username) / "notifications.json" if (_SERVER_MODE and username) else NOTIFS_FILE
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(notifs, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def _add_notification(notif: dict, username: str | None = None) -> dict:
+    """Persist a new notification (unread, newest-first) for *username* (or local mode)."""
+    with _notifications_lock:
+        notifs = _load_notifications(username)
+        new_id = max((n.get("id", 0) for n in notifs), default=0) + 1
+        entry = {
+            "id": new_id,
+            "read": False,
+            "created_at": datetime.now().isoformat(),
+            **notif,
+        }
+        notifs.insert(0, entry)
+        del notifs[_MAX_NOTIFICATIONS:]
+        _save_notifications(notifs, username)
+        return entry
 
 
 # ── helpers: users ────────────────────────────────────────────────────────────
@@ -257,6 +300,26 @@ def _episode_lang_keys(data: dict, lang_label: str) -> set[str]:
     return keys
 
 
+def _key_to_episode_info(data: dict, key: str) -> dict | None:
+    """Resolve a stable episode/movie key (see ``_episode_lang_keys``) back to
+    a small dict describing it, for use in notification payloads."""
+    m = re.match(r"^S(\d+)E(\d+)$", key)
+    if m:
+        season, episode = int(m.group(1)), int(m.group(2))
+        for eps in data.get("episodes", {}).values():
+            for ep in eps:
+                if ep.get("season") == season and ep.get("episode") == episode:
+                    return {"season": season, "episode": episode, "title": ep.get("title", "")}
+        return {"season": season, "episode": episode, "title": ""}
+    if key.startswith("M"):
+        ident = key[1:]
+        for i, mv in enumerate(data.get("movies", []) or []):
+            if str(mv.get("url") or i) == ident:
+                return {"movie": True, "title": mv.get("title", ""), "url": mv.get("url", "")}
+        return {"movie": True, "title": "", "url": ""}
+    return None
+
+
 def _check_subscriptions_once(username: str | None = None) -> None:
     with _subs_lock:
         subs = _load_subs(username)
@@ -321,6 +384,20 @@ def _check_subscriptions_once(username: str | None = None) -> None:
                             to_dl, sub["title"], lang_code, prefs,
                             series_url=sub["series_url"], site=sub.get("site", ""),
                         )
+                        _add_notification({
+                            "type": "auto_download",
+                            "sub_id": sub["id"],
+                            "title": sub["title"],
+                            "series_url": sub["series_url"],
+                            "site": sub.get("site", ""),
+                            "cover": sub.get("cover", ""),
+                            "language": lang_label,
+                            "episodes": [
+                                {"season": ep["season"], "episode": ep["episode"], "title": ep.get("title", "")}
+                                for ep in to_dl
+                            ],
+                            "count": len(to_dl),
+                        }, username=username)
                         if _push:
                             _push.send_push_to_all({
                                 "title": "AnyLoader Auto-Download",
@@ -334,26 +411,45 @@ def _check_subscriptions_once(username: str | None = None) -> None:
                 sub["auto_downloaded_keys"] = list(auto_dl_keys)
                 sub["pending_lang_keys"] = pending
 
-            # ── notify on new episodes available in the preferred language ─────
+            # ── notify on new episodes / newly-added preferred language ────────
             if sub.get("notify"):
                 lang_label = sub.get("language", "") or ""
                 cur_keys = _episode_lang_keys(data, lang_label)
+                cur_all_keys = _episode_lang_keys(data, "")
                 prev = sub.get("notified_lang_keys")
+                prev_all = set(sub.get("all_episode_keys", []))
                 if prev is None:
                     # First check: seed the baseline silently so we don't
                     # notify about the entire existing back-catalogue.
                     sub["notified_lang_keys"] = sorted(cur_keys)
+                    sub["all_episode_keys"] = sorted(cur_all_keys)
                 else:
                     new_keys = cur_keys - set(prev)
                     if new_keys:
-                        with _notifications_lock:
-                            _subscription_notifications.append({
-                                "id": sub["id"],
+                        # Episodes that already existed (in another language) vs.
+                        # episodes that are entirely new to the series.
+                        brand_new = sorted(k for k in new_keys if k not in prev_all)
+                        lang_added = sorted(k for k in new_keys if k in prev_all)
+
+                        def _notify_keys(keys: list[str], ntype: str) -> None:
+                            episodes = [info for k in keys if (info := _key_to_episode_info(data, k))]
+                            _add_notification({
+                                "type": ntype,
+                                "sub_id": sub["id"],
                                 "title": sub["title"],
-                                "new_episodes": len(new_keys),
                                 "series_url": sub["series_url"],
+                                "site": sub.get("site", ""),
+                                "cover": sub.get("cover", ""),
                                 "language": lang_label,
-                            })
+                                "episodes": episodes,
+                                "count": len(episodes),
+                            }, username=username)
+
+                        if brand_new:
+                            _notify_keys(brand_new, "new_episode")
+                        if lang_added:
+                            _notify_keys(lang_added, "lang_added")
+
                         if _push:
                             try:
                                 _push.send_push_to_all({
@@ -366,6 +462,7 @@ def _check_subscriptions_once(username: str | None = None) -> None:
                             except Exception as e:
                                 logging.error("Push notification failed for '%s': %s", sub.get("title"), e)
                     sub["notified_lang_keys"] = sorted(cur_keys)
+                    sub["all_episode_keys"] = sorted(cur_all_keys)
 
             sub["last_episode_count"] = total_count
             sub["last_checked"] = datetime.now().isoformat()
@@ -377,8 +474,20 @@ def _check_subscriptions_once(username: str | None = None) -> None:
             _save_subs(subs, username)
 
 
+def _check_interval_seconds() -> float:
+    """Read the configured subscription-check interval (hours) from prefs."""
+    try:
+        hours = float(_load_prefs().get("check_interval") or 6)
+    except (TypeError, ValueError):
+        hours = 6
+    return max(hours, 0.05) * 3600
+
+
 def start_subscription_checker() -> None:
+    global _next_check_at
+
     def _loop():
+        global _next_check_at
         time.sleep(30)
         while True:
             try:
@@ -394,7 +503,10 @@ def start_subscription_checker() -> None:
                     _check_subscriptions_once()
             except Exception as e:
                 logging.error("Subscription checker error: %s", e)
-            time.sleep(3600)
+            interval = _check_interval_seconds()
+            _next_check_at = time.time() + interval
+            time.sleep(interval)
+    _next_check_at = time.time() + 30
     threading.Thread(target=_loop, daemon=True, name="subscription-checker").start()
 
 
@@ -1751,9 +1863,12 @@ def register_routes(app) -> None:
         # GET
         with _subs_lock:
             subs = _load_subs(username)
-        with _notifications_lock:
-            notifs = list(_subscription_notifications)
-        return jsonify({"success": True, "subscriptions": subs, "notifications": notifs})
+        return jsonify({
+            "success": True,
+            "subscriptions": subs,
+            "next_check_at": _next_check_at,
+            "check_interval": _load_prefs().get("check_interval", 6),
+        })
 
     @app.route("/api/subscriptions/check-url", methods=["GET", "POST"])
     @login_required
@@ -1775,13 +1890,45 @@ def register_routes(app) -> None:
         threading.Thread(target=_check_subscriptions_once, args=(username,), daemon=True).start()
         return jsonify({"success": True, "message": "Subscription check started"})
 
-    @app.route("/api/subscriptions/notifications")
+    # ── API: notifications ─────────────────────────────────────────────────────
+
+    @app.route("/api/notifications")
     @login_required
-    def api_subscriptions_notifications():
+    def api_notifications():
+        username = session.get("username") if server_mode else None
         with _notifications_lock:
-            notifs = list(_subscription_notifications)
-            _subscription_notifications.clear()
+            notifs = _load_notifications(username)
         return jsonify({"success": True, "notifications": notifs})
+
+    @app.route("/api/notifications/read-all", methods=["POST"])
+    @login_required
+    def api_notifications_read_all():
+        username = session.get("username") if server_mode else None
+        with _notifications_lock:
+            notifs = _load_notifications(username)
+            for n in notifs:
+                n["read"] = True
+            _save_notifications(notifs, username)
+        return jsonify({"success": True})
+
+    @app.route("/api/notifications/<int:notif_id>", methods=["PUT", "DELETE"])
+    @login_required
+    def api_notification_item(notif_id):
+        username = session.get("username") if server_mode else None
+        with _notifications_lock:
+            notifs = _load_notifications(username)
+            if request.method == "DELETE":
+                notifs = [n for n in notifs if n.get("id") != notif_id]
+                _save_notifications(notifs, username)
+                return jsonify({"success": True})
+            data = request.get_json(force=True, silent=True) or {}
+            for n in notifs:
+                if n.get("id") == notif_id:
+                    if "read" in data:
+                        n["read"] = bool(data["read"])
+                    _save_notifications(notifs, username)
+                    return jsonify({"success": True, "notification": n})
+        return jsonify({"success": False, "error": "Not found"}), 404
 
     @app.route("/api/subscriptions/<int:sub_id>", methods=["GET", "PUT", "DELETE"])
     @login_required

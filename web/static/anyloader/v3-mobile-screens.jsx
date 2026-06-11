@@ -237,6 +237,12 @@ function V3MobileSubs({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQu
   };
 
   const interval = PREFS.subscriptions?.checkInterval ?? 6;
+  const [nextCheck, setNextCheck] = React.useState(() => _fmtCountdown(window.NEXT_CHECK_AT));
+
+  React.useEffect(() => {
+    const id = setInterval(() => setNextCheck(_fmtCountdown(window.NEXT_CHECK_AT)), 30000);
+    return () => clearInterval(id);
+  }, []);
 
   return (
     <div style={{
@@ -247,7 +253,7 @@ function V3MobileSubs({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQu
       <StatusBar color={v3.text} />
       <MobileHeader
         title="Subscriptions"
-        subtitle={`${SUBSCRIPTIONS.length} active · every ${interval}h`}
+        subtitle={`${SUBSCRIPTIONS.length} active · every ${interval}h · next in ${nextCheck}`}
         right={
           <button onClick={onCheckNow} disabled={checking} style={{
             background: checkDone ? v3.active : "transparent",
@@ -306,7 +312,7 @@ function V3MobileSubs({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQu
                 {s.title}
               </div>
               <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, color: v3.textMute, marginTop: 2 }}>
-                {s.site} · next {s.next}
+                {s.site} · last checked {s.lastChecked}
               </div>
               <div style={{ display: "flex", gap: 12, marginTop: 6, fontFamily: "Geist, sans-serif", fontSize: 10.5 }}>
                 <span style={{ display: "flex", alignItems: "center", gap: 4, color: s.auto ? v3.active : v3.textMute }}>
@@ -530,7 +536,8 @@ function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
 
         <MobilePrefGroup label="Changelog">
           {[
-            { version: "1.1.2", label: "current", entries: ["hdfilme: meinecloud.click mirrors unwrapped to real hosters", "VidHide now covers dr0pstream.com & supervideo.cc", "Fixed MixDrop packer regex variant"] },
+            { version: "1.2.0", label: "current", entries: ["Notification center: unread dot, auto-open, check/delete", "New: episode, language-added & auto-download alerts", "Tap a notification to jump to its download, pre-selected", "Subscriptions show a working next-check countdown"] },
+            { version: "1.1.2", entries: ["hdfilme: meinecloud.click mirrors unwrapped to real hosters", "VidHide now covers dr0pstream.com & supervideo.cc", "Fixed MixDrop packer regex variant"] },
             { version: "1.1.1", entries: ["DoodStream: browser-based Turnstile fallback for playmogo.com"] },
             { version: "1.1.0", entries: ["New site: einschalten.in (German movies)", "New site: hdfilme.win (German movies & series)"] },
             { version: "1.0.5", entries: ["New extractor: MixDrop (+ 10 mirror domains)", "New extractor: StreamRuby incl. moflix-stream.fans", "VidHide extractor now covers filelions, dhtpre & more"] },
@@ -810,8 +817,19 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
   const langs = _sortLangsPreferred(s.langs && s.langs.length ? s.langs : ["de-dub", "en-sub", "de-sub"]);
   const [availLangs, setAvailLangs] = React.useState(langs);
   const [lang, setLang]           = React.useState(_matchLang(PREFS.downloads.defaultLang, langs));
-  const [sel, setSel]             = React.useState({});
-  const [openSeasons, setOpenSeasons] = React.useState({});
+  const [sel, setSel]             = React.useState(() => {
+    if (s.preselect && s.preselect.length) {
+      return Object.fromEntries(s.preselect.map(p => [`${p.season}-${p.episode}`, true]));
+    }
+    return {};
+  });
+  const [openSeasons, setOpenSeasons] = React.useState(() => {
+    const open = {};
+    if (s.preselect && s.preselect.length) {
+      s.preselect.forEach(p => { open[p.season] = true; });
+    }
+    return open;
+  });
   const [downloading, setDl]      = React.useState(false);
   const [playItem, setPlayItem]   = React.useState(null);
   const [subscribed, setSubscribed]   = React.useState(s.isSubscribed ?? false);
