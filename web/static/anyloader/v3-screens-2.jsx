@@ -1134,11 +1134,13 @@ function V3PrefAppearance() {
 
 const CHANGELOG = [
   {
-    version: "1.2.1",
+    version: "1.2.2",
     label: "current",
     entries: [
       "Fixed s.to streaming/downloads failing with a Playwright asyncio error",
       "In-app HLS playback now proxies playlists and segments through the server, fixing CORS/403 failures on some CDNs",
+      "Fixed server-mode direct download producing only a few seconds of video",
+      "Hardened HLS-to-MP4 remux against timestamp/muxing errors",
     ],
   },
   {

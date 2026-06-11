@@ -55,7 +55,7 @@ except Exception as e:
 
 # ── constants ─────────────────────────────────────────────────────────────────
 
-VERSION = "1.2.1"
+VERSION = "1.2.2"
 
 # Cache-busting token for static assets (?v=...). Computed once at import so the
 # browser can cache the ~330 KB of JSX between page loads within a server run;
@@ -1037,18 +1037,30 @@ def register_routes(app) -> None:
                 # frag_keyframe+empty_moov allows streaming without seeking.
                 filename = f"{filename_stem}.mp4"
                 import subprocess as _sp
+                import threading as _threading
                 ffmpeg_cmd = [
                     "ffmpeg", "-y",
                     "-headers", f"User-Agent: {_ua}\r\n",
                     "-allowed_extensions", "ALL",
+                    "-fflags", "+genpts",
                     "-i", direct_url,
                     "-c", "copy",
-                    "-movflags", "frag_keyframe+empty_moov",
+                    "-movflags", "frag_keyframe+empty_moov+default_base_moof",
+                    "-avoid_negative_ts", "make_zero",
+                    "-max_muxing_queue_size", "9999",
                     "-f", "mp4",
                     "pipe:1",
                 ]
                 def _ffmpeg_stream():
-                    proc = _sp.Popen(ffmpeg_cmd, stdout=_sp.PIPE, stderr=_sp.DEVNULL)
+                    proc = _sp.Popen(ffmpeg_cmd, stdout=_sp.PIPE, stderr=_sp.PIPE)
+                    stderr_tail: list[str] = []
+                    def _drain_stderr():
+                        for line in proc.stderr:
+                            stderr_tail.append(line.decode(errors="replace").rstrip())
+                            if len(stderr_tail) > 20:
+                                stderr_tail.pop(0)
+                    t = _threading.Thread(target=_drain_stderr, daemon=True)
+                    t.start()
                     try:
                         while True:
                             chunk = proc.stdout.read(65536)
@@ -1058,6 +1070,12 @@ def register_routes(app) -> None:
                     finally:
                         proc.stdout.close()
                         proc.wait()
+                        t.join(timeout=2)
+                        if proc.returncode != 0:
+                            logger.error(
+                                "download-direct: ffmpeg exited with code %s for %s\n%s",
+                                proc.returncode, direct_url, "\n".join(stderr_tail[-10:]),
+                            )
                 resp_headers = {
                     "Content-Disposition": f'attachment; filename="{filename}"',
                     "Content-Type": "video/mp4",
