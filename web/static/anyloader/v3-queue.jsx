@@ -61,16 +61,25 @@ function QueueProgressBar({ pct, active }) {
 }
 
 /* one queue row */
-function QueueRow({ item, onCancel, onRestart, onPlay }) {
+function QueueRow({ item, onCancel, onRestart, onPlay, onFetchFile }) {
   const isActive = item.status === "downloading";
   const isDone   = item.status === "complete";
   const isError  = item.status === "error";
+  const isConverting = item.stage === "converting";
   const hue = item.hue ?? _qHueFor(item.title);
 
   let statusLabel = "Queued";
   let statusColor = v3.textMute;
-  if (isActive) { statusLabel = `${item.pct}% · ${item.speed} · ETA ${item.eta}`; statusColor = v3.active; }
-  else if (isDone)   { statusLabel = `Done · ${item.size}`;         statusColor = v3.textDim; }
+  if (isActive) {
+    statusLabel = isConverting
+      ? `Converting · ${item.pct}%`
+      : `${item.pct}% · ${item.speed} · ETA ${item.eta}`;
+    statusColor = v3.active;
+  }
+  else if (isDone) {
+    if (item.is_direct) { statusLabel = item.ready ? "Ready to save" : "Done"; statusColor = item.ready ? v3.active : v3.textDim; }
+    else                 { statusLabel = `Done · ${item.size}`;       statusColor = v3.textDim; }
+  }
   else if (isError)  { statusLabel = item.error || "Failed";        statusColor = "oklch(0.72 0.16 28)"; }
   else               { statusLabel = `Queued · ${item.size || "—"}`; }
 
@@ -111,9 +120,17 @@ function QueueRow({ item, onCancel, onRestart, onPlay }) {
           </button>
         )}
         {(isError || isDone) && (
-          <button onClick={onRestart} title="Restart" style={iconBtn()}>
-            <Icon name="download" size={12} />
-          </button>
+          item.is_direct
+            ? (item.ready && onFetchFile && (
+                <button onClick={onFetchFile} title="Save to device" style={{ ...iconBtn(), color: v3.active, borderColor: v3.active + "60" }}>
+                  <Icon name="download" size={12} />
+                </button>
+              ))
+            : (
+                <button onClick={onRestart} title="Restart" style={iconBtn()}>
+                  <Icon name="download" size={12} />
+                </button>
+              )
         )}
         <button onClick={onCancel} title={isDone ? "Remove" : "Cancel"} style={iconBtn()}>
           <Icon name="close" size={12} />
@@ -179,6 +196,17 @@ function V3QueueModal({ onClose = () => {}, items = null }) {
   const restartOne = (id) => {
     setQueue(qs => qs.map(q => q.id === id ? { ...q, status: "queued", pct: 0 } : q));
     if (window.liveActions?.restartDownload) window.liveActions.restartDownload(id);
+  };
+  const fetchFileOne = (id) => {
+    const a = document.createElement("a");
+    a.href = `/api/download-direct/fetch/${id}`;
+    a.download = "";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    // The server deletes the temp file once it's been streamed — drop the row
+    // from the list shortly after so it doesn't linger as "Ready to save".
+    setTimeout(() => setQueue(qs => qs.filter(q => q.id !== id)), 1500);
   };
 
   return (
@@ -285,6 +313,7 @@ function V3QueueModal({ onClose = () => {}, items = null }) {
                 onCancel={() => cancelOne(q.id)}
                 onRestart={()=> restartOne(q.id)}
                 onPlay={q.file_path ? () => setPlaying(q) : null}
+                onFetchFile={() => fetchFileOne(q.id)}
               />
             ))
           )}
@@ -299,6 +328,7 @@ function V3QueueModal({ onClose = () => {}, items = null }) {
                 item={q}
                 onCancel={() => cancelOne(q.id)}
                 onRestart={() => restartOne(q.id)}
+                onFetchFile={() => fetchFileOne(q.id)}
               />
             ))}
           </div>
@@ -383,12 +413,14 @@ function V3MovieModal({ series, onClose = () => {} }) {
     if (isServerMode) {
       const params = new URLSearchParams({ url: primaryUrl, lang, title: m.title });
       if (orderedSources.length > 1) params.set("all_urls", JSON.stringify(orderedSources));
-      const a = document.createElement("a");
-      a.href = `/api/download-direct?${params}`;
-      a.download = "";
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
+      try {
+        const res = await fetch(`/api/download-direct?${params}`);
+        const data = await res.json().catch(() => ({}));
+        if (!data.success) alert(data.error || "Could not start download.");
+      } catch (err) {
+        console.warn("[movie modal] download-direct:", err.message);
+        alert("Could not start download.");
+      }
       setDl(false);
       onClose();
       return;
@@ -565,6 +597,16 @@ function V3MobileQueueSheet({ onClose = () => {}, items = null }) {
   const queued   = queue.filter(q => q.status === "queued");
   const complete = queue.filter(q => q.status === "complete");
 
+  const fetchFileOne = (id) => {
+    const a = document.createElement("a");
+    a.href = `/api/download-direct/fetch/${id}`;
+    a.download = "";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => setQueue(qs => qs.filter(q => q.id !== id)), 1500);
+  };
+
   return (
     <div onClick={onClose} style={{
       position: "absolute", inset: 0, background: "rgba(0,0,0,0.6)",
@@ -603,9 +645,13 @@ function V3MobileQueueSheet({ onClose = () => {}, items = null }) {
           {[...active, ...queued, ...complete].map(q => (
             <QueueRow
               key={q.id} item={q}
-              onCancel={() => setQueue(qs => qs.filter(x => x.id !== q.id))}
+              onCancel={() => {
+                setQueue(qs => qs.filter(x => x.id !== q.id));
+                if (window.liveActions?.cancelDownload) window.liveActions.cancelDownload(q.id);
+              }}
               onRestart={() => setQueue(qs => qs.map(x => x.id === q.id ? { ...x, status: "queued", pct: 0 } : x))}
               onPlay={q.file_path ? () => setPlaying(q) : null}
+              onFetchFile={() => fetchFileOne(q.id)}
             />
           ))}
         </div>
@@ -654,12 +700,14 @@ function V3MobileMovieSheet({ series, onClose = () => {} }) {
     if (isServerMode) {
       const params = new URLSearchParams({ url: primaryUrl, lang, title: m.title });
       if (orderedSources.length > 1) params.set("all_urls", JSON.stringify(orderedSources));
-      const a = document.createElement("a");
-      a.href = `/api/download-direct?${params}`;
-      a.download = "";
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
+      try {
+        const res = await fetch(`/api/download-direct?${params}`);
+        const data = await res.json().catch(() => ({}));
+        if (!data.success) alert(data.error || "Could not start download.");
+      } catch (err) {
+        console.warn("[mobile movie sheet] download-direct:", err.message);
+        alert("Could not start download.");
+      }
       setDl(false);
       onClose();
       return;

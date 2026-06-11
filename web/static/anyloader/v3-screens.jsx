@@ -527,7 +527,7 @@ function V3DownloadModal({ series, onClose = () => {} }) {
 
     if (isServerMode) {
       const seriesUrl = s.url || s.series_url || "";
-      const links = eps.map(ep => {
+      const reqs = eps.map(ep => {
         const params = new URLSearchParams({ url: ep.url, lang, title: s.title, series_url: seriesUrl });
         if (!ep.movie) {
           params.set("season", ep.season ?? ep.n);
@@ -536,20 +536,23 @@ function V3DownloadModal({ series, onClose = () => {} }) {
         if (ep.all_urls && ep.all_urls.length > 1) {
           params.set("all_urls", JSON.stringify(ep.all_urls));
         }
-        return { href: `/api/download-direct?${params}`, ep };
+        return params;
       });
-      // Trigger browser downloads directly — backend proxies with Content-Disposition: attachment.
-      // 5+ episodes: 5 s stagger so browsers don't throttle simultaneous download prompts.
-      const stagger = links.length >= 5 ? 5000 : 400;
+      // Stage each download server-side — they show up in the queue with
+      // progress, then become downloadable to the device once ready.
       (async () => {
-        for (let i = 0; i < links.length; i++) {
-          if (i > 0) await new Promise(r => setTimeout(r, stagger));
-          const a = document.createElement("a");
-          a.href = links[i].href;
-          a.download = "";
-          document.body.appendChild(a);
-          a.click();
-          document.body.removeChild(a);
+        for (const params of reqs) {
+          try {
+            const res = await fetch(`/api/download-direct?${params}`);
+            const data = await res.json().catch(() => ({}));
+            if (!data.success) {
+              alert(data.error || "Could not start download.");
+              break;
+            }
+          } catch (err) {
+            console.warn("[modal] download-direct:", err.message);
+            break;
+          }
         }
       })();
       setDl(false);

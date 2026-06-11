@@ -11,6 +11,7 @@ import logging
 import re
 import threading
 import time
+import uuid
 from datetime import datetime
 from functools import wraps
 from pathlib import Path
@@ -55,7 +56,7 @@ except Exception as e:
 
 # ── constants ─────────────────────────────────────────────────────────────────
 
-VERSION = "1.2.4"
+VERSION = "1.3.0"
 
 # Cache-busting token for static assets (?v=...). Computed once at import so the
 # browser can cache the ~330 KB of JSX between page loads within a server run;
@@ -585,6 +586,63 @@ def _find_local_movie(download_dir: str, title: str) -> str | None:
     return None
 
 
+def _run_direct_download(queue_id: str, direct_url: str, is_hls: bool, user_agent: str,
+                          tmp_dir: Path, filename_stem: str, username: str) -> None:
+    """Background worker for a staged server-mode direct download.
+
+    Downloads `direct_url` into `tmp_dir` (a per-user temp directory),
+    converting to MP4 if needed, updating `queue_id`'s queue entry with
+    progress for each stage. On success, marks the entry "ready" so the
+    user can fetch the finished file via /api/download-direct/fetch/<id>.
+    """
+    tmp_path = tmp_dir / f"{uuid.uuid4().hex}.mp4"
+    filename = f"{filename_stem}.mp4"
+    try:
+        if is_hls:
+            ok, detail = download_manager.remux_hls_to_mp4(queue_id, direct_url, user_agent, tmp_path)
+            if not ok:
+                tmp_path.unlink(missing_ok=True)
+                if detail == "cancelled":
+                    download_manager.delete_direct_download(queue_id, username)
+                else:
+                    download_manager.finish_direct_download(queue_id, False, error="ffmpeg remux failed")
+                    logger.error("download-direct: ffmpeg remux failed for %s\n%s", direct_url, detail)
+                return
+        else:
+            raw_path = tmp_dir / f"{uuid.uuid4().hex}.download"
+            ok, detail, content_type = download_manager.download_to_temp(
+                queue_id, direct_url, {"User-Agent": user_agent}, raw_path)
+            if not ok:
+                raw_path.unlink(missing_ok=True)
+                if detail == "cancelled":
+                    download_manager.delete_direct_download(queue_id, username)
+                else:
+                    download_manager.finish_direct_download(queue_id, False, error=f"Download failed: {detail}")
+                    logger.error("download-direct: download failed for %s: %s", direct_url, detail)
+                return
+
+            already_mp4 = "mp4" in content_type.lower() or direct_url.lower().split("?")[0].endswith(".mp4")
+            if already_mp4:
+                raw_path.replace(tmp_path)
+            else:
+                download_manager.set_stage(queue_id, "converting")
+                ok, detail = download_manager.convert_to_mp4(queue_id, raw_path, tmp_path)
+                raw_path.unlink(missing_ok=True)
+                if not ok:
+                    tmp_path.unlink(missing_ok=True)
+                    if detail == "cancelled":
+                        download_manager.delete_direct_download(queue_id, username)
+                    else:
+                        download_manager.finish_direct_download(queue_id, False, error="Conversion to MP4 failed")
+                        logger.error("download-direct: mp4 conversion failed for %s\n%s", direct_url, detail)
+                    return
+        download_manager.mark_ready(queue_id, tmp_path, filename)
+    except Exception as exc:
+        tmp_path.unlink(missing_ok=True)
+        download_manager.finish_direct_download(queue_id, False, error=str(exc))
+        logger.error("download-direct: worker error for %s: %s", direct_url, exc)
+
+
 def _scan_folder_episodes(folder_path: str) -> dict:
     """Scan a local folder and return episode data for the download modal."""
     base = Path(folder_path)
@@ -1019,6 +1077,19 @@ def register_routes(app) -> None:
                 e_str = str(episode_num).zfill(2)
                 dl_key = f"S{s_str}E{e_str}"
                 filename_stem = f"{safe_title} S{s_str}E{e_str}"
+            # Stage the download server-side: a background worker downloads
+            # (and converts to MP4 if needed) into the user's temp dir, with
+            # progress visible in the download queue. Once "ready", the
+            # client fetches the finished file via /api/download-direct/fetch/<id>.
+            queue_id = download_manager.register_staged_download(
+                anime_title, season, episode_num, username, series_url=series_url)
+            if queue_id is None:
+                return jsonify({
+                    "success": False,
+                    "error": f"Limit of {download_manager.DIRECT_DOWNLOAD_LIMIT} pending "
+                             f"downloads reached. Save or remove an existing item first.",
+                }), 429
+
             _record_user_download(username, {
                 "key": dl_key,
                 "series_title": anime_title,
@@ -1027,76 +1098,52 @@ def register_routes(app) -> None:
                 "episode": episode_num,
                 "downloaded_at": datetime.now().isoformat(),
             })
-            # Proxy the file to the client with Content-Disposition: attachment so the
-            # browser saves it to disk rather than playing it inline. The file is never
-            # written to the server — it streams straight through to the client.
+
+            tmp_dir = _user_dir(username) / "tmp"
+            tmp_dir.mkdir(parents=True, exist_ok=True)
             _ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
             is_hls = ".m3u8" in direct_url
-            if is_hls:
-                # Remux HLS → MP4 via ffmpeg into a temp file, then stream that file.
-                # Writing to a seekable file (rather than piping a fragmented MP4 to
-                # stdout) lets ffmpeg write a normal moov atom up front, gives us a
-                # real Content-Length, and lets us detect a failed remux *before*
-                # sending any bytes instead of silently delivering a truncated file.
-                # The remux runs as a queue entry so its progress is visible to the user.
-                filename = f"{filename_stem}.mp4"
-                import uuid as _uuid
-                tmp_dir = DATA_DIR / "tmp"
-                tmp_dir.mkdir(parents=True, exist_ok=True)
-                tmp_path = tmp_dir / f"{_uuid.uuid4().hex}.mp4"
-
-                queue_id = download_manager.register_direct_download(
-                    anime_title, season, episode_num, series_url=series_url)
-                ok, detail = download_manager.remux_hls_to_mp4(queue_id, direct_url, _ua, tmp_path)
-                if not ok:
-                    tmp_path.unlink(missing_ok=True)
-                    if detail == "cancelled":
-                        return "Download cancelled", 499
-                    download_manager.finish_direct_download(queue_id, False, error="ffmpeg remux failed")
-                    logger.error(
-                        "download-direct: ffmpeg remux failed for %s\n%s", direct_url, detail,
-                    )
-                    return "ffmpeg remux failed", 500
-                download_manager.finish_direct_download(queue_id, True)
-
-                resp_headers = {
-                    "Content-Disposition": f'attachment; filename="{filename}"',
-                    "Content-Type": "video/mp4",
-                    "Content-Length": str(tmp_path.stat().st_size),
-                }
-                def _stream_and_cleanup():
-                    try:
-                        with open(tmp_path, "rb") as f:
-                            while True:
-                                chunk = f.read(65536)
-                                if not chunk:
-                                    break
-                                yield chunk
-                    finally:
-                        tmp_path.unlink(missing_ok=True)
-                return Response(stream_with_context(_stream_and_cleanup()),
-                                headers=resp_headers, status=200)
-            else:
-                filename = f"{filename_stem}.mp4"
-                upstream = requests.get(direct_url, stream=True, timeout=30,
-                                        headers={"User-Agent": _ua})
-                upstream.raise_for_status()
-                content_type = upstream.headers.get("Content-Type", "video/mp4")
-                content_length = upstream.headers.get("Content-Length")
-                resp_headers = {
-                    "Content-Disposition": f'attachment; filename="{filename}"',
-                    "Content-Type": content_type,
-                }
-                if content_length:
-                    resp_headers["Content-Length"] = content_length
-                def _generate():
-                    for chunk in upstream.iter_content(chunk_size=65536):
-                        yield chunk
-                return Response(stream_with_context(_generate()),
-                                headers=resp_headers, status=200)
+            threading.Thread(
+                target=_run_direct_download,
+                args=(queue_id, direct_url, is_hls, _ua, tmp_dir, filename_stem, username),
+                daemon=True,
+            ).start()
+            return jsonify({"success": True, "id": queue_id})
         except Exception as exc:
             logger.error("download-direct error: %s", exc)
-            return f"Extraction failed: {exc}", 500
+            return jsonify({"success": False, "error": f"Extraction failed: {exc}"}), 500
+
+    @app.route("/api/download-direct/fetch/<queue_id>")
+    @login_required
+    def api_download_direct_fetch(queue_id):
+        if not server_mode:
+            abort(404)
+        username = session.get("username")
+        entry = download_manager.get_ready_entry(queue_id, username)
+        if not entry:
+            abort(404)
+        file_path = Path(entry["file_path"])
+        if not file_path.exists():
+            download_manager.delete_direct_download(queue_id, username)
+            abort(404)
+        filename = entry.get("download_filename") or f"{file_path.stem}.mp4"
+        resp_headers = {
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Content-Type": "video/mp4",
+            "Content-Length": str(file_path.stat().st_size),
+        }
+        def _stream_and_cleanup():
+            try:
+                with open(file_path, "rb") as f:
+                    while True:
+                        chunk = f.read(65536)
+                        if not chunk:
+                            break
+                        yield chunk
+            finally:
+                download_manager.delete_direct_download(queue_id, username)
+        return Response(stream_with_context(_stream_and_cleanup()),
+                        headers=resp_headers, status=200)
 
     # ── server-mode inline streaming ──────────────────────────────────────────
 
@@ -1496,7 +1543,8 @@ def register_routes(app) -> None:
     @app.route("/api/queue/cancel/<download_id>", methods=["POST"])
     @login_required
     def api_queue_cancel(download_id):
-        ok = download_manager.cancel(download_id)
+        username = session.get("username") if server_mode else None
+        ok = download_manager.cancel(download_id, username)
         return jsonify({"success": ok})
 
     @app.route("/api/queue/restart/<download_id>", methods=["POST"])

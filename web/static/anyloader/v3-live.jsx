@@ -598,6 +598,7 @@ function _normalizeStatus(s) {
   if (_PENDING_STATUSES.has(s)) return "queued";
   if (s === "completed") return "complete";
   if (s === "cancelled") return "error";
+  if (s === "converting") return "downloading";
   return s || "queued"; // "downloading" and "error" pass through
 }
 
@@ -608,6 +609,7 @@ function _normalizeQueueItem(item) {
     ep:        item.episode ? `S${String(item.season || 1).padStart(2,"0")}E${String(item.episode).padStart(2,"0")}` : "—",
     kind:      item.kind || (item.episode ? "series" : "movie"),
     status:    _normalizeStatus(item.status),
+    stage:     item.status,
     pct:       item.progress || item.pct || 0,
     speed:     item.speed ? `${item.speed} MB/s` : "—",
     eta:       item.eta || "—",
@@ -615,6 +617,8 @@ function _normalizeQueueItem(item) {
     error:     item.error || "",
     hue:       _hueFromTitle(item.title || item.anime_title || ""),
     file_path: item.file_path || null,
+    is_direct: !!item.is_direct,
+    ready:     !!item.ready,
   };
 }
 

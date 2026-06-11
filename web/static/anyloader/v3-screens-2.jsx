@@ -1134,8 +1134,16 @@ function V3PrefAppearance() {
 
 const CHANGELOG = [
   {
-    version: "1.2.4",
+    version: "1.3.0",
     label: "current",
+    entries: [
+      "Server-mode direct downloads are now staged on the server (download + convert) and shown in the queue",
+      "Once ready, fetch the finished MP4 to your device from the queue's download button",
+      "Up to 10 staged downloads per user; unfetched files auto-expire after 30 minutes",
+    ],
+  },
+  {
+    version: "1.2.4",
     entries: [
       "Server-mode HLS direct downloads now show remux progress in the download queue",
     ],

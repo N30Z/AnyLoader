@@ -96,6 +96,13 @@ def _cleanup_stale_temp_files() -> None:
             f.unlink()
         except OSError:
             pass
+    # Remove staged direct-download files left behind in per-user temp dirs
+    # by a crashed server-mode request (normally cleaned up on fetch or TTL).
+    for f in Path("data/users").glob("*/tmp/*"):
+        try:
+            f.unlink()
+        except OSError:
+            pass
 
 
 _setup_logging()
@@ -256,6 +263,9 @@ if __name__ == "__main__":
         parser.error("--cert and --key must both be provided to enable HTTPS")
 
     start_subscription_checker()
+    if _SERVER_MODE:
+        from core.download_manager import start_direct_download_cleanup
+        start_direct_download_cleanup()
 
     logger.info("Starting AnyLoader on %s://%s:%d", scheme, args.host, args.port)
     if ssl_context is None:
