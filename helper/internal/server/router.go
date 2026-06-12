@@ -1,0 +1,108 @@
+// Package server implements the Helper's HTTP/WS API under /api/v1/
+// (HELPER_CONCEPT.md §5): routing, middleware (CORS, origin-check, auth,
+// recover, slog logging), and handlers for info/pairing/library/downloads.
+package server
+
+import (
+	"log/slog"
+	"net/http"
+	"strings"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/N30Z/AnyLoader/helper/internal/auth"
+	"github.com/N30Z/AnyLoader/helper/internal/downloads"
+)
+
+// APIVersion is the Helper's API version, reported in GET /api/v1/info and
+// compared by the SPA to detect breaking changes (HELPER_CONCEPT.md §9).
+const APIVersion = 1
+
+// Options configures a new Server.
+type Options struct {
+	Config        *ConfigStore
+	Tokens        *auth.TokenStore
+	Pairing       *auth.Manager
+	Downloads     *downloads.Queue
+	Bus           *downloads.EventBus
+	HelperVersion string
+	Platform      string
+	Capabilities  []string
+	Logger        *slog.Logger
+}
+
+// Server holds the dependencies shared by all HTTP/WS handlers.
+type Server struct {
+	cfg           *ConfigStore
+	tokens        *auth.TokenStore
+	pairing       *auth.Manager
+	downloads     *downloads.Queue
+	bus           *downloads.EventBus
+	helperVersion string
+	platform      string
+	capabilities  []string
+	logger        *slog.Logger
+}
+
+// New builds the Helper's HTTP handler: chi router with global
+// recover/logging middleware and the /api/v1/ route group from
+// HELPER_CONCEPT.md §5.
+func New(opts Options) http.Handler {
+	if opts.Logger == nil {
+		opts.Logger = slog.Default()
+	}
+	if opts.Capabilities == nil {
+		opts.Capabilities = []string{"downloads", "library"}
+	}
+
+	s := &Server{
+		cfg:           opts.Config,
+		tokens:        opts.Tokens,
+		pairing:       opts.Pairing,
+		downloads:     opts.Downloads,
+		bus:           opts.Bus,
+		helperVersion: opts.HelperVersion,
+		platform:      opts.Platform,
+		capabilities:  opts.Capabilities,
+		logger:        opts.Logger,
+	}
+
+	r := chi.NewRouter()
+	r.Use(recoverer(s.logger))
+	r.Use(requestLogger(s.logger))
+	r.Use(s.corsMiddleware)
+
+	r.Route("/api/v1", func(r chi.Router) {
+		r.Get("/info", s.handleInfo)
+		r.Post("/pair", s.handlePair)
+
+		r.Group(func(r chi.Router) {
+			r.Use(s.authMiddleware)
+
+			r.Get("/library", s.handleGetLibrary)
+			r.Post("/library", s.handleSetLibrary)
+			r.Post("/library/pick", s.handlePickLibrary)
+			r.Get("/library/browse", s.handleBrowseLibrary)
+
+			r.Post("/downloads", s.handleEnqueue)
+			r.Get("/downloads", s.handleListDownloads)
+			r.Post("/downloads/{id}/cancel", s.handleCancelDownload)
+			r.Get("/downloads/ws", s.handleDownloadsWS)
+		})
+	})
+
+	return r
+}
+
+// bearerToken extracts the bearer token from the Authorization header, or
+// falls back to a "token" query parameter for the WS endpoint
+// (HELPER_CONCEPT.md §5 — "Auth via ?token= Query-Param, da Browser-WS keine
+// Custom-Header setzen").
+func bearerToken(r *http.Request) string {
+	if h := r.Header.Get("Authorization"); h != "" {
+		if rest, ok := strings.CutPrefix(h, "Bearer "); ok {
+			return rest
+		}
+	}
+	return r.URL.Query().Get("token")
+}

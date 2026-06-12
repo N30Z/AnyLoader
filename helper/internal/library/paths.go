@@ -25,6 +25,12 @@ func SafeJoin(root string, parts ...string) (string, error) {
 	}
 	absRoot = filepath.Clean(absRoot)
 
+	for _, part := range parts {
+		if filepath.IsAbs(part) {
+			return "", ErrPathTraversal
+		}
+	}
+
 	joined := filepath.Clean(filepath.Join(append([]string{absRoot}, parts...)...))
 	if joined != absRoot && !strings.HasPrefix(joined, absRoot+string(filepath.Separator)) {
 		return "", ErrPathTraversal

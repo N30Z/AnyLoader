@@ -1,0 +1,369 @@
+package downloads
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"strings"
+	"sync"
+	"sync/atomic"
+)
+
+// defaultUserAgent mirrors the header sent by
+// core/download_manager.py:_download_direct.
+const defaultUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+
+const chunkBufferSize = 64 * 1024
+
+func mergeHeaders(custom map[string]string) map[string]string {
+	headers := map[string]string{"User-Agent": defaultUserAgent}
+	for k, v := range custom {
+		if v != "" {
+			headers[k] = v
+		}
+	}
+	return headers
+}
+
+func applyHeaders(req *http.Request, headers map[string]string) {
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+}
+
+// probeURL issues a HEAD request to determine content length, range support,
+// and a cache validator (ETag or Last-Modified), mirroring the HEAD check in
+// core/download_manager.py:_download_direct.
+func probeURL(ctx context.Context, client *http.Client, url string, headers map[string]string) (total int64, acceptsRanges bool, etag, lastModified string, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, url, nil)
+	if err != nil {
+		return 0, false, "", "", err
+	}
+	applyHeaders(req, headers)
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, false, "", "", err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= 400 {
+		return 0, false, "", "", fmt.Errorf("HEAD %s: status %d", url, resp.StatusCode)
+	}
+
+	total = resp.ContentLength
+	acceptsRanges = strings.EqualFold(resp.Header.Get("Accept-Ranges"), "bytes")
+	etag = resp.Header.Get("ETag")
+	lastModified = resp.Header.Get("Last-Modified")
+	return total, acceptsRanges, etag, lastModified, nil
+}
+
+// downloadCandidate downloads one Candidate to dest, dispatching to the HLS,
+// ranged, or streaming downloader as appropriate. It returns nil on success;
+// callers move on to the next candidate on any non-nil, non-cancellation
+// error (HELPER_CONCEPT.md §8 hoster failover).
+func (q *Queue) downloadCandidate(ctx context.Context, item *Item, cand Candidate, dest string) error {
+	if strings.Contains(strings.ToLower(cand.URL), ".m3u8") {
+		ffmpegPath, err := exec.LookPath("ffmpeg")
+		if err != nil {
+			return errors.New("HLS candidate skipped: ffmpeg not found in PATH")
+		}
+		return q.downloadHLS(ctx, item, cand, dest, ffmpegPath)
+	}
+
+	headers := mergeHeaders(cand.Headers)
+
+	chunks := item.Chunks
+	if chunks < 1 {
+		chunks = 1
+	}
+
+	if chunks > 1 {
+		total, acceptsRanges, etag, lastModified, err := probeURL(ctx, q.client, cand.URL, headers)
+		if err == nil && total > 0 && acceptsRanges {
+			return q.downloadRanged(ctx, item, cand.URL, headers, dest, total, chunks, etag, lastModified)
+		}
+	}
+
+	// chunks == 1 or HEAD failed/no range support: still try a single-range
+	// resumable download if the server reports a usable Content-Length and
+	// range support, falling back to a plain stream otherwise.
+	total, acceptsRanges, etag, lastModified, err := probeURL(ctx, q.client, cand.URL, headers)
+	if err == nil && total > 0 && acceptsRanges {
+		return q.downloadRanged(ctx, item, cand.URL, headers, dest, total, 1, etag, lastModified)
+	}
+
+	return q.downloadStream(ctx, item, cand.URL, headers, dest)
+}
+
+// preallocate ensures path exists and has exactly size bytes (sparse on
+// filesystems that support it), matching the pre-allocation step of
+// core/download_manager.py:_download_parallel.
+func preallocate(path string, size int64) error {
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if info.Size() != size {
+		if err := f.Truncate(size); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// downloadRanged downloads url to dest in numChunks parallel byte-range
+// requests, writing into a pre-allocated "<dest>.part" via WriteAt and
+// persisting progress to "<dest>.part.json" so an interrupted download can
+// resume (HELPER_CONCEPT.md §8). It is a port of
+// core/download_manager.py:_download_parallel generalized to numChunks==1
+// for resumable single-stream downloads.
+func (q *Queue) downloadRanged(ctx context.Context, item *Item, url string, headers map[string]string, dest string, total int64, numChunks int, etag, lastModified string) error {
+	tempPath := dest + ".part"
+	sidecarPath := dest + ".part.json"
+
+	meta := &partMeta{URL: url, TotalBytes: total, ETag: etag, LastModified: lastModified, Chunks: buildChunks(total, numChunks)}
+	if existing, err := loadPartMeta(sidecarPath); err == nil && existing.matches(url, total, etag, lastModified) {
+		meta = existing
+	}
+
+	if err := preallocate(tempPath, total); err != nil {
+		return fmt.Errorf("allocate %s: %w", tempPath, err)
+	}
+
+	f, err := os.OpenFile(tempPath, os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	var metaMu sync.Mutex
+	saveMeta := func() {
+		metaMu.Lock()
+		_ = meta.save(sidecarPath)
+		metaMu.Unlock()
+	}
+	saveMeta()
+
+	var downloaded int64
+	for _, c := range meta.Chunks {
+		if c.Done {
+			downloaded += c.End - c.Start + 1
+		}
+	}
+
+	var downloadedTotal atomic.Int64
+	downloadedTotal.Store(downloaded)
+	progress, speed, eta := item.updateProgress(downloaded, total)
+	q.bus.Publish(Event{Type: EventProgress, ID: item.ID, Progress: progress, SpeedBps: speed, ETASeconds: eta})
+
+	dlCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	var wg sync.WaitGroup
+	var firstErr error
+	var errMu sync.Mutex
+
+	for i := range meta.Chunks {
+		if meta.Chunks[i].Done {
+			continue
+		}
+		i := i
+		c := meta.Chunks[i]
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			err := q.fetchChunk(dlCtx, item, f, url, headers, c, &downloadedTotal, total)
+			if err != nil {
+				errMu.Lock()
+				if firstErr == nil {
+					firstErr = err
+				}
+				errMu.Unlock()
+				cancel()
+				return
+			}
+			metaMu.Lock()
+			meta.Chunks[i].Done = true
+			_ = meta.save(sidecarPath)
+			metaMu.Unlock()
+		}()
+	}
+	wg.Wait()
+
+	if firstErr != nil {
+		return firstErr
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tempPath, dest); err != nil {
+		return fmt.Errorf("finalize download: %w", err)
+	}
+	_ = os.Remove(sidecarPath)
+	return nil
+}
+
+// fetchChunk issues a single ranged GET for c and writes the response body
+// into f at the corresponding offsets, reporting cumulative progress via
+// downloadedTotal.
+func (q *Queue) fetchChunk(ctx context.Context, item *Item, f *os.File, url string, headers map[string]string, c chunkRange, downloadedTotal *atomic.Int64, total int64) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	applyHeaders(req, headers)
+	req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", c.Start, c.End))
+
+	resp, err := q.client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusPartialContent && resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("chunk request failed: status %d", resp.StatusCode)
+	}
+
+	offset := c.Start
+	buf := make([]byte, chunkBufferSize)
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		n, rerr := resp.Body.Read(buf)
+		if n > 0 {
+			if _, werr := f.WriteAt(buf[:n], offset); werr != nil {
+				return werr
+			}
+			offset += int64(n)
+			downloaded := downloadedTotal.Add(int64(n))
+			progress, speed, eta := item.updateProgress(downloaded, total)
+			q.bus.Publish(Event{Type: EventProgress, ID: item.ID, Progress: progress, SpeedBps: speed, ETASeconds: eta})
+		}
+		if rerr == io.EOF {
+			return nil
+		}
+		if rerr != nil {
+			return rerr
+		}
+	}
+}
+
+// downloadStream performs a plain sequential download with no resume
+// support, for servers that don't expose a usable Content-Length/range
+// combination — a port of core/download_manager.py:_download_simple.
+func (q *Queue) downloadStream(ctx context.Context, item *Item, url string, headers map[string]string, dest string) error {
+	tempPath := dest + ".part"
+	_ = os.Remove(tempPath + ".json")
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	applyHeaders(req, headers)
+
+	resp, err := q.client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= 400 {
+		return fmt.Errorf("GET %s: status %d", url, resp.StatusCode)
+	}
+
+	total := resp.ContentLength
+	if total < 0 {
+		total = 0
+	}
+
+	f, err := os.Create(tempPath)
+	if err != nil {
+		return err
+	}
+
+	var downloaded int64
+	buf := make([]byte, chunkBufferSize)
+	for {
+		if err := ctx.Err(); err != nil {
+			f.Close()
+			return err
+		}
+		n, rerr := resp.Body.Read(buf)
+		if n > 0 {
+			if _, werr := f.Write(buf[:n]); werr != nil {
+				f.Close()
+				return werr
+			}
+			downloaded += int64(n)
+			progress, speed, eta := item.updateProgress(downloaded, total)
+			q.bus.Publish(Event{Type: EventProgress, ID: item.ID, Progress: progress, SpeedBps: speed, ETASeconds: eta})
+		}
+		if rerr == io.EOF {
+			break
+		}
+		if rerr != nil {
+			f.Close()
+			return rerr
+		}
+	}
+
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tempPath, dest); err != nil {
+		return fmt.Errorf("finalize download: %w", err)
+	}
+	return nil
+}
+
+// downloadHLS remuxes an HLS (.m3u8) candidate to dest via ffmpeg, used only
+// when ffmpeg is present in PATH (HELPER_CONCEPT.md §5/§8 — otherwise the
+// candidate is skipped in favor of direct MP4 candidates).
+func (q *Queue) downloadHLS(ctx context.Context, item *Item, cand Candidate, dest string, ffmpegPath string) error {
+	tempPath := dest + ".part"
+	_ = os.Remove(tempPath)
+
+	args := []string{}
+	if ua := cand.Headers["User-Agent"]; ua != "" {
+		args = append(args, "-user_agent", ua)
+	}
+	args = append(args, "-y", "-i", cand.URL, "-c", "copy", tempPath)
+
+	cmd := exec.CommandContext(ctx, ffmpegPath, args...)
+	if err := cmd.Run(); err != nil {
+		_ = os.Remove(tempPath)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("ffmpeg: %w", err)
+	}
+
+	if err := os.Rename(tempPath, dest); err != nil {
+		return fmt.Errorf("finalize download: %w", err)
+	}
+
+	info, err := os.Stat(dest)
+	var size int64
+	if err == nil {
+		size = info.Size()
+	}
+	progress, speed, eta := item.updateProgress(size, size)
+	q.bus.Publish(Event{Type: EventProgress, ID: item.ID, Progress: progress, SpeedBps: speed, ETASeconds: eta})
+	return nil
+}
