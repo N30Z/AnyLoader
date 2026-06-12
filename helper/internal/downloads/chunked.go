@@ -82,19 +82,11 @@ func (q *Queue) downloadCandidate(ctx context.Context, item *Item, cand Candidat
 		chunks = 1
 	}
 
-	if chunks > 1 {
-		total, acceptsRanges, etag, lastModified, err := probeURL(ctx, q.client, cand.URL, headers)
-		if err == nil && total > 0 && acceptsRanges {
-			return q.downloadRanged(ctx, item, cand.URL, headers, dest, total, chunks, etag, lastModified)
-		}
-	}
-
-	// chunks == 1 or HEAD failed/no range support: still try a single-range
-	// resumable download if the server reports a usable Content-Length and
-	// range support, falling back to a plain stream otherwise.
+	// A resumable ranged download requires both a known size and range
+	// support; otherwise fall back to a plain (non-resumable) stream.
 	total, acceptsRanges, etag, lastModified, err := probeURL(ctx, q.client, cand.URL, headers)
 	if err == nil && total > 0 && acceptsRanges {
-		return q.downloadRanged(ctx, item, cand.URL, headers, dest, total, 1, etag, lastModified)
+		return q.downloadRanged(ctx, item, cand.URL, headers, dest, total, chunks, etag, lastModified)
 	}
 
 	return q.downloadStream(ctx, item, cand.URL, headers, dest)

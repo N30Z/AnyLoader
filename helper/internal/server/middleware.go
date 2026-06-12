@@ -3,10 +3,17 @@ package server
 import (
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/N30Z/AnyLoader/helper/internal/auth"
 )
+
+// isLibraryPath reports whether path is "/api/v1/library" or one of its
+// sub-routes ("/library/pick", "/library/browse").
+func isLibraryPath(path string) bool {
+	return path == "/api/v1/library" || strings.HasPrefix(path, "/api/v1/library/")
+}
 
 // corsMiddleware implements the CORS policy from HELPER_CONCEPT.md §5:
 //   - GET /api/v1/info: Access-Control-Allow-Origin: * (no credentials, no
@@ -15,17 +22,20 @@ import (
 //   - POST /api/v1/pair: reflects the request Origin if it is a valid pairing
 //     origin (https://... or http://localhost|127.0.0.1) — this is the
 //     bootstrap request before any token exists.
+//   - /api/v1/library*, while no client has paired yet: same bootstrap CORS
+//     rule as /pair (HELPER_CONCEPT.md §15b — library setup must be reachable
+//     before the first pairing).
 //   - All other endpoints: reflects the request Origin only if it matches the
 //     origin stored for the presented bearer token at pairing time.
 func (s *Server) corsMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
 
-		switch r.URL.Path {
-		case "/api/v1/info":
+		switch {
+		case r.URL.Path == "/api/v1/info":
 			w.Header().Set("Access-Control-Allow-Origin", "*")
 			w.Header().Set("Access-Control-Allow-Private-Network", "true")
-		case "/api/v1/pair":
+		case r.URL.Path == "/api/v1/pair", isLibraryPath(r.URL.Path) && !s.tokens.Any():
 			if origin != "" && auth.ValidOrigin(origin) {
 				w.Header().Set("Access-Control-Allow-Origin", origin)
 				w.Header().Set("Vary", "Origin")
@@ -76,6 +86,21 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 		}
 
 		next.ServeHTTP(w, r)
+	})
+}
+
+// libraryAuthMiddleware guards /api/v1/library* the same way as
+// authMiddleware, except while no client has paired yet: HELPER_CONCEPT.md
+// §15b requires library setup to be reachable before the first pairing
+// ("/api/v1/library* unauthentifiziert erlaubt solange paired == false,
+// danach gesperrt").
+func (s *Server) libraryAuthMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !s.tokens.Any() {
+			next.ServeHTTP(w, r)
+			return
+		}
+		s.authMiddleware(next).ServeHTTP(w, r)
 	})
 }
 

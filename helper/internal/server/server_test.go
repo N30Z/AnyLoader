@@ -193,6 +193,73 @@ func TestPairingFlow_Rejected(t *testing.T) {
 	}
 }
 
+// TestLibraryAccessBeforePairing verifies HELPER_CONCEPT.md §15b: GET/POST
+// /api/v1/library* must be reachable without a token while no client has
+// paired yet (so the user can pick a library folder before pairing), and
+// must require the normal Bearer token once any client has paired.
+func TestLibraryAccessBeforePairing(t *testing.T) {
+	srv, _, _, _ := newTestServer(t, true)
+
+	// Before pairing: GET /library works without a token.
+	resp, err := http.Get(srv.URL + "/api/v1/library")
+	if err != nil {
+		t.Fatalf("GET /library (unpaired): %v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("unpaired GET /library: status = %d, want %d", resp.StatusCode, http.StatusOK)
+	}
+	resp.Body.Close()
+
+	// ... and CORS reflects a valid origin, just like /pair's bootstrap rule.
+	req, err := http.NewRequest(http.MethodGet, srv.URL+"/api/v1/library", nil)
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	req.Header.Set("Origin", "http://localhost:5173")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET /library (unpaired, with origin): %v", err)
+	}
+	if got := resp.Header.Get("Access-Control-Allow-Origin"); got != "http://localhost:5173" {
+		t.Errorf("Access-Control-Allow-Origin = %q, want %q", got, "http://localhost:5173")
+	}
+	resp.Body.Close()
+
+	// Pair a client.
+	resp, err = http.Post(srv.URL+"/api/v1/pair", "application/json",
+		strings.NewReader(`{"origin":"http://localhost:5173","client_name":"test-client"}`))
+	if err != nil {
+		t.Fatalf("POST /pair: %v", err)
+	}
+	var pairResp pairResponse
+	decodeJSON(t, resp, &pairResp)
+
+	// After pairing: GET /library without a token is rejected.
+	resp, err = http.Get(srv.URL + "/api/v1/library")
+	if err != nil {
+		t.Fatalf("GET /library (paired, no token): %v", err)
+	}
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("paired GET /library without token: status = %d, want %d", resp.StatusCode, http.StatusUnauthorized)
+	}
+	resp.Body.Close()
+
+	// ... but works with the issued token.
+	req, err = http.NewRequest(http.MethodGet, srv.URL+"/api/v1/library", nil)
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+pairResp.Token)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET /library (paired, with token): %v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("paired GET /library with token: status = %d, want %d", resp.StatusCode, http.StatusOK)
+	}
+	resp.Body.Close()
+}
+
 // TestEnqueueDownloadFlow pairs a client, configures the library root, enqueues
 // a download from a small streaming HTTP server, and polls GET /downloads
 // until the item transitions from queued/downloading to completed.

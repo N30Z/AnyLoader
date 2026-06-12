@@ -77,12 +77,16 @@ func New(opts Options) http.Handler {
 		r.Post("/pair", s.handlePair)
 
 		r.Group(func(r chi.Router) {
-			r.Use(s.authMiddleware)
+			r.Use(s.libraryAuthMiddleware)
 
 			r.Get("/library", s.handleGetLibrary)
 			r.Post("/library", s.handleSetLibrary)
 			r.Post("/library/pick", s.handlePickLibrary)
 			r.Get("/library/browse", s.handleBrowseLibrary)
+		})
+
+		r.Group(func(r chi.Router) {
+			r.Use(s.authMiddleware)
 
 			r.Post("/downloads", s.handleEnqueue)
 			r.Get("/downloads", s.handleListDownloads)
