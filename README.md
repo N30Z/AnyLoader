@@ -212,7 +212,7 @@ tests/                   # pytest test suite
 | POST | `/api/browse-folder` | Directory picker |
 | GET | `/api/files` | List series folders or video files |
 | POST | `/api/files/delete` | Delete a local file |
-| GET | `/api/files/stream/<path>` | Stream a local file (Range supported) |
+| GET | `/api/files/stream?path=<path>` | Stream a local file (Range supported) |
 | GET/POST | `/api/watch-progress` | Load / save watch positions |
 | GET | `/api/popular-new` | AniWorld.to homepage grid |
 | GET | `/api/popular-new-sto` | S.to homepage grid |

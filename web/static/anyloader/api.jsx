@@ -76,7 +76,7 @@ const api = {
   async files()                   { return _fetch("GET", "/api/files"); },
   async filesIn(path)             { return _fetch("GET", `/api/files?path=${encodeURIComponent(path)}`); },
   async deleteFile(path)          { return _fetch("POST", "/api/files/delete", { path }); },
-  streamUrl(path)                 { return `/api/files/stream/${encodeURIComponent(path)}`; },
+  streamUrl(path)                 { return `/api/files/stream?path=${encodeURIComponent(path)}`; },
 
   /* ── Watch progress ─────────────────────────────────────────────── */
   async watchProgress()           { return (await _fetch("GET", "/api/watch-progress")).progress; },

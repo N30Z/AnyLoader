@@ -549,7 +549,7 @@ def _find_cover(series_dir: Path) -> str | None:
         for ext in (".jpg", ".jpeg", ".png", ".webp"):
             p = series_dir / f"{stem}{ext}"
             if p.exists():
-                return f"/api/files/stream/{quote(str(p), safe='')}"
+                return f"/api/files/stream?path={quote(str(p), safe='')}"
     return None
 
 
@@ -1658,7 +1658,7 @@ def register_routes(app) -> None:
         def _movie_entry(f: Path) -> dict:
             sidecar = f.with_suffix(".jpg")
             if sidecar.exists():
-                local_cover = f"/api/files/stream/{quote(str(sidecar), safe='')}"
+                local_cover = f"/api/files/stream?path={quote(str(sidecar), safe='')}"
                 remote_cover = None
             else:
                 local_cover = None
@@ -1725,9 +1725,13 @@ def register_routes(app) -> None:
         target.unlink()
         return jsonify({"success": True})
 
-    @app.route("/api/files/stream/<path:file_path>")
+    @app.route("/api/files/stream")
     @login_required
-    def api_files_stream(file_path):
+    def api_files_stream():
+        # Passed as a query param (not a path segment) because absolute paths
+        # start with "/" — Werkzeug's merge_slashes redirect would otherwise
+        # strip that leading slash and turn the path relative, breaking lookups.
+        file_path = request.args.get("path", "")
         target = Path(file_path)
         if not target.exists() or not target.is_file():
             abort(404)

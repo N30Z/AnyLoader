@@ -327,7 +327,7 @@ function V3VideoPlayer({ item, onClose }) {
     const interval = setInterval(saveProgress, 5000);
 
     if (item.file_path) {
-      const url = "/api/files/stream/" + encodeURIComponent(item.file_path);
+      const url = "/api/files/stream?path=" + encodeURIComponent(item.file_path);
       fetch("/api/watch-progress")
         .then(r => r.json())
         .then(data => {
