@@ -8,15 +8,12 @@ import (
 	"time"
 
 	"github.com/N30Z/AnyLoader/helper/internal/library"
+	"github.com/N30Z/AnyLoader/helper/internal/platform"
 )
 
 // pickFolderTimeout bounds POST /api/v1/library/pick (HELPER_CONCEPT.md §5:
 // "Timeout 120s").
 const pickFolderTimeout = 120 * time.Second
-
-// ErrPickCancelled is returned by pickFolder when the user closes/cancels
-// the native folder dialog.
-var ErrPickCancelled = errors.New("selection cancelled")
 
 func (s *Server) handleGetLibrary(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, library.GetInfo(s.cfg.LibraryPath()))
@@ -54,10 +51,10 @@ func (s *Server) handlePickLibrary(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), pickFolderTimeout)
 	defer cancel()
 
-	path, err := pickFolder(ctx)
+	path, err := platform.PickFolder(ctx)
 	if err != nil {
 		switch {
-		case errors.Is(err, ErrPickCancelled):
+		case errors.Is(err, platform.ErrPickCancelled):
 			writeError(w, http.StatusConflict, CodeConflict, "Selection cancelled")
 		case errors.Is(err, context.DeadlineExceeded):
 			writeError(w, http.StatusConflict, CodeConflict, "Selection cancelled")

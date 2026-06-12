@@ -22,7 +22,9 @@ import (
 	"github.com/N30Z/AnyLoader/helper/internal/auth"
 	"github.com/N30Z/AnyLoader/helper/internal/config"
 	"github.com/N30Z/AnyLoader/helper/internal/downloads"
+	"github.com/N30Z/AnyLoader/helper/internal/platform"
 	"github.com/N30Z/AnyLoader/helper/internal/server"
+	"github.com/N30Z/AnyLoader/helper/internal/tray"
 )
 
 // Version is the AnyLoader Helper release version, reported via
@@ -53,6 +55,12 @@ func main() {
 }
 
 func run(background bool, portOverride int, logger *slog.Logger) error {
+	release, acquired := platform.AcquireSingleInstanceLock()
+	if !acquired {
+		return errors.New("another instance of AnyLoader Helper is already running")
+	}
+	defer release()
+
 	cfg, err := config.Load()
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
@@ -71,17 +79,13 @@ func run(background bool, portOverride int, logger *slog.Logger) error {
 		return fmt.Errorf("open token store: %w", err)
 	}
 
-	// Phase 1 stand-in for the Phase 2 tray allow/deny popup (CONTINUE_PROMPT.md):
-	// CLIApprover prompts on stdin when attached to a terminal; --background
-	// has no console to prompt on, so pairing requests are rejected outright
-	// rather than blocking for the full 60s pairing timeout.
-	var approver auth.Approver = auth.CLIApprover{}
-	if background {
-		approver = autoRejectApprover{}
-	}
-	pairing := auth.NewManager(tokens, approver)
-
 	cfgStore := server.NewConfigStore(cfg)
+
+	if cfgStore.AutostartEnabled() {
+		if err := platform.SetAutostart(true); err != nil {
+			logger.Warn("enable autostart", "error", err)
+		}
+	}
 
 	if root := cfgStore.LibraryPath(); root != "" {
 		if err := downloads.CleanupOrphans(root, downloads.OrphanMaxAge); err != nil {
@@ -91,6 +95,25 @@ func run(background bool, portOverride int, logger *slog.Logger) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	// --background has no tray to show the pairing Allow/Deny popup, so
+	// pairing requests are rejected outright rather than blocking for the
+	// full 60s pairing timeout.
+	var approver auth.Approver = autoRejectApprover{}
+	var trayInstance *tray.Tray
+	if !background {
+		trayInstance = tray.New(tray.Options{
+			Version:   Version,
+			Platform:  runtime.GOOS,
+			Port:      cfg.Port,
+			ConfigDir: configDir,
+			Config:    cfgStore,
+			Tokens:    tokens,
+			Logger:    logger,
+		})
+		approver = trayInstance.Approver()
+	}
+	pairing := auth.NewManager(tokens, approver)
 
 	bus := downloads.NewEventBus()
 	queue := downloads.NewQueue(cfgStore.LibraryPath, bus)
@@ -126,17 +149,22 @@ func run(background bool, portOverride int, logger *slog.Logger) error {
 	httpServer := &http.Server{Handler: handler}
 
 	go func() {
-		<-ctx.Done()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = httpServer.Shutdown(shutdownCtx)
+		if err := httpServer.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logger.Error("http server", "error", err)
+		}
 	}()
 
 	logger.Info("AnyLoader Helper listening", "addr", listener.Addr().String(), "version", Version)
 
-	if err := httpServer.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		return err
+	if trayInstance != nil {
+		trayInstance.Run(ctx, stop)
+	} else {
+		<-ctx.Done()
 	}
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = httpServer.Shutdown(shutdownCtx)
 	return nil
 }
 
@@ -159,7 +187,7 @@ func listen(preferred int) (net.Listener, int, error) {
 }
 
 // autoRejectApprover rejects all pairing requests — used for --background
-// mode until the Phase 2 tray allow/deny popup exists.
+// mode, which has no tray to show the Allow/Deny popup.
 type autoRejectApprover struct{}
 
 func (autoRejectApprover) RequestApproval(_ context.Context, _ auth.PairingRequest) (bool, error) {

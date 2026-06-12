@@ -58,3 +58,21 @@ func (c *ConfigStore) SetUpdateSourceOrigin(origin string) error {
 	c.cfg.UpdateSourceOrigin = origin
 	return c.cfg.Save()
 }
+
+// AutostartEnabled reports whether the Helper is configured to launch at
+// login (HELPER_CONCEPT.md §1/§7).
+func (c *ConfigStore) AutostartEnabled() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.cfg.AutostartEnabled
+}
+
+// SetAutostartEnabled persists the autostart preference. It does not itself
+// register/unregister the OS autostart entry — callers should also invoke
+// platform.SetAutostart.
+func (c *ConfigStore) SetAutostartEnabled(enabled bool) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.cfg.AutostartEnabled = enabled
+	return c.cfg.Save()
+}

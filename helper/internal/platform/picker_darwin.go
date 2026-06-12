@@ -1,6 +1,6 @@
-//go:build windows
+//go:build darwin
 
-package server
+package platform
 
 import (
 	"context"
@@ -9,9 +9,9 @@ import (
 	"github.com/sqweek/dialog"
 )
 
-// pickFolder opens the native Explorer folder-selection dialog
+// PickFolder opens the native Finder/NSOpenPanel folder-selection dialog
 // (HELPER_CONCEPT.md §5/§7).
-func pickFolder(ctx context.Context) (string, error) {
+func PickFolder(ctx context.Context) (string, error) {
 	resultCh := make(chan string, 1)
 	errCh := make(chan error, 1)
 
