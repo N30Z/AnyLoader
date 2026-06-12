@@ -59,8 +59,12 @@ data/                   # Created at runtime
     vapid_keys.json          # Web Push VAPID keypair
     push_subscriptions.json  # Registered push subscriptions
     unknown_providers.json  # Hosters encountered but not yet extracted
+    helper_releases/        # Helper installer/update artifacts + manifest.json, served via /api/helper/*
 
 tests/                  # pytest test suite
+
+helper/                 # Optional Go module: AnyLoader Helper companion service (see docs/HELPER_CONCEPT.md)
+                        # Separate toolchain (go.mod scoped to helper/) — does not affect the no-build-step Python/JSX app.
 ```
 
 The frontend has two UI generations that share the same backend API:

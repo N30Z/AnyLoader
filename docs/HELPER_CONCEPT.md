@@ -350,10 +350,10 @@ Der Helper löst Asset-`path`-Werte relativ zu `<paired-origin>/api/helper/relea
 
 ## 11. Projekt- & Ordnerstruktur
 
-**Eigenes Repository** `anyloader-helper` (separates Toolchain/Release-Cadence, hält das "kein Build-Schritt"-Python-Repo unverändert):
+**Eigenes Go-Modul im selben Repository** — lebt als `helper/` im Wurzelverzeichnis von AnyLoader, neben `core/`, `sites/`, `web/`. Eigene Toolchain (Go statt Python), aber `go.mod` ist auf `helper/` beschränkt — der "kein Build-Schritt"-Charakter von `app.py`/`web/` bleibt unberührt, da Python nichts aus `helper/` importiert und umgekehrt:
 
 ```
-anyloader-helper/
+helper/
 ├── go.mod / go.sum
 ├── cmd/anyloader-helper/main.go
 ├── internal/
@@ -368,11 +368,10 @@ anyloader-helper/
 ├── assets/icons/ , assets/pairing_page/
 ├── scripts/ (build.sh/.ps1, package_windows.ps1, package_macos.sh)
 ├── packaging/windows/inno-setup.iss , packaging/macos/Info.plist + launchagent-template.plist
-├── docs/API.md
-└── .github/workflows/release.yml
+└── docs/API.md
 ```
 
-OS-spezifische Dateien per Go-Build-Tags (`//go:build windows` / `//go:build darwin`) getrennt.
+OS-spezifische Dateien per Go-Build-Tags (`//go:build windows` / `//go:build darwin`) getrennt. Release-Build/-Signierung läuft als eigener Workflow unter `.github/workflows/helper-release.yml` (separat vom Python-Repo-CI, triggert nur auf Tags/Pfade unter `helper/`).
 
 ---
 
@@ -393,7 +392,7 @@ OS-spezifische Dateien per Go-Build-Tags (`//go:build windows` / `//go:build dar
 ## 13. Deployment & Verteilung
 
 - **Download-Links in der SPA:** Die SPA ruft `GET /api/helper/manifest` (vom AnyLoader-Server selbst, §9) und baut daraus die OS-spezifischen Download-Buttons (`/api/helper/releases/<path>` je Asset) — kein zusätzlicher Endpunkt/keine separate JSON-Datei nötig, ein Endpunkt deckt Erstinstallation UND Update-Check ab.
-- **Verteilung der Release-Artefakte:** Der AnyLoader-Maintainer baut+signiert `anyloader-helper`-Releases (Ed25519, §9) und veröffentlicht sie z.B. via GitHub Releases. Jeder AnyLoader-Admin (self-hosted) lädt die aktuellen Artefakte einmalig herunter und legt sie unter `data/helper_releases/<platform-arch>/...` ab, inkl. eines passenden `manifest.json` (vom Maintainer mitgeliefert, signiert). `core/routes.py` liest dieses Manifest für `/api/helper/manifest` und liefert die Dateien über `/api/helper/releases/<path>` aus.
+- **Verteilung der Release-Artefakte:** Der AnyLoader-Maintainer baut+signiert Helper-Releases aus `helper/` (Ed25519, §9) via `.github/workflows/helper-release.yml` und veröffentlicht sie z.B. via GitHub Releases. Jeder AnyLoader-Admin (self-hosted) lädt die aktuellen Artefakte einmalig herunter und legt sie unter `data/helper_releases/<platform-arch>/...` ab, inkl. eines passenden `manifest.json` (vom Maintainer mitgeliefert, signiert). `core/routes.py` liest dieses Manifest für `/api/helper/manifest` und liefert die Dateien über `/api/helper/releases/<path>` aus.
 - **Installer:**
   - Windows: Inno Setup `.exe` (per-user, kein Admin), schreibt `HKCU Run`-Key, optional Autostart nach Install.
   - macOS: `.pkg` via `pkgbuild`/`productbuild` mit Postinstall-Skript, das Binary/`.app` platziert und LaunchAgent via `launchctl bootstrap` aktiviert.
@@ -476,7 +475,7 @@ Helper (v0.3.2 läuft)         Manifest-Host             Neues Binary
 3. SPA löst Episode über bestehenden Server-Flow zu Kandidaten-URLs auf.
 4. `helperApi.enqueueDownload({title, season, episode, kind, candidates, cover, series_url, site})` → `{id}`.
 5. WS/Polling zeigt Fortschritt in bestehender Queue-UI (`source: "helper"`-Tag zur Unterscheidung von Server-Queue-Items).
-6. Fertig: `D:\Library\Series\Frieren\S01E12.mp4` + `cover.jpg`/`series.json` — strukturell identisch zu Local-Mode-Downloads.
+6. Fertig: `D:\Library\Series\Frieren\Season01\Episode12.mp4` + `cover.jpg`/`series.json` — strukturell identisch zu Local-Mode-Downloads.
 
 **d) Automatisches Update**
 1. 6h-Ticker → Helper holt `GET https://anyloader.gamingduces.de/api/helper/manifest` (gespeicherter `update_source_origin` aus letztem Pairing) → Manifest zeigt `version: 0.4.0, api_version: 2` (war 1).
@@ -506,7 +505,7 @@ Helper (v0.3.2 läuft)         Manifest-Host             Neues Binary
 ### Kritische Dateien (Referenz für Implementierung)
 
 - `core/routes.py` — neue Routen `GET /api/helper/manifest` (liest `data/helper_releases/manifest.json`, kein Auth, analog `/api/info`) und `GET /api/helper/releases/<path:asset_path>` (`send_from_directory("data/helper_releases", ...)`) für Helper-Verteilung/Updates (§9, §13).
-- `core/download_manager.py:536-913` — Quelle für `_sanitize_path_component`/`_make_dest_path`/`_download_parallel`/`_download_simple`/`cleanup_orphaned_temp_files`, zu portieren nach `internal/library`/`internal/downloads`.
+- `core/download_manager.py:536-913` — Quelle für `_sanitize_path_component`/`_make_dest_path`/`_download_parallel`/`_download_simple`/`cleanup_orphaned_temp_files`, zu portieren nach `helper/internal/library`/`helper/internal/downloads`.
 - `web/static/anyloader/api.jsx` — Referenzmuster für `HelperClient`/Fehler-Envelope.
 - `web/static/anyloader/v3-live.jsx:~600-654` (`_startQueuePoll`) — Polling-Pattern für Detection + Fortschritts-Fallback.
 - `web/static/anyloader/v3-screens-2.jsx:~170` (`V3FileBrowser`), `~640-680` (`PrefRow`/`inputStyle`/`Toggle`), `~1273` (`V3PrefAbout`) — UI-Bausteine für Banner/Badge.
@@ -517,7 +516,7 @@ Helper (v0.3.2 läuft)         Manifest-Host             Neues Binary
 
 ## Verifikation
 
-Da dies ein neues, separates Repository/Binary ist, erfolgt Verifikation primär dort (Go-Unit-/Integrationstests, manuelle OS-Matrix aus §12). Im AnyLoader-Repo selbst:
+Da `helper/` ein eigenständiges Go-Modul innerhalb dieses Repos ist, erfolgt Verifikation primär dort (Go-Unit-/Integrationstests via `go test ./helper/...`, manuelle OS-Matrix aus §12). Im restlichen AnyLoader-Repo:
 1. `GET /api/helper/manifest` liefert korrekt und Banner zeigt richtige OS-Buttons (manuell, beide Plattformen via User-Agent-Mock testen).
 2. Mit lokal laufendem Helper-Prototyp: Detection (`useHelper()`) erkennt `127.0.0.1:53211/api/v1/info`, Pairing-Flow Ende-zu-Ende, Download-Button erscheint nur bei `paired`.
 3. Ohne Helper: bestehender `direct_download`-Flow bleibt unverändert funktionsfähig (Regressionstest).
