@@ -84,6 +84,7 @@ function LibrarySeriesHeader({ series, episodes, onOpenSeries, onPlay: onPlayEp 
             hosters: series.hosters || ["VOE", "Vidoza"], match: 1,
             url: series.url || series.series_url || "",
             site: series.site || "", year: series.year || "",
+            cachedEpisodes: series.cachedEpisodes || null,
           })} style={{
             background: "transparent", border: `1px solid ${v3.borderSoft}`, color: v3.textDim,
             padding: "8px 14px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 12.5,
@@ -425,6 +426,7 @@ function V3Subscriptions({ onNavigate = () => {}, onOpenSeries = () => {}, onOpe
     hosters: s.hosters || ["VOE", "Vidoza"], match: 1,
     url: s.series_url || s.url || "",
     isSubscribed: true, subId: s.id, auto: s.auto, notify: s.notify,
+    cachedEpisodes: s.cachedEpisodes || null,
   });
 
   return (
@@ -1134,8 +1136,16 @@ function V3PrefAppearance() {
 
 const CHANGELOG = [
   {
-    version: "1.3.1",
+    version: "1.4.0",
     label: "current",
+    entries: [
+      "Episode lists are now cached for downloaded and subscribed series — the download modal opens instantly and refreshes in the background",
+      "Favourites also cache their episode list once viewed",
+      "Favourites now sync to the server, so they survive restarts and follow you across devices",
+    ],
+  },
+  {
+    version: "1.3.1",
     entries: [
       "Downloads now save the search-result cover alongside the media so the library always has art",
     ],

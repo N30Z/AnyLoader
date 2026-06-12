@@ -6,6 +6,7 @@ Endpoint names are unqualified (no blueprint prefix) so Jinja url_for()
 calls in templates work without modification.
 """
 
+import copy
 import json
 import logging
 import re
@@ -56,7 +57,7 @@ except Exception as e:
 
 # ── constants ─────────────────────────────────────────────────────────────────
 
-VERSION = "1.3.1"
+VERSION = "1.4.0"
 
 # Cache-busting token for static assets (?v=...). Computed once at import so the
 # browser can cache the ~330 KB of JSX between page loads within a server run;
@@ -68,6 +69,7 @@ DATA_DIR = _APP_ROOT / "data"
 PREFS_FILE = DATA_DIR / "preferences.json"
 PROGRESS_FILE = DATA_DIR / "watch_progress.json"
 SUBS_FILE = DATA_DIR / "subscriptions.json"
+FAVS_FILE = DATA_DIR / "favourites.json"
 NOTIFS_FILE = DATA_DIR / "notifications.json"
 USERS_FILE = DATA_DIR / "users.json"
 USERS_DIR = DATA_DIR / "users"
@@ -138,6 +140,7 @@ _LANG_LABEL_TO_CODE: dict[str, str] = {
 _prefs_lock = threading.Lock()
 _progress_lock = threading.Lock()
 _subs_lock = threading.Lock()
+_favs_lock = threading.Lock()
 _users_lock = threading.Lock()
 _notifications_lock = threading.Lock()
 
@@ -200,6 +203,24 @@ def _save_subs(subs: list, username: str | None = None) -> None:
     target = _user_dir(username) / "subscriptions.json" if (_SERVER_MODE and username) else SUBS_FILE
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(subs, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+# ── helpers: favourites ───────────────────────────────────────────────────────
+
+def _load_favourites(username: str | None = None) -> list:
+    target = _user_dir(username) / "favourites.json" if (_SERVER_MODE and username) else FAVS_FILE
+    try:
+        if target.exists():
+            return json.loads(target.read_text(encoding="utf-8"))
+    except Exception:
+        pass
+    return []
+
+
+def _save_favourites(picks: list, username: str | None = None) -> None:
+    target = _user_dir(username) / "favourites.json" if (_SERVER_MODE and username) else FAVS_FILE
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(picks, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
 # ── helpers: notifications ────────────────────────────────────────────────────
@@ -494,6 +515,8 @@ def _check_subscriptions_once(username: str | None = None) -> None:
 
             sub["last_episode_count"] = total_count
             sub["last_checked"] = datetime.now().isoformat()
+            sub["cached_episodes"] = _episode_cache_payload(data)
+            sub["cached_at"] = sub["last_checked"]
             changed = True
         except Exception as e:
             logging.error("Subscription check failed for '%s': %s", sub.get("title"), e)
@@ -584,6 +607,58 @@ def _find_local_movie(download_dir: str, title: str) -> str | None:
             if needle in hay or hay in needle:
                 return str(f)
     return None
+
+
+def _episode_cache_payload(data: dict) -> dict:
+    """Extract the cacheable subset of an /api/episodes result (no per-user
+    local-file/download flags), suitable for persisting to series.json or a
+    subscription entry."""
+    return {
+        "available_languages": data.get("available_languages", []),
+        "episodes": data.get("episodes", {}),
+        "movies": data.get("movies", []),
+    }
+
+
+def _update_series_episode_cache(series_base: Path, series_url: str, site: str,
+                                  title: str, cache_payload: dict) -> None:
+    """Persist a resolved episode list into series.json so the library can
+    show it instantly next time, without waiting on a live scrape."""
+    if not series_base.is_dir():
+        return
+    meta_file = series_base / "series.json"
+    meta = {}
+    if meta_file.exists():
+        try:
+            meta = json.loads(meta_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            meta = {}
+    meta["title"] = meta.get("title") or title
+    if series_url:
+        meta["series_url"] = series_url
+    if site:
+        meta["site"] = site
+    meta["cached_episodes"] = cache_payload
+    meta["cached_at"] = datetime.now().isoformat()
+    try:
+        meta_file.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    except OSError as exc:
+        logger.debug("Could not write episode cache for %s: %s", title, exc)
+
+
+def _update_subscription_episode_cache(series_url: str, cache_payload: dict,
+                                        username: str | None = None) -> None:
+    """Persist a resolved episode list onto the matching subscription, if any."""
+    if not series_url:
+        return
+    with _subs_lock:
+        subs = _load_subs(username)
+        sub = next((s for s in subs if s.get("series_url") == series_url), None)
+        if sub is None:
+            return
+        sub["cached_episodes"] = cache_payload
+        sub["cached_at"] = datetime.now().isoformat()
+        _save_subs(subs, username)
 
 
 def _run_direct_download(queue_id: str, direct_url: str, is_hls: bool, user_agent: str,
@@ -1463,14 +1538,25 @@ def register_routes(app) -> None:
             # Merge episode trees from all sources
             data = _merge_episode_trees(source_data)
 
+            # Snapshot the resolved tree before per-user local/download flags
+            # are mixed in, so it can be cached for instant reuse later.
+            cache_payload = _episode_cache_payload(copy.deepcopy(data))
+
             prefs = _load_prefs()
             download_dir = prefs.get("download_dir", "downloads")
 
             if folder_path:
                 series_base = folder_path
+                cache_title = Path(folder_path).name
             else:
                 anime_title = primary_url.rstrip("/").split("/")[-1].replace("-", " ").title()
                 series_base = str(Path(download_dir) / "Series" / anime_title)
+                cache_title = anime_title
+
+            cache_site = next((s.get("site", "") for s in sources if s.get("site")), "")
+            _update_series_episode_cache(Path(series_base), series_url or primary_url, cache_site, cache_title, cache_payload)
+            username_for_cache = session.get("username") if server_mode else None
+            _update_subscription_episode_cache(series_url or primary_url, cache_payload, username_for_cache)
 
             for eps in data["episodes"].values():
                 for ep in eps:
@@ -1637,12 +1723,16 @@ def register_routes(app) -> None:
                     ).start()
             series_url = ""
             series_site = ""
+            cached_episodes = None
+            cached_at = ""
             meta_file = d / "series.json"
             if meta_file.exists():
                 try:
                     meta = json.loads(meta_file.read_text(encoding="utf-8"))
                     series_url = meta.get("series_url", "")
                     series_site = meta.get("site", "")
+                    cached_episodes = meta.get("cached_episodes")
+                    cached_at = meta.get("cached_at", "")
                 except (OSError, ValueError):
                     pass
             return {
@@ -1653,6 +1743,8 @@ def register_routes(app) -> None:
                 "video_count": _video_count(d),
                 "series_url": series_url,
                 "site": series_site,
+                "cached_episodes": cached_episodes,
+                "cached_at": cached_at,
             }
 
         def _movie_entry(f: Path) -> dict:
@@ -1974,6 +2066,25 @@ def register_routes(app) -> None:
             "next_check_at": _next_check_at,
             "check_interval": _load_prefs().get("check_interval", 6),
         })
+
+    # ── API: favourites ───────────────────────────────────────────────────────
+
+    @app.route("/api/favourites", methods=["GET", "POST"])
+    @login_required
+    def api_favourites():
+        username = session.get("username") if server_mode else None
+        if request.method == "POST":
+            data = request.get_json(force=True, silent=True) or {}
+            picks = data.get("picks")
+            if not isinstance(picks, list):
+                return jsonify({"success": False, "error": "picks must be a list"}), 400
+            with _favs_lock:
+                _save_favourites(picks, username)
+            return jsonify({"success": True})
+        # GET
+        with _favs_lock:
+            picks = _load_favourites(username)
+        return jsonify({"success": True, "picks": picks})
 
     @app.route("/api/subscriptions/check-url", methods=["GET", "POST"])
     @login_required

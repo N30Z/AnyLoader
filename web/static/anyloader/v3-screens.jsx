@@ -570,73 +570,40 @@ function V3DownloadModal({ series, onClose = () => {} }) {
   };
 
   // Live episode fetch — populates from /api/episodes when the modal has a URL.
-  const [liveSeasons, setLiveSeasons] = React.useState(null);
+  // If a cached episode list (from series.json / subscription) is available,
+  // render it immediately while the live fetch refreshes in the background.
+  const [liveSeasons, setLiveSeasons] = React.useState(() => {
+    const cached = _parseEpisodeData(s.cachedEpisodes, s.title);
+    return cached ? cached.seasons : null;
+  });
   const [epStatus,    setEpStatus]    = React.useState({ loading: false, error: null });
   const url = s.url || s.series_url;
   React.useEffect(() => {
+    const cached = _parseEpisodeData(s.cachedEpisodes, s.title);
+    if (cached?.availLangs) {
+      setAvailLangs(cached.availLangs);
+      setLang(() => _matchLang(PREFS.downloads.defaultLang, cached.availLangs));
+    }
     if (!url || !window.api?.episodes) return;
     let cancelled = false;
     setEpStatus({ loading: true, error: null });
     window.api.episodes(url, s.sources && s.sources.length > 1 ? s.sources : null)
       .then(data => {
         if (cancelled) return;
-        // Normalise the backend's shape into [{n, year, episodes:[{n,title,runtime,…}]}]
-        if (data?.available_languages?.length) {
-          const sorted = _sortLangsPreferred(data.available_languages);
-          setAvailLangs(sorted);
-          setLang(() => _matchLang(PREFS.downloads.defaultLang, sorted));
+        const parsed = _parseEpisodeData(data, s.title);
+        if (parsed?.availLangs) {
+          setAvailLangs(parsed.availLangs);
+          setLang(() => _matchLang(PREFS.downloads.defaultLang, parsed.availLangs));
         }
-        let parsed = [];
-        const _mapEp = ep => ({
-          n: ep.episode || ep.n || ep.number || 0,
-          title: ep.title || ep.name || "—",
-          runtime: ep.runtime || ep.duration || "",
-          dl: !!(ep.downloaded || ep.on_disk || ep.local),
-          dlByUser: !!(ep.downloaded_by_user),
-          watched: !!ep.watched,
-          url: ep.url || ep.link || "",
-          season: ep.season || 1,
-          langs: ep.languages || [],
-          movie: !!ep.movie,
-          allUrls: ep.all_urls || [],
-        });
-        if (Array.isArray(data?.seasons)) {
-          parsed = data.seasons.map(sea => ({
-            n: sea.n || sea.season || 1,
-            year: sea.year || "",
-            episodes: (sea.episodes || []).map(_mapEp),
-          }));
-        } else if (data?.episodes && !Array.isArray(data.episodes) && typeof data.episodes === "object") {
-          // Shape: { "1": [{episode, season, title, …}], "2": […] }
-          parsed = Object.entries(data.episodes)
-            .map(([sKey, eps]) => ({
-              n: parseInt(sKey, 10),
-              year: "",
-              episodes: (eps || []).map(_mapEp),
-            }))
-            .sort((a, b) => a.n - b.n);
-        } else if (Array.isArray(data?.episodes)) {
-          const by = {};
-          data.episodes.forEach(ep => {
-            const sn = ep.season || ep.s || 1;
-            (by[sn] = by[sn] || { n: sn, year: ep.year || "", episodes: [] }).episodes.push(_mapEp(ep));
-          });
-          parsed = Object.values(by);
-        }
-        // Movies have no episode tree — surface them as a one-row "Film" group
-        // so they're selectable for download / streaming just like episodes.
-        if (data?.movies?.length) {
-          const sn = parsed.length ? Math.max(...parsed.map(p => p.n)) + 1 : 1;
-          parsed.push({
-            n: sn, year: data.movies[0]?.year || "", isMovie: true,
-            episodes: data.movies.map((m, i) => _mapEp({
-              episode: i + 1, season: sn, title: m.title || s.title || "Film",
-              url: m.url, local: m.local, all_urls: m.all_urls, movie: true,
-            })),
-          });
-        }
-        setLiveSeasons(parsed);
+        setLiveSeasons(parsed ? parsed.seasons : []);
         setEpStatus({ loading: false, error: null });
+        if (window.favourites?.has(s.title)) {
+          window.favourites.setCachedEpisodes(s.title, {
+            available_languages: data?.available_languages || [],
+            episodes: data?.episodes || {},
+            movies: data?.movies || [],
+          });
+        }
       })
       .catch(err => {
         if (cancelled) return;
@@ -668,8 +635,11 @@ function V3DownloadModal({ series, onClose = () => {} }) {
           display: "flex", gap: 24, alignItems: "flex-start",
         }}>
           <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, letterSpacing: "0.14em", textTransform: "uppercase", color: v3.textMute, marginBottom: 10 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, fontFamily: "'Geist Mono', monospace", fontSize: 10, letterSpacing: "0.14em", textTransform: "uppercase", color: v3.textMute, marginBottom: 10 }}>
               {kind} · {site} · {year}
+              {epStatus.loading && seasons.length > 0 && (
+                <V3MiniSpinner color={v3.textMute} title="Refreshing episode list…" />
+              )}
             </div>
             <div style={{ fontFamily: "Geist, sans-serif", fontSize: 28, fontWeight: 600, letterSpacing: "-0.025em", lineHeight: 1.1, marginBottom: 16 }}>
               {s.title}

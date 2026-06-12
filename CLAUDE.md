@@ -78,6 +78,8 @@ The frontend has two UI generations that share the same backend API:
 
 **Download manager** (`core/download_manager.py`) runs queued downloads as background workers (chunked HTTP range requests or HLS via yt-dlp/ffmpeg), tracks progress/ETA for `GET /api/queue-status`, and supports cancel/restart. In server mode it also handles **staged direct downloads**: `GET /api/download-direct` resolves a hoster link, downloads + remuxes to MP4 server-side (progress shown in the queue), and `GET /api/download-direct/fetch/<id>` streams the finished file to the client and deletes it. Staged entries are capped per user (`DIRECT_DOWNLOAD_LIMIT`) and auto-expire ~30 minutes after becoming ready if unfetched.
 
+**Helper companion service:** `docs/HELPER_CONCEPT.md` describes a separate, optional Go binary (`anyloader-helper` repo) that ports the path-building/sanitization (`_sanitize_path_component`/`_make_dest_path`) and chunked/resumable download logic (`_download_parallel`/`_download_simple`/`cleanup_orphaned_temp_files`) from `core/download_manager.py`. Whenever those parts of `core/download_manager.py` change, check `docs/HELPER_CONCEPT.md` for whether the Helper's ported logic needs a matching update.
+
 ## Frontend Patterns
 
 **No framework dependencies for the V3 UI beyond React/Babel/hls.js loaded from a CDN** — all in `anyloader.html`. JSX files use `React.useState`/`useEffect` etc. directly (globals from the UMD builds), no JSX precompile.

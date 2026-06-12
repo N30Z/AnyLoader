@@ -337,6 +337,7 @@ function LiveV3FileBrowser({ mobile = false, ...props }) {
           series_url: s.series_url || "",
           url: s.series_url || "",
           site: s.site || "",
+          cachedEpisodes: s.cached_episodes || null,
         }));
       }
       if (data.movies?.length) {
@@ -396,6 +397,7 @@ function LiveV3Subscriptions({ mobile = false, ...props }) {
             langs: s.langs || s.languages || ["de-dub", "en-sub", "de-sub"],
             hosters: s.hosters || [],
             year: s.year || "",
+            cachedEpisodes: s.cached_episodes || null,
           };
         });
       }

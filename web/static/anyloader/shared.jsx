@@ -80,6 +80,23 @@ const Icon = ({ name, size = 16, style = {} }) => {
 };
 
 /* ------------------------------------------------------------------ */
+/* V3MiniSpinner — tiny inline spinner for "refreshing in background"  */
+/* indicators (e.g. episode list updating behind cached data).         */
+function V3MiniSpinner({ size = 11, color = "currentColor", style = {}, title = "" }) {
+  return (
+    <React.Fragment>
+      <style>{`@keyframes v3spin { to { transform: rotate(360deg); } }`}</style>
+      <span title={title} style={{
+        display: "inline-block", width: size, height: size,
+        border: `1.5px solid ${color}33`, borderTopColor: color,
+        borderRadius: "50%", animation: "v3spin 0.8s linear infinite",
+        flexShrink: 0, ...style,
+      }} />
+    </React.Fragment>
+  );
+}
+
+/* ------------------------------------------------------------------ */
 /* Favourites manager — persists to localStorage, syncs to API when   */
 /* available, and emits "al:favourites-changed" on every mutation.    */
 const _FAV_KEY = "al_favourites";
@@ -89,10 +106,29 @@ const favourites = {
 
   async init() {
     // Try localStorage first (instant, no flicker)
+    let localPicks = null;
     try {
       const s = localStorage.getItem(_FAV_KEY);
-      if (s) { this._picks = JSON.parse(s); this._emit(); return; }
+      if (s) { localPicks = JSON.parse(s); this._picks = localPicks; this._emit(); }
     } catch (e) {}
+    // Sync with the backend, which is the source of truth (survives restarts/devices)
+    try {
+      if (window.api?.getFavourites) {
+        const picks = await window.api.getFavourites();
+        if (Array.isArray(picks) && picks.length) {
+          this._picks = picks;
+          try { localStorage.setItem(_FAV_KEY, JSON.stringify(this._picks)); } catch (e) {}
+          this._emit();
+          return;
+        }
+        if (Array.isArray(picks) && localPicks?.length) {
+          // Backend has no favourites yet but we have local ones — push them up.
+          this._save();
+          return;
+        }
+      }
+    } catch (e) {}
+    if (this._picks.length) return;
     // Fall back to the static defaults bundled with the app
     try {
       const r = await fetch("/static/anyloader/data/favourites.json");
@@ -124,12 +160,22 @@ const favourites = {
       url:         item.url || item.series_url || "",
       site:        item.site || "",
       cover:       item.cover || "",
+      cachedEpisodes: item.cachedEpisodes || null,
     }];
     this._save(); this._emit();
   },
 
   remove(title) {
     this._picks = this._picks.filter(p => p.title !== title);
+    this._save(); this._emit();
+  },
+
+  // Persist a freshly-resolved episode list onto a favourite so reopening
+  // its download modal can render instantly from cache.
+  setCachedEpisodes(title, cachedEpisodes) {
+    const idx = this._picks.findIndex(p => p.title === title);
+    if (idx === -1) return;
+    this._picks = this._picks.map((p, i) => i === idx ? { ...p, cachedEpisodes } : p);
     this._save(); this._emit();
   },
 
@@ -210,6 +256,68 @@ function _sortLangsPreferred(list) {
   const matched = _matchLang(pref, list);
   if (!matched || matched === list[0]) return list;
   return [matched, ...list.filter(l => l !== matched)];
+}
+
+/* ------------------------------------------------------------------ */
+/* _parseEpisodeData — normalises an /api/episodes-shaped payload (or a   */
+/* cached series.json/subscription snapshot of the same shape) into       */
+/* [{n, year, episodes:[{n,title,runtime,…}]}] plus the available langs.  */
+function _parseEpisodeData(data, fallbackTitle) {
+  if (!data) return null;
+  let availLangs = null;
+  if (data.available_languages?.length) {
+    availLangs = _sortLangsPreferred(data.available_languages);
+  }
+  let seasons = [];
+  const _mapEp = ep => ({
+    n: ep.episode || ep.n || ep.number || 0,
+    title: ep.title || ep.name || "—",
+    runtime: ep.runtime || ep.duration || "",
+    dl: !!(ep.downloaded || ep.on_disk || ep.local),
+    dlByUser: !!(ep.downloaded_by_user),
+    watched: !!ep.watched,
+    url: ep.url || ep.link || "",
+    season: ep.season || 1,
+    langs: ep.languages || [],
+    movie: !!ep.movie,
+    allUrls: ep.all_urls || [],
+  });
+  if (Array.isArray(data.seasons)) {
+    seasons = data.seasons.map(sea => ({
+      n: sea.n || sea.season || 1,
+      year: sea.year || "",
+      episodes: (sea.episodes || []).map(_mapEp),
+    }));
+  } else if (data.episodes && !Array.isArray(data.episodes) && typeof data.episodes === "object") {
+    // Shape: { "1": [{episode, season, title, …}], "2": […] }
+    seasons = Object.entries(data.episodes)
+      .map(([sKey, eps]) => ({
+        n: parseInt(sKey, 10),
+        year: "",
+        episodes: (eps || []).map(_mapEp),
+      }))
+      .sort((a, b) => a.n - b.n);
+  } else if (Array.isArray(data.episodes)) {
+    const by = {};
+    data.episodes.forEach(ep => {
+      const sn = ep.season || ep.s || 1;
+      (by[sn] = by[sn] || { n: sn, year: ep.year || "", episodes: [] }).episodes.push(_mapEp(ep));
+    });
+    seasons = Object.values(by);
+  }
+  // Movies have no episode tree — surface them as a one-row "Film" group
+  // so they're selectable for download / streaming just like episodes.
+  if (data.movies?.length) {
+    const sn = seasons.length ? Math.max(...seasons.map(p => p.n)) + 1 : 1;
+    seasons.push({
+      n: sn, year: data.movies[0]?.year || "", isMovie: true,
+      episodes: data.movies.map((m, i) => _mapEp({
+        episode: i + 1, season: sn, title: m.title || fallbackTitle || "Film",
+        url: m.url, local: m.local, all_urls: m.all_urls, movie: true,
+      })),
+    });
+  }
+  return { seasons, availLangs };
 }
 
 /* ------------------------------------------------------------------ */
