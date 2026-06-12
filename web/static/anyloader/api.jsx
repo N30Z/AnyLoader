@@ -60,10 +60,10 @@ const api = {
   },
 
   /* ── Downloads & queue ──────────────────────────────────────────── */
-  async download(episodes, animeTitle, language, seriesUrl, site) {
+  async download(episodes, animeTitle, language, seriesUrl, site, cover) {
     return (await _fetch("POST", "/api/download", {
       episodes, anime_title: animeTitle, language,
-      series_url: seriesUrl || "", site: site || "",
+      series_url: seriesUrl || "", site: site || "", cover: cover || "",
     })).ids;
   },
   async queueStatus()             { return (await _fetch("GET", "/api/queue-status")).queue; },

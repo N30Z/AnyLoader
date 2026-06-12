@@ -56,7 +56,7 @@ except Exception as e:
 
 # ── constants ─────────────────────────────────────────────────────────────────
 
-VERSION = "1.3.0"
+VERSION = "1.3.1"
 
 # Cache-busting token for static assets (?v=...). Computed once at import so the
 # browser can cache the ~330 KB of JSX between page loads within a server run;
@@ -1516,6 +1516,7 @@ def register_routes(app) -> None:
         language_label = body.get("language") or ""
         series_url = (body.get("series_url") or "").strip()
         site = (body.get("site") or "").strip()
+        cover = (body.get("cover") or "").strip()
         if not episodes:
             return jsonify({"success": False, "error": "No episode URLs provided"})
 
@@ -1529,7 +1530,7 @@ def register_routes(app) -> None:
             )
 
         prefs = _load_prefs()
-        ids = download_manager.enqueue(episodes, anime_title, language, prefs, series_url=series_url, site=site)
+        ids = download_manager.enqueue(episodes, anime_title, language, prefs, series_url=series_url, site=site, cover=cover)
         return jsonify({"success": True, "ids": ids})
 
     # ── API: queue ────────────────────────────────────────────────────────────

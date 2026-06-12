@@ -1134,8 +1134,14 @@ function V3PrefAppearance() {
 
 const CHANGELOG = [
   {
-    version: "1.3.0",
+    version: "1.3.1",
     label: "current",
+    entries: [
+      "Downloads now save the search-result cover alongside the media so the library always has art",
+    ],
+  },
+  {
+    version: "1.3.0",
     entries: [
       "Server-mode direct downloads are now staged on the server (download + convert) and shown in the queue",
       "Once ready, fetch the finished MP4 to your device from the queue's download button",

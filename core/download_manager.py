@@ -41,6 +41,7 @@ import requests
 
 logger = logging.getLogger(__name__)
 
+from core.cover_downloader import download_cover
 from core.module_loader import (
     get_extractor_for_url,
     get_site_module_for_url,
@@ -64,6 +65,7 @@ def enqueue(
     preferences: dict,
     series_url: str = "",
     site: str = "",
+    cover: str = "",
 ) -> list[str]:
     """
     Queue one download per episode dict.  Returns the list of assigned download IDs.
@@ -75,6 +77,8 @@ def enqueue(
         language:      Preferred language code ("de-dub", "en-sub", "de-sub").
         preferences:   Dict with at least "download_dir" and optionally
                        "preferred_hoster" (domain substring, e.g. "voe").
+        cover:         Cover image URL from the search result, saved alongside
+                       the downloaded media so the library can show it offline.
     """
     ids = []
     stagger = len(episodes) >= 3
@@ -87,7 +91,7 @@ def enqueue(
             "enqueue ep[%d]: url=%s  all_urls_count=%s  all_urls=%s",
             i, url, len(all_urls) if all_urls else 0, all_urls,
         )
-        entry = _make_entry(url, anime_title, language, season, episode, all_urls, series_url, site)
+        entry = _make_entry(url, anime_title, language, season, episode, all_urls, series_url, site, cover)
         with _lock:
             _queue[entry["id"]] = entry
         stagger_delay = int(preferences.get("stagger_delay", 1))
@@ -425,7 +429,7 @@ def _run_ffmpeg_progress(download_id: str, cmd: list[str], dest: Path) -> tuple[
 def _make_entry(url: str, anime_title: str, language: str | None,
                 season: int | None = None, episode: int | None = None,
                 all_urls: list | None = None,
-                series_url: str = "", site: str = "") -> dict:
+                series_url: str = "", site: str = "", cover: str = "") -> dict:
     return {
         "id": str(uuid.uuid4()),
         "anime_title": anime_title,
@@ -434,6 +438,7 @@ def _make_entry(url: str, anime_title: str, language: str | None,
         "all_urls": all_urls,  # [{site, url}, ...] for multi-source episodes
         "series_url": series_url,
         "site": site,
+        "cover": cover,
         "language": language,
         "season": season,
         "episode": episode,
@@ -748,6 +753,25 @@ def _write_series_meta(download_id: str, dest_dir: Path, title: str) -> None:
         logger.debug("Could not write series.json for %s: %s", title, exc)
 
 
+def _save_cover_if_missing(download_id: str, dest_dir: Path, filename_stem: str,
+                            title: str, media_type: str) -> None:
+    """Save the cover that was shown in search results next to the downloaded
+    media, so the library can display it without depending on a later TMDB
+    lookup. No-op if a cover file is already present or none was supplied."""
+    dest = dest_dir / f"{filename_stem}.jpg"
+    if dest.exists():
+        return
+    with _lock:
+        entry = _queue.get(download_id, {})
+        cover_url = entry.get("cover", "")
+    if not cover_url:
+        return
+    try:
+        download_cover(title, dest, media_type=media_type, fallback_url=cover_url)
+    except Exception as exc:
+        logger.debug("Could not save cover for %s: %s", title, exc)
+
+
 def _make_dest_path(download_id: str, preferences: dict) -> Path:
     """Construct the destination path for a download from its queue entry."""
     base_dir = Path(preferences.get("download_dir", "downloads"))
@@ -793,6 +817,9 @@ def _download_file(download_id: str, url: str, preferences: dict) -> None:
 
     if is_series:
         _write_series_meta(download_id, dest_dir, safe_title)
+        _save_cover_if_missing(download_id, dest_dir, "cover", safe_title, "series")
+    else:
+        _save_cover_if_missing(download_id, dest_dir, filename_base, safe_title, "movie")
 
     if ".m3u8" in url:
         _download_m3u8(download_id, url, dest_dir / f"{filename_base}.mp4", preferences)

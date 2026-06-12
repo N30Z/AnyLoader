@@ -561,7 +561,7 @@ function V3DownloadModal({ series, onClose = () => {} }) {
     }
 
     try {
-      await window.liveActions.startDownload(eps, s.title, lang, s.url || s.series_url || "", s.site || "");
+      await window.liveActions.startDownload(eps, s.title, lang, s.url || s.series_url || "", s.site || "", s.cover || "");
       onClose();
     } catch (err) {
       console.warn("[modal] download:", err.message);
