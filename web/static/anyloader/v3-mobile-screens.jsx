@@ -302,6 +302,7 @@ function V3MobileSubs({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQu
             hosters: s.hosters || ["VOE", "Vidoza"], match: 1,
             url: s.series_url || s.url || "",
             isSubscribed: true, subId: s.id, auto: s.auto, notify: s.notify,
+            cachedEpisodes: s.cachedEpisodes || null,
           })} style={{
             padding: "14px 0", borderBottom: `1px solid ${v3.borderSoft}`,
             display: "flex", alignItems: "center", gap: 12, cursor: "pointer",
@@ -536,7 +537,8 @@ function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
 
         <MobilePrefGroup label="Changelog">
           {[
-            { version: "1.3.1", label: "current", entries: ["Downloads now save the cover next to the file for the library"] },
+            { version: "1.4.0", label: "current", entries: ["Episode lists cached for downloads & subs — modal opens instantly", "Favourites cache their episode list too", "Favourites now sync to the server across restarts/devices"] },
+            { version: "1.3.1", entries: ["Downloads now save the cover next to the file for the library"] },
             { version: "1.3.0", entries: ["Direct downloads now staged on server (download + convert)", "Fetch finished MP4 to device from the queue when ready", "Max 10 staged files/user, auto-expire after 30 min"] },
             { version: "1.2.4", entries: ["HLS direct downloads now show remux progress in queue"] },
             { version: "1.2.3", entries: ["HLS direct downloads fully remuxed to MP4 before sending"] },
@@ -932,71 +934,44 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
     }
   };
 
-  // Live episode fetch — same pattern as V3DownloadModal (desktop)
-  const [liveSeasons, setLiveSeasons] = React.useState(null);
+  // Live episode fetch — same pattern as V3DownloadModal (desktop). If a
+  // cached episode list is available, render it immediately while the live
+  // fetch refreshes in the background.
+  const [liveSeasons, setLiveSeasons] = React.useState(() => {
+    const cached = _parseEpisodeData(s.cachedEpisodes, s.title);
+    if (cached?.seasons?.length) setOpenSeasons({ [cached.seasons[0].n]: true });
+    return cached ? cached.seasons : null;
+  });
   const [epStatus,    setEpStatus]    = React.useState({ loading: false, error: null });
   const url = s.url || s.series_url;
   React.useEffect(() => {
+    const cached = _parseEpisodeData(s.cachedEpisodes, s.title);
+    if (cached?.availLangs) {
+      setAvailLangs(cached.availLangs);
+      setLang(() => _matchLang(PREFS.downloads.defaultLang, cached.availLangs));
+    }
     if (!url || !window.api?.episodes) return;
     let cancelled = false;
     setEpStatus({ loading: true, error: null });
     window.api.episodes(url, s.sources && s.sources.length > 1 ? s.sources : null)
       .then(data => {
         if (cancelled) return;
-        if (data?.available_languages?.length) {
-          const sorted = _sortLangsPreferred(data.available_languages);
-          setAvailLangs(sorted);
-          setLang(() => _matchLang(PREFS.downloads.defaultLang, sorted));
+        const parsed = _parseEpisodeData(data, s.title);
+        if (parsed?.availLangs) {
+          setAvailLangs(parsed.availLangs);
+          setLang(() => _matchLang(PREFS.downloads.defaultLang, parsed.availLangs));
         }
-        const _mapEp = ep => ({
-          n:       ep.episode || ep.n || ep.number || 0,
-          title:   ep.title   || ep.name || "—",
-          runtime: ep.runtime || ep.duration || "",
-          dl:      !!(ep.downloaded || ep.on_disk || ep.local),
-          watched: !!ep.watched,
-          url:     ep.url || ep.link || "",
-          langs:   ep.languages || [],
-          movie:   !!ep.movie,
-          allUrls: ep.all_urls || [],
-        });
-        let parsed = [];
-        if (Array.isArray(data?.seasons)) {
-          parsed = data.seasons.map(sea => ({
-            n: sea.n || sea.season || 1,
-            year: sea.year || "",
-            episodes: (sea.episodes || []).map(_mapEp),
-          }));
-        } else if (data?.episodes && !Array.isArray(data.episodes) && typeof data.episodes === "object") {
-          // Shape: { "1": [{episode, season, title, …}], "2": […] }
-          parsed = Object.entries(data.episodes)
-            .map(([sKey, eps]) => ({
-              n: parseInt(sKey, 10),
-              year: "",
-              episodes: (eps || []).map(_mapEp),
-            }))
-            .sort((a, b) => a.n - b.n);
-        } else if (Array.isArray(data?.episodes)) {
-          const by = {};
-          data.episodes.forEach(ep => {
-            const sn = ep.season || ep.s || 1;
-            (by[sn] = by[sn] || { n: sn, year: ep.year || "", episodes: [] }).episodes.push(_mapEp(ep));
-          });
-          parsed = Object.values(by);
-        }
-        // Movies have no episode tree — surface them as a one-row "Film" group.
-        if (data?.movies?.length) {
-          const sn = parsed.length ? Math.max(...parsed.map(p => p.n)) + 1 : 1;
-          parsed.push({
-            n: sn, year: data.movies[0]?.year || "", isMovie: true,
-            episodes: data.movies.map((m, i) => _mapEp({
-              episode: i + 1, season: sn, title: m.title || s.title || "Film",
-              url: m.url, local: m.local, all_urls: m.all_urls, movie: true,
-            })),
-          });
-        }
-        if (parsed.length) setOpenSeasons({ [parsed[0].n]: true });
-        setLiveSeasons(parsed);
+        const seasons = parsed ? parsed.seasons : [];
+        if (seasons.length) setOpenSeasons({ [seasons[0].n]: true });
+        setLiveSeasons(seasons);
         setEpStatus({ loading: false, error: null });
+        if (window.favourites?.has(s.title)) {
+          window.favourites.setCachedEpisodes(s.title, {
+            available_languages: data?.available_languages || [],
+            episodes: data?.episodes || {},
+            movies: data?.movies || [],
+          });
+        }
       })
       .catch(err => {
         if (cancelled) return;
@@ -1025,8 +1000,11 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
       }}>
         <MediaCover title={s.title} cover={s.cover} hue={s.hue} kind={s.kind} width={80} />
         <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 9, letterSpacing: "0.14em", textTransform: "uppercase", color: v3.textMute, marginBottom: 6 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 6, fontFamily: "'Geist Mono', monospace", fontSize: 9, letterSpacing: "0.14em", textTransform: "uppercase", color: v3.textMute, marginBottom: 6 }}>
             {s.kind} · {s.site || "aniworld.to"} · {s.year || "2024"}
+            {epStatus.loading && seasons.length > 0 && (
+              <V3MiniSpinner size={10} color={v3.textMute} title="Refreshing episode list…" />
+            )}
           </div>
           <div style={{ fontFamily: "Geist, sans-serif", fontSize: 18, fontWeight: 600, letterSpacing: "-0.02em", lineHeight: 1.15, marginBottom: 10 }}>
             {s.title}
