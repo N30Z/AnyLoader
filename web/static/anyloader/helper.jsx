@@ -1,0 +1,188 @@
+/* helper.jsx — client for the optional AnyLoader Helper companion service.
+ *
+ * The Helper is a local Go binary (Tray-Icon) bound to 127.0.0.1 that gives
+ * remote/server-mode users a real, structured library on their own device —
+ * see docs/HELPER_CONCEPT.md for the full concept.
+ *
+ * HelperClient wraps fetches to http://127.0.0.1:<port>/api/v1/... and
+ * persists the discovered port + pairing token in localStorage.
+ * useHelper() exposes detection + pairing state to components.
+ *
+ * Globals exposed: window.HelperClient, window.helperClient, window.useHelper
+ */
+
+const HELPER_DEFAULT_PORT = 53211;
+const HELPER_FALLBACK_PORTS = [53212, 53213, 53214, 53215];
+const HELPER_PORT_KEY = "al_helper_port";
+const HELPER_TOKEN_KEY = "al_helper_token";
+const HELPER_DETECT_INTERVAL_MS = 30000;
+
+class HelperClient {
+  constructor() {
+    this.port = Number(localStorage.getItem(HELPER_PORT_KEY)) || null;
+    this.token = localStorage.getItem(HELPER_TOKEN_KEY) || null;
+  }
+
+  get baseUrl() {
+    return `http://127.0.0.1:${this.port || HELPER_DEFAULT_PORT}`;
+  }
+
+  setPort(port) {
+    this.port = port;
+    localStorage.setItem(HELPER_PORT_KEY, String(port));
+  }
+
+  setToken(token) {
+    this.token = token || null;
+    if (token) localStorage.setItem(HELPER_TOKEN_KEY, token);
+    else localStorage.removeItem(HELPER_TOKEN_KEY);
+  }
+
+  async _fetch(path, opts = {}) {
+    if (!this.port) throw new Error("Helper not detected");
+    const headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
+    const needsAuth = path !== "/api/v1/info" && path !== "/api/v1/pair";
+    if (needsAuth && this.token) headers["Authorization"] = `Bearer ${this.token}`;
+
+    const res = await fetch(`${this.baseUrl}${path}`, { ...opts, headers });
+    let json = null;
+    try { json = await res.json(); } catch (_) { /* empty body */ }
+
+    if (!res.ok) {
+      const err = (json && json.error) || {};
+      const e = new Error(err.message || `HTTP ${res.status}`);
+      e.code = err.code || "internal_error";
+      e.status = res.status;
+      throw e;
+    }
+    return json;
+  }
+
+  async info()                 { return this._fetch("/api/v1/info"); }
+  async pair(origin, clientName) {
+    const data = await this._fetch("/api/v1/pair", {
+      method: "POST",
+      body: JSON.stringify({ origin, client_name: clientName }),
+    });
+    if (data && data.token) this.setToken(data.token);
+    return data;
+  }
+
+  async getLibrary()           { return this._fetch("/api/v1/library"); }
+  async setLibrary(path)       { return this._fetch("/api/v1/library", { method: "POST", body: JSON.stringify({ path }) }); }
+  async pickLibraryFolder()    { return this._fetch("/api/v1/library/pick", { method: "POST" }); }
+  async browseLibrary(type)    { return this._fetch(`/api/v1/library/browse?type=${encodeURIComponent(type)}`); }
+
+  async enqueueDownload(payload) { return this._fetch("/api/v1/downloads", { method: "POST", body: JSON.stringify(payload) }); }
+  async listDownloads()          { return this._fetch("/api/v1/downloads"); }
+  async cancelDownload(id)       { return this._fetch(`/api/v1/downloads/${encodeURIComponent(id)}/cancel`, { method: "POST" }); }
+
+  /** Open a progress WebSocket. onMessage receives parsed {type, ...} frames.
+   *  Returns a cleanup function. No-op (returns noop) if not paired. */
+  connectWS(onMessage) {
+    if (!this.port || !this.token) return () => {};
+    let ws;
+    try {
+      ws = new WebSocket(`ws://127.0.0.1:${this.port}/api/v1/downloads/ws?token=${encodeURIComponent(this.token)}`);
+    } catch (_) {
+      return () => {};
+    }
+    ws.onmessage = (ev) => {
+      try { onMessage(JSON.parse(ev.data)); } catch (_) { /* ignore malformed frame */ }
+    };
+    return () => { try { ws.close(); } catch (_) {} };
+  }
+}
+
+const helperClient = new HelperClient();
+
+async function _probeHelperPort(port, timeoutMs = 800) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/api/v1/info`, { signal: ctrl.signal });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch (_) {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Detection per §6: try the cached/default port first, then a small
+ *  fallback scan range. Returns { available, port, info, checkedAt }. */
+async function _detectHelper() {
+  const cachedPort = Number(localStorage.getItem(HELPER_PORT_KEY)) || HELPER_DEFAULT_PORT;
+  let info = await _probeHelperPort(cachedPort);
+  let port = cachedPort;
+
+  if (!info) {
+    const candidates = [HELPER_DEFAULT_PORT, ...HELPER_FALLBACK_PORTS].filter(p => p !== cachedPort);
+    const results = await Promise.all(candidates.map(async p => ({ p, info: await _probeHelperPort(p) })));
+    const hit = results.find(r => r.info);
+    if (hit) { info = hit.info; port = hit.p; }
+  }
+
+  if (info) {
+    localStorage.setItem(HELPER_PORT_KEY, String(port));
+    return { available: true, port, info, checkedAt: Date.now() };
+  }
+  return { available: false, port: null, info: null, checkedAt: Date.now() };
+}
+
+/** React hook: { available, paired, libraryPath, info, client, pair, refresh, pickLibraryFolder } */
+function useHelper() {
+  const [state, setState] = React.useState({ available: false, paired: false, libraryPath: null, info: null });
+
+  const refresh = React.useCallback(async () => {
+    const detection = await _detectHelper();
+    if (!detection.available) {
+      setState({ available: false, paired: false, libraryPath: null, info: null });
+      return;
+    }
+    helperClient.setPort(detection.port);
+
+    let paired = !!detection.info.paired && !!helperClient.token;
+    let libraryPath = null;
+    if (paired) {
+      try {
+        const lib = await helperClient.getLibrary();
+        libraryPath = lib.path || null;
+      } catch (err) {
+        if (err.code === "unauthorized") {
+          helperClient.setToken(null);
+          paired = false;
+        }
+      }
+    }
+    setState({ available: true, paired, libraryPath, info: detection.info });
+  }, []);
+
+  React.useEffect(() => {
+    let cancelled = false;
+    const tick = async () => {
+      try { await refresh(); }
+      catch (err) { if (!cancelled) console.warn("[helper] detect:", err.message); }
+    };
+    tick();
+    const id = setInterval(tick, HELPER_DETECT_INTERVAL_MS);
+    return () => { cancelled = true; clearInterval(id); };
+  }, [refresh]);
+
+  const pair = React.useCallback(async (origin, clientName) => {
+    const data = await helperClient.pair(origin, clientName);
+    await refresh();
+    return data;
+  }, [refresh]);
+
+  const pickLibraryFolder = React.useCallback(async () => {
+    const res = await helperClient.pickLibraryFolder();
+    setState(s => ({ ...s, libraryPath: res.path }));
+    return res;
+  }, []);
+
+  return { ...state, client: helperClient, pair, refresh, pickLibraryFolder };
+}
+
+Object.assign(window, { HelperClient, helperClient, useHelper });

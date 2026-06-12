@@ -537,7 +537,8 @@ function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
 
         <MobilePrefGroup label="Changelog">
           {[
-            { version: "1.4.0", label: "current", entries: ["Episode lists cached for downloads & subs — modal opens instantly", "Favourites cache their episode list too", "Favourites now sync to the server across restarts/devices"] },
+            { version: "1.5.0", label: "current", entries: ["AnyLoader Helper: pair a local device for a real, structured library with resumable downloads", "Helper status badge + library banner in Library tab", "\"In Library herunterladen (Helper)\" button in detail view"] },
+            { version: "1.4.0", entries: ["Episode lists cached for downloads & subs — modal opens instantly", "Favourites cache their episode list too", "Favourites now sync to the server across restarts/devices"] },
             { version: "1.3.1", entries: ["Downloads now save the cover next to the file for the library"] },
             { version: "1.3.0", entries: ["Direct downloads now staged on server (download + convert)", "Fetch finished MP4 to device from the queue when ready", "Max 10 staged files/user, auto-expire after 30 min"] },
             { version: "1.2.4", entries: ["HLS direct downloads now show remux progress in queue"] },

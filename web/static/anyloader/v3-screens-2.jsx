@@ -16,6 +16,239 @@ const PREFS = {
 };
 
 /* ---------------------------------------------------------------- */
+/* Helper companion — status badge, pairing modal, library banner   */
+/* (see docs/HELPER_CONCEPT.md — Frontend-Integration)               */
+/* ---------------------------------------------------------------- */
+function _helperPlatformKey() {
+  const ua = navigator.userAgent || "";
+  const plat = navigator.platform || "";
+  if (/Mac/i.test(plat) || /Mac OS X/i.test(ua)) return "darwin-universal";
+  return "windows-amd64";
+}
+
+function _truncatePath(path, max = 24) {
+  if (!path) return "";
+  if (path.length <= max) return path;
+  return "…" + path.slice(-(max - 1));
+}
+
+function HelperPairingModal({ onClose = () => {}, onPaired = () => {} }) {
+  const [status, setStatus] = React.useState("pairing"); // pairing | rejected | timeout | error | done
+  const [error, setError]   = React.useState("");
+
+  const startPairing = React.useCallback(async () => {
+    setStatus("pairing");
+    setError("");
+    try {
+      const clientName = `AnyLoader Web (${navigator.userAgent.split(" ").slice(-1)[0]})`;
+      await window.helperClient.pair(window.location.origin, clientName);
+      setStatus("done");
+      onPaired();
+      setTimeout(onClose, 900);
+    } catch (err) {
+      if (err.code === "pairing_rejected") setStatus("rejected");
+      else if (err.code === "pairing_timeout" || err.status === 408) setStatus("timeout");
+      else setStatus("error");
+      setError(err.message || "Unknown error");
+    }
+  }, [onClose, onPaired]);
+
+  React.useEffect(() => { startPairing(); }, [startPairing]);
+
+  return (
+    <div onClick={onClose} style={{
+      position: "absolute", inset: 0, background: "rgba(0,0,0,0.6)",
+      display: "flex", alignItems: "center", justifyContent: "center", zIndex: 200,
+      backdropFilter: "blur(8px)",
+    }}>
+      <div onClick={e => e.stopPropagation()} style={{
+        width: 420, background: v3.bgRaised, border: `1px solid ${v3.border}`,
+        borderRadius: 12, padding: "28px 32px", display: "flex", flexDirection: "column", gap: 16,
+        boxShadow: "0 30px 80px rgba(0,0,0,0.6)",
+      }}>
+        <div>
+          <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, letterSpacing: "0.14em", textTransform: "uppercase", color: v3.textMute, marginBottom: 8 }}>
+            AnyLoader Helper
+          </div>
+          <h2 style={{ fontFamily: "Geist, sans-serif", fontSize: 20, fontWeight: 600, letterSpacing: "-0.025em", margin: 0 }}>
+            Koppeln
+          </h2>
+        </div>
+
+        {status === "pairing" && (
+          <div style={{ display: "flex", alignItems: "center", gap: 10, fontFamily: "Geist, sans-serif", fontSize: 13, color: v3.textDim }}>
+            <V3MiniSpinner size={14} />
+            Bitte im Tray-Icon des Helpers bestätigen…
+          </div>
+        )}
+        {status === "done" && (
+          <div style={{ display: "flex", alignItems: "center", gap: 10, fontFamily: "Geist, sans-serif", fontSize: 13, color: v3.active }}>
+            <Icon name="check" size={14} /> Gekoppelt!
+          </div>
+        )}
+        {(status === "rejected" || status === "timeout" || status === "error") && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+            <div style={{ fontFamily: "Geist, sans-serif", fontSize: 13, color: v3.textDim }}>
+              {status === "rejected" && "Anfrage abgelehnt."}
+              {status === "timeout" && "Keine Reaktion — Tray-Icon prüfen und erneut versuchen."}
+              {status === "error" && `Fehler: ${error}`}
+            </div>
+            <button onClick={startPairing} style={{
+              alignSelf: "flex-start", background: v3.text, color: v3.bg, border: "none",
+              padding: "8px 18px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 12.5, fontWeight: 600, cursor: "pointer",
+            }}>
+              Erneut versuchen
+            </button>
+          </div>
+        )}
+
+        <div style={{ display: "flex", justifyContent: "flex-end" }}>
+          <button onClick={onClose} style={{
+            background: "transparent", border: "none", color: v3.textDim,
+            padding: "8px 14px", fontFamily: "Geist, sans-serif", fontSize: 12.5, cursor: "pointer",
+          }}>
+            Schließen
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* Compact pill in V3Nav (top right): grey = not detected, amber = detected
+   but unpaired (click → pairing modal), green = paired (shows library path). */
+function HelperStatusBadge() {
+  const helper = useHelper();
+  const [showPairing, setShowPairing] = React.useState(false);
+
+  const baseStyle = {
+    fontFamily: "'Geist Mono', monospace", fontSize: 10, letterSpacing: "0.04em",
+    padding: "4px 10px", borderRadius: 999, display: "flex", alignItems: "center", gap: 6,
+    border: "1px solid transparent",
+  };
+
+  if (!helper.available) {
+    return (
+      <div title="AnyLoader Helper nicht erkannt" style={{
+        ...baseStyle, color: v3.textMute, background: v3.bgRaised, border: `1px solid ${v3.borderSoft}`,
+      }}>
+        <Icon name="folder" size={11} /> Helper
+      </div>
+    );
+  }
+
+  if (!helper.paired) {
+    return (
+      <React.Fragment>
+        <button onClick={() => setShowPairing(true)} title="AnyLoader Helper koppeln" style={{
+          ...baseStyle, cursor: "pointer",
+          color: "oklch(0.82 0.14 90)", background: "oklch(0.26 0.05 90)", border: "1px solid oklch(0.34 0.07 90)",
+        }}>
+          <Icon name="folder" size={11} /> Helper · Koppeln
+        </button>
+        {showPairing && <HelperPairingModal onClose={() => setShowPairing(false)} onPaired={() => helper.refresh()} />}
+      </React.Fragment>
+    );
+  }
+
+  return (
+    <div title={helper.libraryPath || "Helper gekoppelt"} style={{
+      ...baseStyle, color: v3.active, background: "oklch(0.22 0.03 142)", border: "1px solid oklch(0.30 0.05 142)",
+    }}>
+      <Icon name="folder" size={11} /> Helper · {_truncatePath(helper.libraryPath) || "—"}
+    </div>
+  );
+}
+
+/* Banner above the Library tab row — additive to (not a replacement for)
+   LiveV3FileBrowser, which browses the *server's* disk and stays hidden in
+   server mode. The Helper library lives on the *user's* device. */
+function HelperLibraryBanner() {
+  const helper = useHelper();
+  const [manifest, setManifest] = React.useState(null);
+  const [showPairing, setShowPairing] = React.useState(false);
+  const [picking, setPicking] = React.useState(false);
+
+  React.useEffect(() => {
+    if (helper.available) return;
+    let cancelled = false;
+    fetch("/api/helper/manifest")
+      .then(r => r.ok ? r.json() : null)
+      .then(data => { if (!cancelled) setManifest(data); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [helper.available]);
+
+  const onChangeFolder = async () => {
+    setPicking(true);
+    try { await helper.pickLibraryFolder(); }
+    catch (err) { console.warn("[helper] pickLibraryFolder:", err.message); }
+    finally { setPicking(false); }
+  };
+
+  const bannerStyle = {
+    margin: "14px 56px 0", padding: "12px 18px", borderRadius: 8,
+    background: v3.bgRaised, border: `1px solid ${v3.borderSoft}`,
+    display: "flex", alignItems: "center", gap: 14,
+    fontFamily: "Geist, sans-serif", fontSize: 12.5, color: v3.textDim, flexShrink: 0,
+  };
+
+  if (helper.available && helper.paired) {
+    return (
+      <div style={bannerStyle}>
+        <Icon name="folder" size={14} style={{ color: v3.active }} />
+        <span>Helper-Library: <span style={{ color: v3.text, fontFamily: "'Geist Mono', monospace", fontSize: 11.5 }}>{helper.libraryPath || "—"}</span></span>
+        <div style={{ flex: 1 }} />
+        <button onClick={onChangeFolder} disabled={picking} style={{
+          background: "transparent", border: `1px solid ${v3.borderSoft}`, color: v3.textDim,
+          padding: "6px 12px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 12,
+          cursor: picking ? "default" : "pointer",
+        }}>
+          {picking ? "Öffne Dialog…" : "Ordner ändern"}
+        </button>
+      </div>
+    );
+  }
+
+  if (helper.available && !helper.paired) {
+    return (
+      <div style={bannerStyle}>
+        <Icon name="folder" size={14} />
+        <span>Helper erkannt — zum Koppeln klicken, um diese Library mit deinem Gerät zu synchronisieren.</span>
+        <div style={{ flex: 1 }} />
+        <button onClick={() => setShowPairing(true)} style={{
+          background: v3.text, color: v3.bg, border: "none",
+          padding: "6px 14px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 12, fontWeight: 600, cursor: "pointer",
+        }}>
+          Koppeln
+        </button>
+        {showPairing && <HelperPairingModal onClose={() => setShowPairing(false)} onPaired={() => helper.refresh()} />}
+      </div>
+    );
+  }
+
+  const platform = _helperPlatformKey();
+  const asset = manifest && manifest.assets && manifest.assets[platform];
+  return (
+    <div style={bannerStyle}>
+      <Icon name="folder" size={14} />
+      <span>Helper herunterladen, um diese Library mit deinem Gerät zu synchronisieren.</span>
+      <div style={{ flex: 1 }} />
+      {asset ? (
+        <a href={`/api/helper/releases/${asset.path}`} style={{
+          background: v3.text, color: v3.bg, border: "none", textDecoration: "none",
+          padding: "6px 14px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 12, fontWeight: 600,
+        }}>
+          {platform.startsWith("windows") ? "Für Windows herunterladen" : "Für macOS herunterladen"}
+        </a>
+      ) : (
+        <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10.5, color: v3.textMute }}>Noch keine Releases verfügbar</span>
+      )}
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------- */
 /* Library helpers                                                  */
 /* ---------------------------------------------------------------- */
 function LibrarySeriesHeader({ series, episodes, onOpenSeries, onPlay: onPlayEp }) {
@@ -234,6 +467,8 @@ function V3FileBrowser({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQ
           {PREFS.general.downloadPath}
         </span>
       </div>
+
+      <HelperLibraryBanner />
 
       {/* Tabs */}
       <div style={{
@@ -1136,8 +1371,16 @@ function V3PrefAppearance() {
 
 const CHANGELOG = [
   {
-    version: "1.4.0",
+    version: "1.5.0",
     label: "current",
+    entries: [
+      "AnyLoader Helper (optional companion app): pair a local device to build a real, structured library with resumable downloads, even in Server Mode",
+      "New Helper status badge, pairing flow, and library banner in the Library tab",
+      "\"In Library herunterladen (Helper)\" button in the episode/movie detail view when paired",
+    ],
+  },
+  {
+    version: "1.4.0",
     entries: [
       "Episode lists are now cached for downloaded and subscribed series — the download modal opens instantly and refreshes in the background",
       "Favourites also cache their episode list once viewed",
