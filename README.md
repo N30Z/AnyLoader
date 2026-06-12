@@ -22,18 +22,21 @@ A self-hosted download manager and streaming aggregator for anime, series, and m
 
 ## Features
 
-- **Multi-provider search** — AniWorld.to, S.to, Movie4k.sx, Filmpalast.to, Aether.mom, KinoGer.com, MegaKino4.org, Moflix-Stream.xyz
+- **Multi-provider search** — AniWorld.to, S.to, Movie4k.sx, Filmpalast.to, Aether.mom, KinoGer.com, MegaKino4.org, Moflix-Stream.xyz, Einschalten.in, HDFilme.win
 - **Episode tree** — browse series → season → episode with bulk-select
 - **Parallel downloads** — chunked HTTP and HLS (via yt-dlp / ffmpeg fallback)
 - **Download queue** — real-time progress, speed, ETA polling; cancel or restart entries
-- **Watch progress** — resume from where you left off, in-browser playback
+- **Watch progress** — resume from where you left off, in-browser playback (HLS via hls.js)
 - **File browser** — browse and delete downloaded files from the UI
 - **Homepage grids** — popular and new content from each provider on load
-- **Dark / light theme** — 7 accent color presets plus custom hex
+- **Subscriptions** — per-series auto-download with configurable check interval
+- **Notification center** — new-episode, language-added, and auto-download alerts with mark read/unread and jump-to-download
+- **Push notifications** — Web Push (VAPID) for subscription events
+- **PWA** — installable app with offline fallback page and service-worker app-shell caching
+- **Dark / light theme** — accent color presets plus custom hex
 - **V3 UI** — React + Babel SPA served at `/` (responsive, desktop and mobile)
-- **Legacy layout** — original vanilla-JS desktop UI at `/legacy`
-- **Mobile layout** — Netflix-style native app feel at `/mobile_v2`; auto-redirect for smartphones
-- **Subscriptions** — per-series auto-download with new-episode notifications
+- **Legacy layout** — original vanilla-JS desktop UI at `/legacy` (single-user mode only)
+- **Server mode** — `--serv` flag enables multi-user login, per-user libraries, admin user management, server-side staged direct downloads, and proxied in-browser streaming
 
 ---
 
@@ -41,7 +44,8 @@ A self-hosted download manager and streaming aggregator for anime, series, and m
 
 - Python 3.11+
 - `ffmpeg` on `PATH` for HLS streams (optional but recommended)
-- All Python dependencies (including `yt-dlp`) are installed via `requirements.txt`
+- All Python dependencies (including `yt-dlp`, `playwright`, `camoufox`) are installed via `requirements.txt`
+- Camoufox (patched Firefox) browser binaries — required for the s.to Cloudflare/DDoS-Guard workaround and the playmogo.com Turnstile fallback; fetched via `camoufox fetch` (see Installation)
 
 ---
 
@@ -59,6 +63,9 @@ python -m venv .venv
 source .venv/bin/activate
 
 pip install -r requirements.txt
+
+# One-time: download the Camoufox browser binaries (Cloudflare/Turnstile bypass)
+camoufox fetch
 ```
 
 ---
@@ -66,7 +73,14 @@ pip install -r requirements.txt
 ## Running
 
 ```bash
+# Standard single-user mode
 python app.py
+
+# Server mode — multi-user login, per-user libraries, proxy downloads
+python app.py --serv
+
+# HTTPS (required for PWA install on Android) — pass a cert/key or set SSL_CERT / SSL_KEY
+python app.py --cert cert.pem --key key.pem
 ```
 
 Then open [http://localhost:5000](http://localhost:5000) in your browser.
@@ -75,41 +89,58 @@ Then open [http://localhost:5000](http://localhost:5000) in your browser.
 |-----|-----------|
 | `http://localhost:5000/` | V3 React UI (default) |
 | `http://localhost:5000/v3` | V3 React UI (alias) |
-| `http://localhost:5000/legacy` | Original desktop UI |
-| `http://localhost:5000/mobile_v2` | Mobile layout |
+| `http://localhost:5000/legacy` | Original desktop UI (single-user mode only) |
+| `http://localhost:5000/login` | Login page (server mode only) |
+| `http://localhost:5000/offline` | PWA offline fallback page |
+
+### Server mode accounts
+
+No account is auto-seeded. Bootstrap (or reset) an admin account from the CLI:
+
+```bash
+python app.py set-password admin --admin
+# or, non-interactively:
+python app.py set-password admin -p "yourpassword" --admin
+```
+
+Additional users can then be managed from the admin panel in the UI (`/api/admin/users`).
 
 ---
 
 ## Project Structure
 
 ```
-app.py                   # Flask entry point — logging, app creation
+app.py                   # Flask entry point — logging, CLI (set-password), --serv flag
 cli.py                   # Command-line tool for testing site modules and extractors
 requirements.txt
 
 core/
-├── routes.py            # All API and page route handlers
+├── routes.py            # All API and page route handlers (incl. auth + server mode)
 ├── module_loader.py     # Auto-discovers site + extractor modules
 ├── search_manager.py    # Parallel search across all site modules
-├── download_manager.py  # Queue, workers, progress tracking
+├── download_manager.py  # Queue, workers, progress tracking, staged direct downloads
 ├── cover_downloader.py  # Enriches search results with cover art
+├── push.py              # Web Push (VAPID) notification delivery
 └── log_levels.py        # Custom logging levels (TMDB, COVER, SEARCH, EXTRACT)
 
 sites/                   # One file per supported site
-    aniworld.py          # aniworld.to      (anime)
-    s_to.py              # s.to             (series)
-    movie4k.py           # movie4k.sx       (movies)
-    filmpalast.py        # filmpalast.to    (movies / series)
-    aether.py            # aether.mom       (TMDB-powered frontend)
-    kinoger.py           # kinoger.com      (German streaming)
-    megakino.py          # megakino4.org    (German streaming)
+    aniworld.py          # aniworld.to       (anime)
+    s_to.py              # s.to              (series)
+    sto_resolve.py       # s.to redirect resolver (Camoufox/DDoS-Guard bypass)
+    movie4k.py           # movie4k.sx        (movies)
+    filmpalast.py        # filmpalast.to     (movies / series)
+    aether.py            # aether.mom        (TMDB-powered frontend)
+    kinoger.py           # kinoger.com       (German streaming)
+    megakino.py          # megakino4.org     (German streaming)
     moflix.py            # moflix-stream.xyz (JSON API)
+    einschalten.py       # einschalten.in    (German movies)
+    hdfilme.py           # hdfilme.win       (German movies & series)
 
 extractors/              # One file per hoster
     voe.py               # voe.sx
     doodstream.py        # doodstream.com
     streamtape.py        # streamtape.com / .net / .to / .xyz
-    vidoza.py            # vidoza.net / .org
+    vidoza.py            # vidoza.net / .org / videzz.net
     filemoon.py          # filemoon.to / .sx / .in
     vidmoly.py           # vidmoly.to / .com
     vidara.py            # vidara.to / .so
@@ -119,32 +150,46 @@ extractors/              # One file per hoster
     speedfiles.py        # speedfiles.net / .cc
     fsst.py              # fsst.online + moflix CDN mirrors
     tik_aether.py        # tik.aether.mom
+    mixdrop.py           # mixdrop.co + mirror domains
+    streamruby.py        # streamruby.com + stmruby/rubystm/rubyvid/moflix-stream.fans
+    vidhide.py           # vidhide family (filelions, dhtpre, supervideo, dr0pstream, ...)
+    playmogo_resolve.py  # playmogo.com Turnstile fallback (Camoufox-based)
 
 web/
 ├── static/
 │   ├── css/style.css              # Legacy UI styles — theming, layouts, animations
 │   ├── js/app.js                  # Legacy UI logic — API calls, UI state
+│   ├── js/sw.js                   # PWA service worker (app-shell caching)
+│   ├── manifest.json              # PWA manifest
 │   └── anyloader/                 # V3 React SPA modules (JSX, loaded via Babel)
 │       ├── api.jsx                # Fetch wrapper around Flask API
 │       ├── shared.jsx             # Shared components and utilities
 │       ├── v3-editorial-hero.jsx  # Hero / editorial content component
 │       ├── v3-screens.jsx         # Main screen views
-│       ├── v3-screens-2.jsx       # Additional screen views
-│       ├── v3-live.jsx            # Live/real-time update wrapper
+│       ├── v3-screens-2.jsx       # Additional screen views (incl. Preferences, Changelog)
+│       ├── v3-live.jsx            # Live/real-time update wrapper (queue + notifications)
 │       ├── v3-queue.jsx           # Download queue panel
+│       ├── v3-notifications.jsx   # Notification center
 │       ├── v-mobile.jsx           # Mobile layout components
 │       └── v3-mobile-screens.jsx  # Mobile-specific screens
 └── templates/
     ├── anyloader.html         # V3 React SPA entry point (served at /, /v3)
-    ├── index.html             # Legacy desktop interface (served at /legacy)
-    ├── mobile_v2.html         # Mobile layout (served at /mobile_v2)
+    ├── legacy.html            # Legacy desktop interface (served at /legacy)
+    ├── login.html             # Server-mode login page
+    ├── offline.html           # PWA offline fallback page
     └── preferences_modal.html # Preferences as embeddable modal
 
 data/                    # Created at runtime
     preferences.json        # User preferences
     watch_progress.json     # Per-file watch positions
     subscriptions.json      # Active series subscriptions
+    notifications.json      # Notification center entries
+    users.json               # Server-mode accounts (--serv)
+    vapid_keys.json          # Web Push VAPID keypair
+    push_subscriptions.json  # Registered push subscriptions
     unknown_providers.json  # Hosters encountered but not yet extracted
+
+tests/                   # pytest test suite
 ```
 
 ---
@@ -185,8 +230,34 @@ data/                    # Created at runtime
 | PUT/DELETE | `/api/notifications/<id>` | Mark a notification read/unread, or delete it |
 | POST | `/api/admin/reload` | Hot-reload site + extractor modules |
 | POST | `/api/debug/links` | Debug: extract raw hoster links for a URL |
+| GET | `/api/push/vapid-key` | Public VAPID key for Web Push subscriptions |
+| POST | `/api/push/subscribe` | Register a browser push subscription |
+| POST | `/api/push/unsubscribe` | Remove a browser push subscription |
 
 Popular/new endpoints accept `?force=true` to bypass the cache.
+
+---
+
+## Server Mode API
+
+These endpoints are only available when the server is started with `--serv`.
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| POST | `/api/auth/login` | Log in with username/password, starts a session |
+| POST | `/api/auth/logout` | Clear the current session |
+| GET | `/api/auth/status` | Current login state, username, admin flag |
+| GET | `/api/admin/users` | List accounts (admin only) |
+| POST | `/api/admin/users` | Create an account (admin only) |
+| DELETE | `/api/admin/users/<username>` | Delete an account (admin only) |
+| PUT | `/api/admin/users/<username>/password` | Change a password (self or admin) |
+| GET | `/api/user/downloads` | Current user's download history |
+| GET | `/api/download-direct` | Resolve + stage a server-side direct download (queued, converted to MP4) |
+| GET | `/api/download-direct/fetch/<id>` | Download the finished staged file, then delete it |
+| GET/POST | `/api/stream-play` | Resolve hoster links and return a proxied stream URL |
+| GET | `/api/stream-proxy` | Proxy a CDN media URL (HLS playlists rewritten, Range supported) |
+
+Staged direct downloads are capped per user (`DIRECT_DOWNLOAD_LIMIT`) and auto-expire ~30 minutes after becoming ready if not fetched.
 
 ---
 
@@ -241,6 +312,8 @@ def get_links(url: str) -> list[dict]:
 The module is picked up automatically on next start (or after `POST /api/admin/reload`).  
 A starter template is at `sites/template.md`.
 
+Optionally implement `get_episodes(content_url)` (full season/episode tree for `POST /api/episodes`) and `get_popular()` (homepage grid for `GET /api/popular-new-<site>`) — see `sites/template.md` for return formats.
+
 ---
 
 ## Adding an Extractor
@@ -270,12 +343,14 @@ All settings are stored in `data/preferences.json` and editable via the UI.
 | `default_language` | `""` | Pre-selected language in download modal |
 | `preferred_hoster` | `""` | Hoster domain substring to try first |
 | `chunks` | `10` | Parallel download chunks (HTTP range requests) |
+| `stagger_delay` | `1` | Seconds to wait between queuing consecutive episode downloads |
+| `check_interval` | `6` | Hours between automatic subscription new-episode checks |
 | `theme` | `"dark"` | `"dark"` or `"light"` |
 | `accent_color` | `"purple"` | One of: purple, blue, green, orange, red, pink, cyan, custom |
 | `custom_accent_hex` | `""` | Hex color used when `accent_color` is `"custom"` (e.g. `#ff6a00`) |
 | `animations_enabled` | `true` | Background particle animations |
-| `plex_enabled` | `false` | Show Plex watchlist button |
-| `plex_token` | `""` | Plex auth token (set automatically via OAuth PIN flow) |
+| `plex_enabled` | `false` | Show Plex watchlist UI (legacy UI; backend integration not yet implemented) |
+| `plex_token` | `""` | Plex auth token, reserved for future Plex watchlist integration |
 
 ---
 
@@ -286,5 +361,7 @@ Set the `LOG_LEVEL` environment variable to control verbosity:
 ```bash
 LOG_LEVEL=INFO python app.py
 ```
+
+`LOG_LEVEL` takes priority; if unset, the level falls back to `data/log_levels.json` (`{"level": "..."}`), then defaults to `DEBUG`.
 
 Available levels beyond the standard ones: `TMDB`, `COVER`, `SEARCH`, `EXTRACT`.

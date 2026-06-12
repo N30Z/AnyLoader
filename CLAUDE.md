@@ -4,69 +4,137 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-AnyLoader is a content download manager and streaming aggregator. This repository contains the **frontend/UI layer only** — the backend (Python/Flask with Jinja2) is a separate project. The frontend is served as static files rendered server-side via Jinja2 templates.
+AnyLoader is a self-hosted download manager and streaming aggregator for anime, series, and movies. This repository contains the **full application** — a Flask (Python) backend and a server-rendered (Jinja2) frontend, served as a single process via `app.py`.
 
-There is no build system, package manager, or compilation step. Files are served directly.
+There is no build system, package manager, or compilation step. The frontend's V3 React UI is plain JSX, transpiled in-browser at load time via Babel standalone (loaded from a CDN in `anyloader.html`) — files are served directly, no `npm`/webpack/etc.
 
 ## Architecture
 
 ```
+app.py                 # Flask entry point — logging, CLI (set-password), --serv flag, HTTPS
+cli.py                  # CLI for testing site modules/extractors without starting the server
+
+core/
+├── routes.py           # All routes — pages, REST API, auth + admin (server mode)
+├── module_loader.py    # Auto-discovers sites/*.py and extractors/*.py at runtime
+├── search_manager.py   # Parallel multi-provider search, merge/dedup (TMDB identity)
+├── download_manager.py # Download queue, workers, progress, staged direct downloads
+├── cover_downloader.py # Enriches search results with cover art (TMDB)
+├── push.py             # Web Push (VAPID) notification delivery
+└── log_levels.py        # Custom log levels (TMDB, COVER, SEARCH, EXTRACT)
+
+sites/                  # One module per content provider: search() + get_links(), optional get_episodes()/get_popular()
+extractors/             # One module per hoster: extract(url) -> direct media URL
+
 web/
 ├── static/
-│   ├── css/style.css      # All styling (~44KB) — theming, layouts, animations
-│   └── js/app.js          # All frontend logic (~43KB) — API calls, UI state
+│   ├── css/style.css        # Legacy UI styles — theming, layouts, animations
+│   ├── js/app.js             # Legacy UI logic — API calls, UI state
+│   ├── js/sw.js              # PWA service worker (app-shell cache)
+│   ├── manifest.json          # PWA manifest
+│   └── anyloader/             # V3 React SPA modules (JSX, transpiled in-browser via Babel)
+│       ├── api.jsx                # Fetch wrapper around the Flask API
+│       ├── shared.jsx             # Shared components and utilities
+│       ├── v3-editorial-hero.jsx  # Hero / editorial content component
+│       ├── v3-screens.jsx         # Main screen views
+│       ├── v3-screens-2.jsx       # Additional screens — Preferences, About, CHANGELOG
+│       ├── v3-live.jsx            # Polling wrapper for queue + notifications
+│       ├── v3-queue.jsx           # Download queue panel
+│       ├── v3-notifications.jsx   # Notification center
+│       ├── v-mobile.jsx           # Mobile layout shell
+│       └── v3-mobile-screens.jsx  # Mobile-specific screens
 └── templates/
-    ├── index.html          # Desktop interface
-    ├── mobile.html         # Mobile-optimized layout (separate code path)
-    ├── preferences.html    # Full preferences page
-    └── preferences_modal.html  # Preferences as embeddable modal
+    ├── anyloader.html      # V3 SPA entry point — served at / and /v3 (primary UI)
+    ├── legacy.html         # Legacy vanilla-JS UI — served at /legacy (single-user mode only)
+    ├── login.html          # Server-mode login page
+    ├── offline.html        # PWA offline fallback page
+    └── preferences_modal.html
+
+data/                   # Created at runtime
+    preferences.json        # User preferences (DEFAULT_PREFS in core/routes.py)
+    watch_progress.json     # Per-file watch positions
+    subscriptions.json      # Active series subscriptions
+    notifications.json      # Notification center entries
+    users.json               # Server-mode accounts (--serv)
+    vapid_keys.json          # Web Push VAPID keypair
+    push_subscriptions.json  # Registered push subscriptions
+    unknown_providers.json  # Hosters encountered but not yet extracted
+
+tests/                  # pytest test suite
 ```
 
-The frontend is split into two distinct layout targets: **desktop** (`index.html`) and **mobile** (`mobile.html`). These share `app.js` and `style.css` but have separate HTML structure — mobile uses a bottom navigation bar and full-screen modals.
+The frontend has two UI generations that share the same backend API:
+
+- **V3** (`web/static/anyloader/*.jsx` + `anyloader.html`) — the primary, actively developed UI. React 18 + Babel standalone (no build step), responsive for both desktop and mobile, served at `/` and `/v3`.
+- **Legacy** (`web/static/css/style.css` + `web/static/js/app.js` + `legacy.html`) — the original vanilla-JS desktop UI, kept at `/legacy`. Only reachable in single-user mode; server mode (`--serv`) redirects `/legacy` and `/preferences` to `/`.
+
+## Backend Patterns
+
+**Site modules** (`sites/*.py`) implement `NAME`, `BASE_URL`, `search(query)`, and `get_links(url)`. Optionally `get_episodes(content_url)` (season/episode tree, backs `POST /api/episodes`) and `get_popular()` (homepage grid, backs `GET /api/popular-new-<site>`). `core/module_loader.py` auto-discovers these on startup and after `POST /api/admin/reload`. See `sites/template.md` for the full contract and return shapes.
+
+**Extractor modules** (`extractors/*.py`) implement `DOMAINS` (list of hoster domains) and `extract(url) -> str | None`, returning a direct `mp4`/`m3u8` URL. `core/module_loader.get_extractor_for_url` dispatches by domain. Unknown hosters are logged to `data/unknown_providers.json` — check that file after real searches to find which extractors to add next. See `extractors/template.md`.
+
+**Cloudflare/Turnstile bypass:** `sites/sto_resolve.py` (s.to redirect resolution) and `extractors/playmogo_resolve.py` (playmogo.com) use Camoufox (a patched, fingerprint-resistant Firefox) via `camoufox.sync_api` for pages protected by DDoS-Guard/Turnstile. Camoufox browser binaries must be fetched once via `camoufox fetch`.
+
+**Download manager** (`core/download_manager.py`) runs queued downloads as background workers (chunked HTTP range requests or HLS via yt-dlp/ffmpeg), tracks progress/ETA for `GET /api/queue-status`, and supports cancel/restart. In server mode it also handles **staged direct downloads**: `GET /api/download-direct` resolves a hoster link, downloads + remuxes to MP4 server-side (progress shown in the queue), and `GET /api/download-direct/fetch/<id>` streams the finished file to the client and deletes it. Staged entries are capped per user (`DIRECT_DOWNLOAD_LIMIT`) and auto-expire ~30 minutes after becoming ready if unfetched.
 
 ## Frontend Patterns
 
-**No framework dependencies.** All UI is vanilla JS using the native Fetch API. No build step, no transpilation, no npm.
+**No framework dependencies for the V3 UI beyond React/Babel/hls.js loaded from a CDN** — all in `anyloader.html`. JSX files use `React.useState`/`useEffect` etc. directly (globals from the UMD builds), no JSX precompile.
 
-**API contract:** `app.js` calls backend endpoints. Key ones:
-- `GET /api/info` — version/build info
+**API contract:** `web/static/anyloader/api.jsx` (V3) and `web/static/js/app.js` (legacy) call the same Flask endpoints. See `README.md` → API Reference / Server Mode API for the full list. Key ones:
+- `GET /api/info` — version + server-mode/auth context
 - `GET/POST /api/preferences` — load/save user preferences
-- `POST /api/search` — content search across providers
-- `POST /api/download` — queue a download
-- `GET /api/queue` — poll download queue status
-- `GET /api/providers` — available content providers (AniWorld.to, S.to, Movie4k.sx)
-- `POST /api/browse-folder` — directory picker for backend filesystem
-- `POST /api/plex/auth/pin` + `GET /api/plex/auth/check/{pin_id}` — Plex OAuth flow
-- `GET /api/logs` — debug log stream
+- `POST /api/search`, `POST /api/episodes`, `POST /api/download`, `GET /api/queue-status`
+- `GET /api/providers` — loaded site module names
+- `GET/POST /api/subscriptions`, `GET /api/notifications`
+- `GET /api/push/vapid-key` + `POST /api/push/subscribe` — Web Push registration
+- Server mode only: `/api/auth/*`, `/api/admin/users*`, `/api/download-direct*`, `/api/stream-play`, `/api/stream-proxy`
 
-**Modal system:** UI uses overlay modals extensively. Modals are shown/hidden by toggling CSS classes and `display` properties directly in JS — there's no modal framework.
+**Modal system:** UI uses overlay modals extensively. Modals are shown/hidden by toggling CSS classes and `display` properties directly — there's no modal framework, in either UI generation.
 
-**Preferences persistence:** User preferences (theme, accent color, download settings, Plex tokens) are stored in both `localStorage` (for immediate UI) and synced to the backend via `/api/preferences`.
+**Preferences persistence:** User preferences (theme, accent color, download settings, language defaults) are stored in both `localStorage` (for immediate UI) and synced to the backend via `/api/preferences` (`data/preferences.json`, defaults in `DEFAULT_PREFS` in `core/routes.py`). `anyloader.html` also hydrates initial preferences and server-mode context server-side via inline `<script type="application/json">` blocks read on boot.
+
+**PWA:** `web/static/manifest.json` + `web/static/js/sw.js` provide an installable app with app-shell caching and an `/offline` fallback page. HTTPS (`--cert`/`--key` or `SSL_CERT`/`SSL_KEY`) is required to install the PWA on Android.
 
 ## CSS Theming System
 
-All colors are CSS custom properties defined on `:root`. Theme switching (dark/light) swaps these values. Key variables:
+**Legacy UI** (`web/static/css/style.css`): all colors are CSS custom properties on `:root`. Theme switching (dark/light) swaps these values. Key variables:
 
 - `--accent-primary`, `--accent-secondary` — gradient accent colors (7 presets + custom)
 - `--bg-primary`, `--bg-secondary`, `--bg-tertiary` — layered backgrounds
 - `--text-primary`, `--text-secondary`, `--text-tertiary` — text hierarchy
 - `--border-color`, `--card-bg` — component chrome
 
-Accent presets: `purple`, `blue`, `green`, `orange`, `red`, `pink`, `cyan`. Custom accent is stored as a hex value in localStorage.
+Accent presets: `purple`, `blue`, `green`, `orange`, `red`, `pink`, `cyan`. Custom accent is stored as a hex value in localStorage. The animated background (clouds + floating particles) can be disabled via the `animations_enabled` preference.
 
-The animated background (clouds + floating particles) can be disabled via the `animationsEnabled` preference.
+**V3 UI** (`anyloader.html` + `v3-screens-2.jsx`): a separate, simpler theming system using `oklch()` colors. `applyAppearance({ theme, density, accent })` in `v3-screens-2.jsx` sets `data-theme`/`data-density` attributes and the `--accent` custom property on `<html>`; accent presets are defined in the `ACCENT_TOKENS` map (`moss`, `amber`, `sky`, `rose`). Light/dark theme toggles `document.body` background/color directly rather than via CSS variables.
+
+## Server Mode
+
+`python app.py --serv` enables multi-user mode:
+
+- Login required for all routes except `/login` and `/offline` (`@login_required` in `core/routes.py`).
+- Per-user data lives under a per-user directory (see `_user_dir` in `core/routes.py`); accounts are stored in `data/users.json` (`werkzeug.security` password hashes).
+- No account is auto-seeded — bootstrap/reset via `python app.py set-password <username> --admin`.
+- Admins manage users via `/api/admin/users*`; users can change their own password via `/api/admin/users/<username>/password`.
+- `/legacy` and `/preferences` redirect to `/` in server mode — users are confined to the V3 SPA.
+- Direct downloads are staged server-side and proxied streaming avoids CORS/Range issues with hoster CDNs (`/api/stream-proxy` rewrites HLS playlists so segments/keys also route through the proxy).
 
 ## Key Features Reference
 
 - **Episode tree selection** — hierarchical: series → season → episode, with bulk-select support
-- **Download queue** — real-time polling with progress bars
-- **Subscription system** — per-series auto-download with notification options
-- **Watch progress** — tracks viewed episodes; resumes from last watched
-- **Chromecast** — device scan, volume control, playback via `/api/cast/*` endpoints
-- **Plex watchlist** — OAuth PIN flow syncs watchlist to in-app queue
-- **File browser** — browses backend filesystem for managing downloaded files
-- **Multi-language** — German Dub, English Sub, German Sub per-download selection
-- **Server mode** — `--serv` flag enables multi-user auth, per-user data, and proxy downloads
+- **Download queue** — real-time polling with progress bars; cancel/restart entries
+- **Subscription system** — per-series auto-download with a configurable check interval
+- **Notification center** — new-episode, language-added, and auto-download notifications; mark read/unread, delete, or jump to the matching download
+- **Push notifications** — Web Push (VAPID) for subscription events
+- **Watch progress** — tracks viewed episodes; resumes from last watched; in-browser HLS playback via hls.js
+- **File browser** — browses the backend filesystem for managing downloaded files
+- **Multi-language** — German Dub, English Sub, German Sub per-download/per-episode selection
+- **PWA** — installable, offline fallback page, service-worker app-shell caching
+- **Server mode** — `--serv` flag enables multi-user auth, per-user data, admin user management, and server-side staged/proxied downloads
+
+Note: `plex_enabled`/`plex_token` preferences and Plex-watchlist UI exist in the legacy frontend, but the backend `/api/plex/*` integration is not implemented (see `TODO.md`). Chromecast is not implemented.
 
 ## Versioning
 
@@ -103,8 +171,12 @@ The in-app changelog is maintained in two files:
 ```
 Remove the `label: "current"` from the previously-latest entry when adding a new one.
 
-Current version history summary:
-- **v1.0.3** — search filters, preferred language pre-select, site picker for merged providers
-- **v1.0.2** — push notifications, per-episode language, TMDB dedup, queue refactor
-- **v1.0.1** — s.to DDoS-Guard workaround, Turnstile fixes, extractor improvements
-- **v1.0.0** — `--serv` server mode (initial public release)
+Current version is **1.3.0**. Recent history (see the `CHANGELOG` constant for the full list back to v1.0.0):
+- **v1.3.0** — server-mode direct downloads staged server-side (download + convert), fetched from the queue
+- **v1.2.4** — server-mode HLS direct downloads show remux progress in the queue
+- **v1.2.3** — server-mode HLS direct downloads fully remuxed to MP4 before sending
+- **v1.2.2** — s.to asyncio fix, in-app HLS playback proxied (CORS/403 fixes), hardened remux
+- **v1.2.0** — notification center overhaul, subscription next-check countdown
+- **v1.1.x** — new sites (einschalten.in, hdfilme.win), extractor fixes
+- **v1.0.5** — new extractors: MixDrop, StreamRuby; generalized VidHide
+- **v1.0.0–v1.0.4** — initial public release, `--serv` server mode, push notifications, search filters, site-picker for merged providers
