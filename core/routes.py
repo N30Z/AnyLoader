@@ -56,7 +56,7 @@ except Exception as e:
 
 # ── constants ─────────────────────────────────────────────────────────────────
 
-VERSION = "1.3.0"
+VERSION = "1.3.1"
 
 # Cache-busting token for static assets (?v=...). Computed once at import so the
 # browser can cache the ~330 KB of JSX between page loads within a server run;
@@ -549,7 +549,7 @@ def _find_cover(series_dir: Path) -> str | None:
         for ext in (".jpg", ".jpeg", ".png", ".webp"):
             p = series_dir / f"{stem}{ext}"
             if p.exists():
-                return f"/api/files/stream/{quote(str(p), safe='')}"
+                return f"/api/files/stream?path={quote(str(p), safe='')}"
     return None
 
 
@@ -1516,6 +1516,7 @@ def register_routes(app) -> None:
         language_label = body.get("language") or ""
         series_url = (body.get("series_url") or "").strip()
         site = (body.get("site") or "").strip()
+        cover = (body.get("cover") or "").strip()
         if not episodes:
             return jsonify({"success": False, "error": "No episode URLs provided"})
 
@@ -1529,7 +1530,7 @@ def register_routes(app) -> None:
             )
 
         prefs = _load_prefs()
-        ids = download_manager.enqueue(episodes, anime_title, language, prefs, series_url=series_url, site=site)
+        ids = download_manager.enqueue(episodes, anime_title, language, prefs, series_url=series_url, site=site, cover=cover)
         return jsonify({"success": True, "ids": ids})
 
     # ── API: queue ────────────────────────────────────────────────────────────
@@ -1657,7 +1658,7 @@ def register_routes(app) -> None:
         def _movie_entry(f: Path) -> dict:
             sidecar = f.with_suffix(".jpg")
             if sidecar.exists():
-                local_cover = f"/api/files/stream/{quote(str(sidecar), safe='')}"
+                local_cover = f"/api/files/stream?path={quote(str(sidecar), safe='')}"
                 remote_cover = None
             else:
                 local_cover = None
@@ -1724,9 +1725,13 @@ def register_routes(app) -> None:
         target.unlink()
         return jsonify({"success": True})
 
-    @app.route("/api/files/stream/<path:file_path>")
+    @app.route("/api/files/stream")
     @login_required
-    def api_files_stream(file_path):
+    def api_files_stream():
+        # Passed as a query param (not a path segment) because absolute paths
+        # start with "/" — Werkzeug's merge_slashes redirect would otherwise
+        # strip that leading slash and turn the path relative, breaking lookups.
+        file_path = request.args.get("path", "")
         target = Path(file_path)
         if not target.exists() or not target.is_file():
             abort(404)

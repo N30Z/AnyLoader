@@ -536,7 +536,8 @@ function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
 
         <MobilePrefGroup label="Changelog">
           {[
-            { version: "1.3.0", label: "current", entries: ["Direct downloads now staged on server (download + convert)", "Fetch finished MP4 to device from the queue when ready", "Max 10 staged files/user, auto-expire after 30 min"] },
+            { version: "1.3.1", label: "current", entries: ["Downloads now save the cover next to the file for the library"] },
+            { version: "1.3.0", entries: ["Direct downloads now staged on server (download + convert)", "Fetch finished MP4 to device from the queue when ready", "Max 10 staged files/user, auto-expire after 30 min"] },
             { version: "1.2.4", entries: ["HLS direct downloads now show remux progress in queue"] },
             { version: "1.2.3", entries: ["HLS direct downloads fully remuxed to MP4 before sending"] },
             { version: "1.2.2", entries: ["Fixed s.to streaming/downloads (asyncio crash)", "In-app HLS playback now proxied to fix CORS/403 errors", "Fixed direct download truncated to a few seconds (server mode)", "Hardened HLS-to-MP4 remux against muxing errors"] },
@@ -900,7 +901,7 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
     }
 
     try {
-      await window.liveActions.startDownload(eps, s.title, lang, s.url || s.series_url || "", s.site || "");
+      await window.liveActions.startDownload(eps, s.title, lang, s.url || s.series_url || "", s.site || "", s.cover || "");
       onClose();
     } catch (err) {
       console.warn("[mobile sheet] download:", err.message);

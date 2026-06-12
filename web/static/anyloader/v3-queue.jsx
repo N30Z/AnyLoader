@@ -428,7 +428,7 @@ function V3MovieModal({ series, onClose = () => {} }) {
     try {
       const ep = { url: primaryUrl, title: m.title, kind: "movie" };
       if (orderedSources.length > 1) ep.all_urls = orderedSources;
-      await window.liveActions.startDownload([ep], m.title, lang);
+      await window.liveActions.startDownload([ep], m.title, lang, "", "", m.cover || "");
       onClose();
     } catch (err) {
       console.warn("[movie modal] download:", err.message);
@@ -715,7 +715,7 @@ function V3MobileMovieSheet({ series, onClose = () => {} }) {
     try {
       const ep = { url: primaryUrl, title: m.title, kind: "movie" };
       if (orderedSources.length > 1) ep.all_urls = orderedSources;
-      await window.liveActions.startDownload([ep], m.title, lang);
+      await window.liveActions.startDownload([ep], m.title, lang, "", "", m.cover || "");
       onClose();
     } catch (err) {
       console.warn("[mobile movie sheet] download:", err.message);
