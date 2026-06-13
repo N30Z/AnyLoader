@@ -1,6 +1,8 @@
 package updater
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -223,6 +225,26 @@ func buildFakeHelper(t *testing.T, dir, name, version, mode string) string {
 	return out
 }
 
+// zipAsset packages data as the sole file named name in a new zip archive,
+// matching the release asset format Apply expects (a zip bundling the
+// Helper executable, produced by .github/workflows/helper-release.yml).
+func zipAsset(t *testing.T, name string, data []byte) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	w, err := zw.Create(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write(data); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
 // freeAddr returns a "127.0.0.1:<port>" address on a currently-unused port.
 func freeAddr(t *testing.T) string {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -284,8 +306,9 @@ func TestApplySuccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sum := sha256.Sum256(newData)
-	asset := Asset{Path: "fakehelper-new", SHA256: hex.EncodeToString(sum[:]), Size: int64(len(newData))}
+	zipData := zipAsset(t, exeName("windows"), newData)
+	sum := sha256.Sum256(zipData)
+	asset := Asset{Path: "fakehelper-new", SHA256: hex.EncodeToString(sum[:]), Size: int64(len(zipData))}
 
 	pub, priv := testKeypair(t)
 	u := newTestUpdater(pub, nil)
@@ -293,7 +316,7 @@ func TestApplySuccess(t *testing.T) {
 	if err := m.Sign(priv); err != nil {
 		t.Fatal(err)
 	}
-	srv := newOriginServer(t, m, map[string][]byte{asset.Path: newData})
+	srv := newOriginServer(t, m, map[string][]byte{asset.Path: zipData})
 	u.Client = srv.Client()
 
 	oldCmd := exec.Command(exePath, addr, pidFile)
@@ -358,8 +381,9 @@ func TestApplyRollbackOnUnhealthy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sum := sha256.Sum256(brokenData)
-	asset := Asset{Path: "fakehelper-broken", SHA256: hex.EncodeToString(sum[:]), Size: int64(len(brokenData))}
+	zipData := zipAsset(t, exeName("windows"), brokenData)
+	sum := sha256.Sum256(zipData)
+	asset := Asset{Path: "fakehelper-broken", SHA256: hex.EncodeToString(sum[:]), Size: int64(len(zipData))}
 
 	pub, priv := testKeypair(t)
 	u := newTestUpdater(pub, nil)
@@ -367,7 +391,7 @@ func TestApplyRollbackOnUnhealthy(t *testing.T) {
 	if err := m.Sign(priv); err != nil {
 		t.Fatal(err)
 	}
-	srv := newOriginServer(t, m, map[string][]byte{asset.Path: brokenData})
+	srv := newOriginServer(t, m, map[string][]byte{asset.Path: zipData})
 	u.Client = srv.Client()
 
 	oldCmd := exec.Command(exePath, addr, pidFile)

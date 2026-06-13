@@ -1559,8 +1559,14 @@ function V3PrefAppearance() {
 
 const CHANGELOG = [
   {
-    version: "1.7.1",
+    version: "1.7.2",
     label: "current",
+    entries: [
+      "Fixed Helper self-update on Windows/macOS (was installing the release zip in place of the executable, breaking the app)",
+    ],
+  },
+  {
+    version: "1.7.1",
     entries: [
       "Helper HLS downloads now fall back to a server-side proxy when a CDN rejects the direct request (fixes 403 errors on some hosters)",
     ],

@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -166,9 +167,21 @@ func (u *Updater) Apply(ctx context.Context, origin string, m *Manifest, hooks R
 		return false, fmt.Errorf("download release: %w", err)
 	}
 
-	oldPath, err := SwapBinary(hooks.ExePath, data)
+	// Release assets are zips bundling the Helper executable alongside
+	// ffmpeg/dylibs (.github/workflows/helper-release.yml) — extract the
+	// executable for SwapBinary and write the rest alongside it.
+	exeData, extras, err := extractRelease(data, exeName(u.Platform))
+	if err != nil {
+		return false, fmt.Errorf("extract release: %w", err)
+	}
+
+	oldPath, err := SwapBinary(hooks.ExePath, exeData)
 	if err != nil {
 		return false, fmt.Errorf("swap binary: %w", err)
+	}
+
+	if err := writeExtras(filepath.Dir(hooks.ExePath), extras); err != nil {
+		u.Logger.Warn("updater: write bundled extras (e.g. ffmpeg)", "error", err)
 	}
 
 	if err := hooks.Shutdown(ctx); err != nil {
