@@ -1,0 +1,15 @@
+//go:build !windows && !darwin
+
+package platform
+
+import (
+	"context"
+	"errors"
+)
+
+// PickFolder has no implementation on platforms other than Windows/macOS
+// (HELPER_CONCEPT.md §1/§2 ship only those two). Kept so the platform
+// package — and its callers' test suites — build on any GOOS.
+func PickFolder(ctx context.Context) (string, error) {
+	return "", errors.New("folder picker is not supported on this platform")
+}

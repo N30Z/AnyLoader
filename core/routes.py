@@ -57,7 +57,7 @@ except Exception as e:
 
 # ── constants ─────────────────────────────────────────────────────────────────
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 
 # Cache-busting token for static assets (?v=...). Computed once at import so the
 # browser can cache the ~330 KB of JSX between page loads within a server run;
@@ -1427,6 +1427,106 @@ def register_routes(app) -> None:
             "current_user": username,
             "is_admin": is_admin,
         })
+
+    # ── API: helper companion ──────────────────────────────────────────────────
+
+    HELPER_RELEASES_DIR = DATA_DIR / "helper_releases"
+
+    @app.route("/api/helper/manifest")
+    def api_helper_manifest():
+        """Serve the Helper release manifest (versions/assets/checksums) — used by
+        the SPA for download buttons and by the Helper's self-updater. No auth,
+        analog to /api/info."""
+        manifest_file = HELPER_RELEASES_DIR / "manifest.json"
+        if not manifest_file.exists():
+            return jsonify({"error": "No helper releases configured"}), 404
+        return send_from_directory(str(HELPER_RELEASES_DIR), "manifest.json", mimetype="application/json")
+
+    @app.route("/api/helper/releases/<path:asset_path>")
+    def api_helper_release_asset(asset_path):
+        """Serve Helper installer/update binaries referenced by the manifest. No auth."""
+        return send_from_directory(str(HELPER_RELEASES_DIR), asset_path)
+
+    @app.route("/api/helper/resolve", methods=["POST"])
+    @login_required
+    def api_helper_resolve():
+        """Resolve an episode/movie to direct media URLs for the AnyLoader Helper.
+
+        Mirrors the hoster-failover resolution used by stream-play/download, but
+        returns the raw direct URL(s) + request headers instead of streaming or
+        proxying — the Helper downloads these candidates itself on the user's device.
+        """
+        body = request.get_json(force=True, silent=True) or {}
+        episode_url = (body.get("url") or "").strip()
+        language_label = (body.get("lang") or "").strip()
+        all_url_entries = body.get("all_urls") or []
+        if not episode_url:
+            return jsonify({"success": False, "error": "Missing url"}), 400
+        language = _LANG_LABEL_TO_CODE.get(language_label, language_label) or None
+
+        source_urls = [episode_url]
+        for entry in all_url_entries:
+            u = (entry.get("url") or entry) if isinstance(entry, dict) else entry
+            if u and u != episode_url:
+                source_urls.append(u)
+
+        links: list[dict] = []
+        seen_hoster_urls: set[str] = set()
+        for src_url in source_urls:
+            mod = get_site_module_for_url(src_url)
+            if not mod or not hasattr(mod, "get_links"):
+                continue
+            try:
+                for link in (mod.get_links(src_url) or []):
+                    hoster_url = link.get("url", "")
+                    if hoster_url and hoster_url not in seen_hoster_urls:
+                        seen_hoster_urls.add(hoster_url)
+                        link["_episode_url"] = src_url
+                        links.append(link)
+            except Exception as exc:
+                logger.debug("helper/resolve: get_links failed for %s: %s", src_url, exc)
+
+        if not links:
+            return jsonify({"success": False, "error": "No hoster links found"}), 404
+
+        if language:
+            preferred = [l for l in links if l.get("language") == language]
+            links = preferred or links
+
+        candidates: list[dict] = []
+        for link in links:
+            if len(candidates) >= 3:
+                break
+            hoster_url = link.get("url", "")
+            if not hoster_url:
+                continue
+            if "s.to/r" in hoster_url and "?t=" in hoster_url:
+                try:
+                    from sites.sto_resolve import resolve_link as _sto_resolve
+                    from sites import s_to as _s_to_mod
+                    hoster_url = _sto_resolve(
+                        hoster_url,
+                        session=_s_to_mod._session,
+                        episode_url=link.get("_episode_url") or episode_url,
+                    )
+                except Exception as exc:
+                    logger.debug("helper/resolve: s.to resolve_link failed: %s", exc)
+                    continue
+            extractor = get_extractor_for_url(hoster_url)
+            if not extractor:
+                continue
+            try:
+                direct_url = extractor.extract(hoster_url)
+            except Exception as exc:
+                logger.debug("helper/resolve: extractor failed for %s: %s", hoster_url, exc)
+                continue
+            if direct_url:
+                candidates.append({"url": direct_url, "headers": _HEADERS})
+
+        if not candidates:
+            return jsonify({"success": False, "error": "Could not resolve a direct media URL"}), 404
+
+        return jsonify({"success": True, "candidates": candidates})
 
     # ── API: preferences ──────────────────────────────────────────────────────
 

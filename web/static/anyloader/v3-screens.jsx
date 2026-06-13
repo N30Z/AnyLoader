@@ -73,6 +73,7 @@ function V3Nav({ active = "home", query = "", onNavigate = () => {}, onSearch = 
         <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, color: v3.textMute }}>⌘K</span>
       </div>
 
+      <HelperStatusBadge />
       <NotificationBellButton size={15} />
       <a href="https://discord.gg/5FvATPsPSa" target="_blank" rel="noopener noreferrer" title="Report a bug on Discord" style={{ background: "transparent", border: "none", color: v3.textDim, cursor: "pointer", padding: 6, display: "flex", alignItems: "center", textDecoration: "none" }}>
         <Icon name="bug" size={15} />
@@ -459,6 +460,8 @@ function V3DownloadModal({ series, onClose = () => {} }) {
     return open;
   });
   const [downloading, setDl]      = React.useState(false);
+  const [helperDl, setHelperDl]   = React.useState(false);
+  const helper = useHelper();
   const [playItem, setPlayItem]   = React.useState(null);
   const [subscribed, setSubscribed]   = React.useState(s.isSubscribed ?? false);
   const [subscribing, setSubscribing] = React.useState(false);
@@ -566,6 +569,56 @@ function V3DownloadModal({ series, onClose = () => {} }) {
     } catch (err) {
       console.warn("[modal] download:", err.message);
       setDl(false);
+    }
+  };
+
+  // Helper companion: resolve each selected episode to direct media URLs via
+  // /api/helper/resolve, then hand them to the local Helper for a structured,
+  // resumable library download (see docs/HELPER_CONCEPT.md §8).
+  const onHelperDownload = async () => {
+    const eps = [];
+    seasons.forEach(sea => sea.episodes.forEach(ep => {
+      if (!sel[`${sea.n}-${ep.n}`]) return;
+      const sortedUrls = _sortSourcesByPref(ep.allUrls, ep.movie ? "movie" : kind);
+      const primaryUrl = sortedUrls && sortedUrls.length ? sortedUrls[0].url : ep.url;
+      if (ep.movie) eps.push({ url: primaryUrl, title: ep.title, movie: true, all_urls: sortedUrls });
+      else eps.push({ episode: ep.n, season: sea.n, url: primaryUrl, title: ep.title, all_urls: sortedUrls });
+    }));
+    if (!eps.length) return;
+    setHelperDl(true);
+    try {
+      for (const ep of eps) {
+        let data;
+        try {
+          const res = await fetch("/api/helper/resolve", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ url: ep.url, lang, all_urls: ep.all_urls }),
+          });
+          data = await res.json();
+        } catch (err) {
+          console.warn("[helper] resolve:", ep.title, err.message);
+          continue;
+        }
+        if (!data || !data.success || !data.candidates || !data.candidates.length) {
+          console.warn("[helper] resolve failed for", ep.title, data && data.error);
+          continue;
+        }
+        await helper.client.enqueueDownload({
+          title: s.title,
+          ...(ep.movie ? { kind: "movie" } : { kind: "series", season: ep.season, episode: ep.episode }),
+          candidates: data.candidates,
+          cover: s.cover || "",
+          series_url: s.url || s.series_url || "",
+          site: s.site || "",
+          chunks: PREFS.downloads.chunks,
+        });
+      }
+      onClose();
+    } catch (err) {
+      console.warn("[modal] helper download:", err.message);
+    } finally {
+      setHelperDl(false);
     }
   };
 
@@ -924,6 +977,17 @@ function V3DownloadModal({ series, onClose = () => {} }) {
           }}>
             Cancel
           </button>
+          {helper.paired && (
+            <button onClick={onHelperDownload} disabled={helperDl || total === 0} title="Lädt in die Helper-Library auf diesem Gerät" style={{
+              background: "transparent", color: v3.active, border: `1px solid oklch(0.30 0.05 142)`,
+              padding: "8px 16px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 12.5, fontWeight: 600,
+              cursor: helperDl || total === 0 ? "not-allowed" : "pointer",
+              opacity: total === 0 ? 0.5 : 1,
+              display: "flex", alignItems: "center", gap: 6,
+            }}>
+              <Icon name="folder" size={13} /> {helperDl ? "Wird gestartet…" : "In Library herunterladen (Helper)"}
+            </button>
+          )}
           <button onClick={onStartDownload} disabled={downloading || total === 0} style={{
             background: v3.text, color: v3.bg, border: "none",
             padding: "8px 22px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 12.5, fontWeight: 600,
