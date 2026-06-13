@@ -214,8 +214,9 @@ function LiveV3SearchResults({ query, ...props }) {
     setSiteProgress([]);
     window.SEARCH_RESULTS = [];
 
-    _getProviders().then(sites => {
+    _getProviders().then(allSites => {
       if (cancelled) return;
+      const sites = allSites.filter(_providerEnabled);
       setSiteProgress(sites.map(s => ({ site: s, done: false, count: 0, error: false })));
 
       const allItems = [];
@@ -471,8 +472,9 @@ function LiveV3MobileSearch({ query, ...props }) {
     setSiteProgress([]);
     setLiveResults([]);
 
-    _getProviders().then(sites => {
+    _getProviders().then(allSites => {
       if (cancelled) return;
+      const sites = allSites.filter(_providerEnabled);
       setSiteProgress(sites.map(s => ({ site: s, done: false, count: 0, error: false })));
 
       const allItems = [];

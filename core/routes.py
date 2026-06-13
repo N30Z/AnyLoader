@@ -58,7 +58,7 @@ except Exception as e:
 
 # ── constants ─────────────────────────────────────────────────────────────────
 
-VERSION = "1.5.0"
+VERSION = "1.6.0"
 
 # Cache-busting token for static assets (?v=...). Computed once at import so the
 # browser can cache the ~330 KB of JSX between page loads within a server run;
@@ -168,6 +168,21 @@ def _load_prefs() -> dict:
 def _save_prefs(prefs: dict) -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     PREFS_FILE.write_text(json.dumps(prefs, indent=2), encoding="utf-8")
+
+
+# Providers that are loaded but opted out of by default (user can re-enable
+# them in Preferences → Providers).
+DEFAULT_DISABLED_PROVIDERS: set[str] = {"aether.mom"}
+
+
+def _enabled_site_names(prefs: dict | None = None) -> list[str]:
+    """Site module NAMEs the user has enabled, honoring per-provider
+    preferences and the default-disabled list above."""
+    providers = (prefs if prefs is not None else _load_prefs()).get("providers", {})
+    return [
+        m.NAME for m in get_all_site_modules()
+        if providers.get(m.NAME, m.NAME not in DEFAULT_DISABLED_PROVIDERS)
+    ]
 
 
 # ── helpers: progress ─────────────────────────────────────────────────────────
@@ -551,8 +566,13 @@ def start_subscription_checker() -> None:
                             _check_subscriptions_once(username=user["username"])
                         except Exception as e:
                             logging.error("Subscription check failed for user '%s': %s", user["username"], e)
+                        try:
+                            _recache_library_once(username=user["username"])
+                        except Exception as e:
+                            logging.error("Library recache failed for user '%s': %s", user["username"], e)
                 else:
                     _check_subscriptions_once()
+                    _recache_library_once()
             except Exception as e:
                 logging.error("Subscription checker error: %s", e)
             interval = _check_interval_seconds()
@@ -610,6 +630,23 @@ def _find_local_movie(download_dir: str, title: str) -> str | None:
     return None
 
 
+def _search_fallback_sources(title: str) -> list[dict]:
+    """When a series/movie has no known URL (not cached, not subscribed),
+    look it up by title via the search providers and return the `sources`
+    of the best title match, so its episode tree can still be resolved."""
+    try:
+        results = search_manager.search(title, _enabled_site_names())
+    except Exception as exc:
+        logger.debug("Search fallback failed for %r: %s", title, exc)
+        return []
+    norm = title.lower().strip()
+    match = (
+        next((r for r in results if r.get("sources") and r.get("title", "").lower().strip() == norm), None)
+        or next((r for r in results if r.get("sources")), None)
+    )
+    return match["sources"] if match else []
+
+
 def _episode_cache_payload(data: dict) -> dict:
     """Extract the cacheable subset of an /api/episodes result (no per-user
     local-file/download flags), suitable for persisting to series.json or a
@@ -660,6 +697,126 @@ def _update_subscription_episode_cache(series_url: str, cache_payload: dict,
         sub["cached_episodes"] = cache_payload
         sub["cached_at"] = datetime.now().isoformat()
         _save_subs(subs, username)
+
+
+def _update_favourite_episode_cache(url: str, cache_payload: dict,
+                                     username: str | None = None) -> None:
+    """Persist a resolved episode list onto the matching favourite, if any."""
+    if not url:
+        return
+    with _favs_lock:
+        picks = _load_favourites(username)
+        pick = next((p for p in picks if p.get("url") == url or p.get("series_url") == url), None)
+        if pick is None:
+            return
+        pick["cachedEpisodes"] = cache_payload
+        pick["cachedAt"] = datetime.now().isoformat()
+        _save_favourites(picks, username)
+
+
+# How long a cached episode tree is considered fresh before the library
+# recache job will refresh it again.
+_CACHE_STALE_SECONDS = 24 * 3600
+
+
+def _cache_is_stale(cached_episodes: dict | None, cached_at: str | None) -> bool:
+    """True if a cache entry is missing, empty (caching failed/never ran),
+    or older than _CACHE_STALE_SECONDS."""
+    if not cached_episodes:
+        return True
+    if not cached_episodes.get("episodes") and not cached_episodes.get("movies"):
+        return True
+    if not cached_at:
+        return True
+    try:
+        age = (datetime.now() - datetime.fromisoformat(cached_at)).total_seconds()
+    except ValueError:
+        return True
+    return age > _CACHE_STALE_SECONDS
+
+
+def _refresh_episode_cache(title: str, series_url: str = "", site: str = "",
+                            sources: list[dict] | None = None) -> dict | None:
+    """Resolve a fresh episode tree for a title and return a cache payload,
+    or None if nothing could be fetched.
+
+    Uses `series_url`/`site` (or explicit `sources`) when known, otherwise
+    falls back to a title search to (re)discover where this title lives.
+    """
+    if not sources:
+        sources = [{"url": series_url, "site": site}] if series_url else _search_fallback_sources(title)
+    if not sources:
+        return None
+    source_data = _fetch_episodes_multi(sources)
+    if not source_data:
+        return None
+    merged = _merge_episode_trees(source_data)
+    if not merged.get("episodes") and not merged.get("movies"):
+        return None
+    return _episode_cache_payload(merged)
+
+
+def _recache_library_once(username: str | None = None, force: bool = False) -> None:
+    """Refresh `cached_episodes` for subscriptions, favourites, and downloaded
+    series whose cache is missing, empty, or stale (or unconditionally, if
+    `force` is set — e.g. for a user-triggered "re-cache" action)."""
+    # ── subscriptions ──
+    with _subs_lock:
+        subs = _load_subs(username)
+    changed = False
+    for sub in subs:
+        if not force and not _cache_is_stale(sub.get("cached_episodes"), sub.get("cached_at")):
+            continue
+        payload = _refresh_episode_cache(sub.get("title", ""), sub.get("series_url", ""), sub.get("site", ""))
+        if payload is None:
+            continue
+        sub["cached_episodes"] = payload
+        sub["cached_at"] = datetime.now().isoformat()
+        changed = True
+    if changed:
+        with _subs_lock:
+            _save_subs(subs, username)
+
+    # ── favourites ──
+    with _favs_lock:
+        picks = _load_favourites(username)
+    changed = False
+    for pick in picks:
+        if not force and not _cache_is_stale(pick.get("cachedEpisodes"), pick.get("cachedAt")):
+            continue
+        url = pick.get("url") or pick.get("series_url", "")
+        payload = _refresh_episode_cache(pick.get("title", ""), url, pick.get("site", ""))
+        if payload is None:
+            continue
+        pick["cachedEpisodes"] = payload
+        pick["cachedAt"] = datetime.now().isoformat()
+        changed = True
+    if changed:
+        with _favs_lock:
+            _save_favourites(picks, username)
+
+    # ── downloaded series ──
+    prefs = _load_prefs()
+    series_dir = Path(prefs.get("download_dir", "downloads")) / "Series"
+    if not series_dir.is_dir():
+        return
+    for d in series_dir.iterdir():
+        if not d.is_dir():
+            continue
+        meta_file = d / "series.json"
+        meta = {}
+        if meta_file.exists():
+            try:
+                meta = json.loads(meta_file.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                meta = {}
+        if not force and not _cache_is_stale(meta.get("cached_episodes"), meta.get("cached_at")):
+            continue
+        title = meta.get("title") or d.name
+        payload = _refresh_episode_cache(title, meta.get("series_url", ""), meta.get("site", ""))
+        if payload is None:
+            continue
+        _update_series_episode_cache(d, meta.get("series_url", ""), meta.get("site", ""), title, payload)
 
 
 def _run_direct_download(queue_id: str, direct_url: str, is_hls: bool, user_agent: str,
@@ -1570,6 +1727,8 @@ def register_routes(app) -> None:
         sites = body.get("sites") or None
         if not query:
             return jsonify({"success": False, "error": "No query provided"})
+        if not sites:
+            sites = _enabled_site_names()
         results = search_manager.search(query, sites)
         return jsonify({"success": True, "results": results})
 
@@ -1612,7 +1771,8 @@ def register_routes(app) -> None:
         if not sources and series_url:
             sources = [{"url": series_url, "site": ""}]
 
-        # Local-only mode: no URL provided — try subscription lookup first, else scan folder
+        # Local-only mode: no URL provided — try subscription lookup, then a fresh
+        # search by folder name, else fall back to scanning local files.
         if not sources and folder_path:
             folder_name = Path(folder_path).name
             with _subs_lock:
@@ -1622,11 +1782,13 @@ def register_routes(app) -> None:
                 sources = [{"url": sub["series_url"], "site": sub.get("site", "")}]
                 series_url = sub["series_url"]
             else:
-                try:
-                    data = _scan_folder_episodes(folder_path)
-                    return jsonify({"success": True, **data})
-                except Exception as exc:
-                    return jsonify({"success": False, "error": str(exc)})
+                sources = _search_fallback_sources(folder_name)
+                if not sources:
+                    try:
+                        data = _scan_folder_episodes(folder_path)
+                        return jsonify({"success": True, **data})
+                    except Exception as exc:
+                        return jsonify({"success": False, "error": str(exc)})
 
         if not sources:
             return jsonify({"success": False, "error": "No URL provided"})
@@ -2211,6 +2373,15 @@ def register_routes(app) -> None:
         username = session.get("username") if server_mode else None
         threading.Thread(target=_check_subscriptions_once, args=(username,), daemon=True).start()
         return jsonify({"success": True, "message": "Subscription check started"})
+
+    # ── API: library recache ─────────────────────────────────────────────────
+
+    @app.route("/api/library/recache", methods=["POST"])
+    @login_required
+    def api_library_recache():
+        username = session.get("username") if server_mode else None
+        threading.Thread(target=_recache_library_once, args=(username, True), daemon=True).start()
+        return jsonify({"success": True, "message": "Library recache started"})
 
     # ── API: notifications ─────────────────────────────────────────────────────
 

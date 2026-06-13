@@ -219,6 +219,8 @@ function V3MobileLibrary({ onNavigate = () => {}, onOpenSeries = () => {}, onOpe
 function V3MobileSubs({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQueue = () => {} }) {
   const [checking, setChecking] = React.useState(false);
   const [checkDone, setCheckDone] = React.useState(false);
+  const [recaching, setRecaching] = React.useState(false);
+  const [recacheDone, setRecacheDone] = React.useState(false);
 
   const onCheckNow = async () => {
     if (checking) return;
@@ -232,6 +234,23 @@ function V3MobileSubs({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQu
       console.warn("[subs] check:", err.message);
     } finally {
       setChecking(false);
+    }
+  };
+
+  // Re-fetch the cached episode tree for every subscribed/favourite/downloaded
+  // title — fixes entries whose cache is empty, missing, or stale.
+  const onRecache = async () => {
+    if (recaching) return;
+    setRecaching(true);
+    setRecacheDone(false);
+    try {
+      await window.api.recacheLibrary();
+      setRecacheDone(true);
+      setTimeout(() => setRecacheDone(false), 3000);
+    } catch (err) {
+      console.warn("[subs] recache:", err.message);
+    } finally {
+      setRecaching(false);
     }
   };
 
@@ -254,16 +273,29 @@ function V3MobileSubs({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQu
         title="Subscriptions"
         subtitle={`${SUBSCRIPTIONS.length} active · every ${interval}h · next in ${nextCheck}`}
         right={
-          <button onClick={onCheckNow} disabled={checking} style={{
-            background: checkDone ? v3.active : "transparent",
-            border: `1px solid ${checkDone ? v3.active : v3.borderSoft}`,
-            color: checkDone ? "#fff" : v3.textDim,
-            padding: "6px 10px", borderRadius: 999, fontFamily: "Geist, sans-serif", fontSize: 11,
-            cursor: checking ? "default" : "pointer", display: "flex", alignItems: "center", gap: 5,
-            opacity: checking ? 0.6 : 1,
-          }}>
-            <Icon name="bell" size={11} /> {checkDone ? "Done!" : checking ? "Checking…" : "Check"}
-          </button>
+          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <button onClick={onRecache} disabled={recaching} title="Re-cache library" style={{
+              background: recacheDone ? v3.active : "transparent",
+              border: `1px solid ${recacheDone ? v3.active : v3.borderSoft}`,
+              color: recacheDone ? "#fff" : v3.textDim,
+              width: 28, height: 28, borderRadius: 999, display: "flex",
+              alignItems: "center", justifyContent: "center",
+              cursor: recaching ? "default" : "pointer",
+              opacity: recaching ? 0.6 : 1,
+            }}>
+              <Icon name="refresh-cw" size={12} />
+            </button>
+            <button onClick={onCheckNow} disabled={checking} style={{
+              background: checkDone ? v3.active : "transparent",
+              border: `1px solid ${checkDone ? v3.active : v3.borderSoft}`,
+              color: checkDone ? "#fff" : v3.textDim,
+              padding: "6px 10px", borderRadius: 999, fontFamily: "Geist, sans-serif", fontSize: 11,
+              cursor: checking ? "default" : "pointer", display: "flex", alignItems: "center", gap: 5,
+              opacity: checking ? 0.6 : 1,
+            }}>
+              <Icon name="bell" size={11} /> {checkDone ? "Done!" : checking ? "Checking…" : "Check"}
+            </button>
+          </div>
         }
       />
 
@@ -355,13 +387,13 @@ function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
       ? liveProviders.map(p => {
           const k = typeof p === "string" ? p : (p.key || p.name || p.label || "");
           const l = typeof p === "string" ? p : (p.label || p.name || p.key || p);
-          return { k, l, on: typeof p === "string" ? true : p.enabled !== false };
+          return { k, l, on: typeof p === "string" ? _providerEnabled(p) : (p.enabled !== false) };
         })
       : [
-          { k: "aniworld",   l: "aniworld.to",   on: PREFS.providers.aniworld   ?? true },
-          { k: "sto",        l: "s.to",          on: PREFS.providers.sto        ?? true },
-          { k: "movie4k",    l: "movie4k.sx",    on: PREFS.providers.movie4k    ?? true },
-          { k: "filmpalast", l: "filmpalast.to", on: PREFS.providers.filmpalast ?? true },
+          { k: "aniworld",   l: "aniworld.to",   on: _providerEnabled("aniworld") },
+          { k: "sto",        l: "s.to",          on: _providerEnabled("sto") },
+          { k: "movie4k",    l: "movie4k.sx",    on: _providerEnabled("movie4k") },
+          { k: "filmpalast", l: "filmpalast.to", on: _providerEnabled("filmpalast") },
         ];
     return list;
   });
@@ -383,7 +415,7 @@ function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
     setProviders(liveProviders.map(p => {
       const k = typeof p === "string" ? p : (p.key || p.name || p.label || "");
       const l = typeof p === "string" ? p : (p.label || p.name || p.key || p);
-      return { k, l, on: typeof p === "string" ? true : p.enabled !== false };
+      return { k, l, on: typeof p === "string" ? _providerEnabled(p) : (p.enabled !== false) };
     }));
   }, [liveProviders]);
 
@@ -536,7 +568,8 @@ function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
 
         <MobilePrefGroup label="Changelog">
           {[
-            { version: "1.5.0", label: "current", entries: ["AnyLoader Helper: pair a local device for a real, structured library with resumable downloads", "Helper status badge + library banner in Library tab", "\"In Library herunterladen (Helper)\" button in detail view", "Library tab now available in Server Mode (Helper library)", "Download queue shows live Helper transfer progress", "Fixed stray console window during Helper HLS downloads"] },
+            { version: "1.6.0", label: "current", entries: ["Open uncached series/movies now fall back to live search", "Mobile search now has type, provider & sort filters", "Fixed disabled providers still being used in search", "aether.mom now disabled by default", "Subs, favourites & downloads cached in the background", "Stale/failed caches auto-refresh; manual re-cache button"] },
+            { version: "1.5.0", entries: ["AnyLoader Helper: pair a local device for a real, structured library with resumable downloads", "Helper status badge + library banner in Library tab", "\"In Library herunterladen (Helper)\" button in detail view", "Library tab now available in Server Mode (Helper library)", "Download queue shows live Helper transfer progress", "Fixed stray console window during Helper HLS downloads"] },
             { version: "1.4.0", entries: ["Episode lists cached for downloads & subs — modal opens instantly", "Favourites cache their episode list too", "Favourites now sync to the server across restarts/devices"] },
             { version: "1.3.1", entries: ["Downloads now save the cover next to the file for the library"] },
             { version: "1.3.0", entries: ["Direct downloads now staged on server (download + convert)", "Fetch finished MP4 to device from the queue when ready", "Max 10 staged files/user, auto-expire after 30 min"] },
@@ -723,7 +756,75 @@ function MobilePrefRowSwatches({ label, value, onChange }) {
 function V3MobileSearch({ query = "", liveResults = null, onNavigate = () => {}, onOpenSeries = () => {}, onSearch = () => {} }) {
   const [inputVal, setInputVal] = React.useState(query);
   const doSearch = () => { if (inputVal.trim()) onSearch(inputVal.trim()); };
-  const results = liveResults || SEARCH_RESULTS;
+  const allResults = liveResults || SEARCH_RESULTS;
+
+  const [activeType, setActiveType]   = React.useState("All");
+  const [hiddenSites, setHiddenSites] = React.useState(new Set());
+  const [sort, setSort]               = React.useState("Relevance");
+  const [sortOpen, setSortOpen]       = React.useState(false);
+
+  // Derive unique provider list from real results
+  const availableSites = React.useMemo(() => {
+    const seen = new Set();
+    allResults.forEach(r => {
+      if (r.sources && r.sources.length) r.sources.forEach(s => s.site && seen.add(s.site));
+      else if (r.site) r.site.split(",").forEach(s => seen.add(s.trim()));
+    });
+    return [...seen];
+  }, [allResults.length]);
+
+  // Anything sourced from aniworld.to is anime, regardless of its kind field
+  const isAnime = r => {
+    if (r.kind === "anime") return true;
+    if (r.sources && r.sources.some(s => s.site === "aniworld.to")) return true;
+    if (typeof r.site === "string" && r.site.split(",").map(s => s.trim()).includes("aniworld.to")) return true;
+    return false;
+  };
+
+  // Count by type
+  const typeCounts = React.useMemo(() => {
+    const c = { All: allResults.length, Anime: 0, Series: 0, Movies: 0 };
+    allResults.forEach(r => {
+      if (isAnime(r))          c.Anime++;
+      else if (r.kind === "movie") c.Movies++;
+      else c.Series++;
+    });
+    return c;
+  }, [allResults.length]);
+
+  // Provider result counts
+  const siteCount = React.useCallback(site => allResults.filter(r => {
+    const sites = r.sources ? r.sources.map(s => s.site) : (r.site || "").split(",").map(s => s.trim());
+    return sites.includes(site);
+  }).length, [allResults.length]);
+
+  // Apply type + provider + sort filters
+  const results = React.useMemo(() => {
+    let out = allResults;
+    if (activeType === "Anime")       out = out.filter(r => isAnime(r));
+    else if (activeType === "Series") out = out.filter(r => !isAnime(r) && r.kind !== "movie");
+    else if (activeType === "Movies") out = out.filter(r => r.kind === "movie");
+    if (hiddenSites.size > 0) {
+      out = out.filter(r => {
+        const sites = r.sources ? r.sources.map(s => s.site) : (r.site || "").split(",").map(s => s.trim());
+        return sites.some(s => !hiddenSites.has(s));
+      });
+    }
+    if (sort === "A–Z")    out = [...out].sort((a, b) => (a.title || "").localeCompare(b.title || ""));
+    if (sort === "Z–A")    out = [...out].sort((a, b) => (b.title || "").localeCompare(a.title || ""));
+    if (sort === "Year ↓") out = [...out].sort((a, b) => (parseInt(b.year) || 0) - (parseInt(a.year) || 0));
+    if (sort === "Year ↑") out = [...out].sort((a, b) => (parseInt(a.year) || 0) - (parseInt(b.year) || 0));
+    return out;
+  }, [allResults.length, activeType, hiddenSites, sort]);
+
+  const toggleSite = site => setHiddenSites(prev => {
+    const next = new Set(prev);
+    if (next.has(site)) next.delete(site); else next.add(site);
+    return next;
+  });
+
+  const providerCount = availableSites.length;
+
   return (
     <div style={{
       width: "100%", height: "100%", background: v3.bg, color: v3.text,
@@ -760,55 +861,133 @@ function V3MobileSearch({ query = "", liveResults = null, onNavigate = () => {},
         </div>
       </div>
 
-      {/* Filters */}
-      <div style={{ padding: "0 16px 12px", display: "flex", gap: 6, overflowX: "auto", flexShrink: 0 }}>
-        {[
-          { l: "All",    n: 12, active: true },
-          { l: "Anime",  n: 9  },
-          { l: "Series", n: 2  },
-          { l: "Movies", n: 2  },
-        ].map(c => (
-          <button key={c.l} style={{
-            flexShrink: 0,
-            background: c.active ? v3.text : "transparent",
-            color: c.active ? v3.bg : v3.text,
-            border: `1px solid ${c.active ? v3.text : v3.borderSoft}`,
-            padding: "5px 12px", borderRadius: 999, fontFamily: "Geist, sans-serif", fontSize: 11.5, fontWeight: 500,
-            display: "flex", alignItems: "center", gap: 5, cursor: "pointer",
-          }}>
-            {c.l} <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 9.5, opacity: 0.7 }}>{c.n}</span>
-          </button>
-        ))}
+      {/* Type filter chips */}
+      <div style={{ padding: "0 16px 8px", display: "flex", gap: 6, overflowX: "auto", flexShrink: 0 }}>
+        {["All", "Anime", "Series", "Movies"].map(type => {
+          const active = activeType === type;
+          return (
+            <button key={type} onClick={() => setActiveType(type)} style={{
+              flexShrink: 0,
+              background: active ? v3.text : "transparent",
+              color: active ? v3.bg : v3.text,
+              border: `1px solid ${active ? v3.text : v3.borderSoft}`,
+              padding: "5px 12px", borderRadius: 999, fontFamily: "Geist, sans-serif", fontSize: 11.5, fontWeight: 500,
+              display: "flex", alignItems: "center", gap: 5, cursor: "pointer",
+            }}>
+              {type}
+              {typeCounts[type] > 0 && (
+                <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 9.5, opacity: 0.7 }}>{typeCounts[type]}</span>
+              )}
+            </button>
+          );
+        })}
       </div>
 
-      <div style={{ padding: "0 20px 10px", fontFamily: "'Geist Mono', monospace", fontSize: 9.5, color: v3.textMute, textTransform: "uppercase", letterSpacing: "0.1em", flexShrink: 0 }}>
-        {results.length} matches · 4 providers
+      {/* Provider filter chips */}
+      {availableSites.length > 0 && (
+        <div style={{ padding: "0 16px 10px", display: "flex", gap: 6, overflowX: "auto", flexShrink: 0 }}>
+          {availableSites.map(site => {
+            const active = !hiddenSites.has(site);
+            return (
+              <button key={site} onClick={() => toggleSite(site)} style={{
+                flexShrink: 0,
+                background: active ? "oklch(0.78 0.16 142 / 0.12)" : "transparent",
+                border: `1px solid ${active ? "oklch(0.78 0.16 142 / 0.55)" : v3.borderSoft}`,
+                padding: "5px 11px", borderRadius: 999,
+                fontFamily: "'Geist Mono', monospace", fontSize: 10.5,
+                color: active ? v3.text : v3.textMute,
+                cursor: "pointer", letterSpacing: "0.02em",
+                display: "flex", alignItems: "center", gap: 5,
+              }}>
+                {site}
+                <span style={{ opacity: 0.55, fontSize: 9.5 }}>{siteCount(site)}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Result count + sort */}
+      <div style={{ padding: "0 20px 10px", display: "flex", alignItems: "center", justifyContent: "space-between", flexShrink: 0 }}>
+        <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 9.5, color: v3.textMute, textTransform: "uppercase", letterSpacing: "0.1em" }}>
+          {results.length} match{results.length !== 1 ? "es" : ""} · {providerCount} provider{providerCount !== 1 ? "s" : ""}
+        </span>
+        <div style={{ position: "relative" }}>
+          <button onClick={() => setSortOpen(o => !o)} style={{
+            background: "none", border: "none", color: v3.textDim, cursor: "pointer",
+            display: "flex", alignItems: "center", gap: 4,
+            fontFamily: "Geist, sans-serif", fontSize: 11, padding: 0,
+          }}>
+            Sort: <span style={{ color: v3.text }}>{sort}</span>
+            <Icon name="chevron-down" size={10} style={{ transition: "transform 0.15s", transform: sortOpen ? "rotate(180deg)" : "none" }} />
+          </button>
+          {sortOpen && (
+            <div style={{
+              position: "absolute", right: 0, top: "100%", marginTop: 4,
+              background: v3.bgCard || "oklch(0.18 0.005 270)",
+              border: `1px solid ${v3.border}`,
+              borderRadius: 8, overflow: "hidden",
+              minWidth: 120, zIndex: 50,
+              boxShadow: "0 8px 24px rgba(0,0,0,0.4)",
+            }}>
+              {SORT_OPTIONS.map(opt => {
+                const isActive = opt === sort;
+                return (
+                  <button key={opt}
+                    onClick={() => { setSort(opt); setSortOpen(false); }}
+                    style={{
+                      display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12,
+                      width: "100%", textAlign: "left",
+                      background: "transparent",
+                      color: isActive ? "oklch(0.78 0.16 142)" : v3.textDim,
+                      fontWeight: isActive ? 500 : 400,
+                      border: "none", padding: "8px 12px",
+                      fontFamily: "Geist, sans-serif", fontSize: 12, cursor: "pointer",
+                    }}>
+                    {opt}
+                    {isActive && <Icon name="check" size={11} />}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Grid — 3 × 100 px cards, same density as homepage carousels */}
       <div style={{ flex: 1, overflow: "auto", padding: "0 20px 130px" }}>
-        <div style={{ display: "flex", flexWrap: "wrap", gap: "14px 10px" }}>
-          {results.map(it => (
-            <div key={it.id} onClick={() => onOpenSeries(it)} style={{ cursor: "pointer", width: 100, flexShrink: 0 }}>
-              <div style={{ position: "relative" }}>
-                <MediaCover title={it.title} cover={it.cover} hue={it.hue} kind={it.kind} width="100%" aspect="2/3" />
+        {results.length > 0 ? (
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "14px 10px" }}>
+            {results.map(it => (
+              <div key={it.id} onClick={() => onOpenSeries(it)} style={{ cursor: "pointer", width: 100, flexShrink: 0 }}>
+                <div style={{ position: "relative" }}>
+                  <MediaCover title={it.title} cover={it.cover} hue={it.hue} kind={it.kind} width="100%" aspect="2/3" />
+                  <div style={{
+                    position: "absolute", left: 4, right: 4, bottom: 4, height: 2,
+                    background: "rgba(0,0,0,0.4)", borderRadius: 1, overflow: "hidden",
+                  }}>
+                    <div style={{ width: `${it.match * 100}%`, height: "100%", background: v3.text }}></div>
+                  </div>
+                </div>
                 <div style={{
-                  position: "absolute", left: 4, right: 4, bottom: 4, height: 2,
-                  background: "rgba(0,0,0,0.4)", borderRadius: 1, overflow: "hidden",
-                }}>
-                  <div style={{ width: `${it.match * 100}%`, height: "100%", background: v3.text }}></div>
+                  fontFamily: "Geist, sans-serif", fontWeight: 500, fontSize: 11, color: v3.text,
+                  marginTop: 6, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+                }}>{it.title}</div>
+                <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 9, color: v3.textMute, marginTop: 1 }}>
+                  {it.site}
                 </div>
               </div>
-              <div style={{
-                fontFamily: "Geist, sans-serif", fontWeight: 500, fontSize: 11, color: v3.text,
-                marginTop: 6, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
-              }}>{it.title}</div>
-              <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 9, color: v3.textMute, marginTop: 1 }}>
-                {it.site}
-              </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        ) : (
+          <div style={{
+            display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
+            height: "60%", gap: 12, color: v3.textMute,
+          }}>
+            <Icon name="search" size={28} />
+            <span style={{ fontFamily: "Geist, sans-serif", fontSize: 13 }}>No results match the active filters</span>
+          </div>
+        )}
       </div>
 
       <MobileBottomNav active="home" onNavigate={onNavigate} />

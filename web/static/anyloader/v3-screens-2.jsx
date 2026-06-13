@@ -778,6 +778,8 @@ function V3Subscriptions({ onNavigate = () => {}, onOpenSeries = () => {}, onOpe
   const [subs, setSubs]       = React.useState([...SUBSCRIPTIONS]);
   const [checking, setChecking]   = React.useState(false);
   const [checkDone, setCheckDone] = React.useState(false);
+  const [recaching, setRecaching]   = React.useState(false);
+  const [recacheDone, setRecacheDone] = React.useState(false);
 
   // Re-sync when the LiveV3Subscriptions wrapper re-mounts us with fresh data.
   React.useEffect(() => { setSubs([...SUBSCRIPTIONS]); }, [SUBSCRIPTIONS.length]);
@@ -799,6 +801,19 @@ function V3Subscriptions({ onNavigate = () => {}, onOpenSeries = () => {}, onOpe
       setTimeout(() => setCheckDone(false), 3000);
     } catch (err) { console.warn("[subs] check:", err.message); }
     finally { setChecking(false); }
+  };
+
+  // Re-fetch the cached episode tree for every subscribed/favourite/downloaded
+  // title — fixes entries whose cache is empty, missing, or stale.
+  const onRecache = async () => {
+    if (recaching) return;
+    setRecaching(true); setRecacheDone(false);
+    try {
+      await window.api.recacheLibrary();
+      setRecacheDone(true);
+      setTimeout(() => setRecacheDone(false), 3000);
+    } catch (err) { console.warn("[subs] recache:", err.message); }
+    finally { setRecaching(false); }
   };
 
   const patchSub = async (id, uiPatch) => {
@@ -843,6 +858,16 @@ function V3Subscriptions({ onNavigate = () => {}, onOpenSeries = () => {}, onOpe
           {subs.length} active · auto-checked every {interval} h · next check in {nextCheck}
         </span>
         <div style={{ flex: 1 }}></div>
+        <button onClick={onRecache} disabled={recaching} title="Refresh the cached episode list for every subscribed, favourite, and downloaded title" style={{
+          background: recacheDone ? v3.active : "transparent",
+          border: `1px solid ${recacheDone ? v3.active : v3.borderSoft}`,
+          color: recacheDone ? "#fff" : v3.textDim,
+          padding: "7px 14px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 12.5,
+          cursor: recaching ? "default" : "pointer", display: "flex", alignItems: "center", gap: 6,
+          opacity: recaching ? 0.6 : 1,
+        }}>
+          <Icon name="refresh-cw" size={12} /> {recacheDone ? "Done!" : recaching ? "Re-caching…" : "Re-cache library"}
+        </button>
         <button onClick={onCheckNow} disabled={checking} style={{
           background: checkDone ? v3.active : "transparent",
           border: `1px solid ${checkDone ? v3.active : v3.borderSoft}`,
@@ -1359,7 +1384,7 @@ function V3PrefProviders({ providers: liveProviders = null }) {
 
   const [state, setState] = React.useState(() => {
     const s = {};
-    list.forEach(p => { s[p.k] = PREFS.providers[p.k] ?? true; });
+    list.forEach(p => { s[p.k] = _providerEnabled(p.k); });
     return s;
   });
 
@@ -1534,8 +1559,20 @@ function V3PrefAppearance() {
 
 const CHANGELOG = [
   {
-    version: "1.5.0",
+    version: "1.6.0",
     label: "current",
+    entries: [
+      "Opening a series/movie that isn't cached yet now falls back to live search to find its source",
+      "Mobile search results now have the same type, provider, and sort filters as desktop",
+      "Fixed disabled providers in Preferences still being queried during search",
+      "aether.mom is now disabled by default for new searches",
+      "Subscriptions, favourites, and downloaded series are now proactively cached in the background",
+      "Stale or failed episode caches are detected and refreshed automatically",
+      "New \"Re-cache library\" button to manually refresh cached episode lists",
+    ],
+  },
+  {
+    version: "1.5.0",
     entries: [
       "AnyLoader Helper (optional companion app): pair a local device to build a real, structured library with resumable downloads, even in Server Mode",
       "New Helper status badge, pairing flow, and library banner in the Library tab",

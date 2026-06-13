@@ -75,6 +75,7 @@ const Icon = ({ name, size = 16, style = {} }) => {
     case "bookmark-fill": return <svg {...props}><path d="M5 5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16l-7-3.5L5 21z" fill="currentColor" stroke="none" /></svg>;
     case "trash":         return <svg {...props}><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6" /></svg>;
     case "bug":           return <svg {...props}><path d="M8 2l1.5 2M16 2l-1.5 2M9 8a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0V8z" /><path d="M12 8V2M6 10H3M21 10h-3M6 14H3M21 14h-3M8 19l-2 2M16 19l2 2" /></svg>;
+    case "refresh-cw":    return <svg {...props}><path d="M21 12a9 9 0 0 0-15-6.7L3 8" /><path d="M3 4v4h4" /><path d="M3 12a9 9 0 0 0 15 6.7l3-3.7" /><path d="M21 16v4h-4" /></svg>;
     default: return null;
   }
 };
@@ -248,6 +249,19 @@ function _matchLang(pref, list) {
   const shortForm = _LANG_LONG_TO_SHORT[pref];
   if (shortForm && list.includes(shortForm)) return shortForm;
   return list[0];
+}
+
+/* ------------------------------------------------------------------ */
+/* Provider enable/disable — PREFS.providers is keyed by the provider's */
+/* NAME (e.g. "aniworld.to", "aether.mom"). Providers default to        */
+/* enabled, except those listed in _PROVIDER_DEFAULT_DISABLED.          */
+/* ------------------------------------------------------------------ */
+const _PROVIDER_DEFAULT_DISABLED = ["aether.mom"];
+
+function _providerEnabled(key) {
+  const prefs = (window.PREFS || PREFS)?.providers || {};
+  if (key in prefs) return !!prefs[key];
+  return !_PROVIDER_DEFAULT_DISABLED.includes(key);
 }
 
 function _sortLangsPreferred(list) {

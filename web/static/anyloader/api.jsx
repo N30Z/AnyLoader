@@ -96,6 +96,7 @@ const api = {
   async addSubscription(sub)      { return (await _fetch("POST", "/api/subscriptions", sub)).subscription; },
   async checkSubscriptionUrl(url) { return (await _fetch("POST", "/api/subscriptions/check-url", { series_url: url })).subscription; },
   async triggerSubscriptionCheck() { return _fetch("POST", "/api/subscriptions/check"); },
+  async recacheLibrary()          { return _fetch("POST", "/api/library/recache"); },
   async updateSubscription(id, patch)  { return _fetch("PUT", `/api/subscriptions/${id}`, patch); },
   async deleteSubscription(id)    { return _fetch("DELETE", `/api/subscriptions/${id}`); },
 
