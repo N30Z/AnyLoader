@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -47,6 +48,30 @@ func mergeHeaders(custom map[string]string) map[string]string {
 		}
 	}
 	return headers
+}
+
+// ffmpegHeaders formats headers for ffmpeg's "-headers" option: one
+// "Key: Value\r\n" per header, sorted for determinism. Used by downloadHLS
+// so candidate headers (e.g. Referer, set by the AnyLoader server for
+// anti-leech hosters) reach ffmpeg the same way they reach the chunked/simple
+// downloaders via applyHeaders, mirroring _run_ffmpeg_remux in
+// core/download_manager.py.
+func ffmpegHeaders(custom map[string]string) string {
+	headers := mergeHeaders(custom)
+	keys := make([]string, 0, len(headers))
+	for k := range headers {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	var b strings.Builder
+	for _, k := range keys {
+		b.WriteString(k)
+		b.WriteString(": ")
+		b.WriteString(headers[k])
+		b.WriteString("\r\n")
+	}
+	return b.String()
 }
 
 func applyHeaders(req *http.Request, headers map[string]string) {
@@ -357,16 +382,18 @@ func (q *Queue) downloadHLS(ctx context.Context, item *Item, cand Candidate, des
 	tempPath := dest + ".part"
 	_ = os.Remove(tempPath)
 
-	args := []string{}
-	if ua := cand.Headers["User-Agent"]; ua != "" {
-		args = append(args, "-user_agent", ua)
-	}
+	// -headers forwards all candidate headers (User-Agent, and Referer where
+	// the server sets one for anti-leech hosters) — some HLS CDNs return 403
+	// without it. -allowed_extensions ALL matches _run_ffmpeg_remux in
+	// core/download_manager.py, for playlists referencing non-standard
+	// segment extensions.
 	// -f mp4 is required because tempPath ends in ".part", not ".mp4" — without
 	// an explicit format, ffmpeg can't guess a muxer from that extension and
 	// fails with "Error initializing the muxer ...: Invalid argument".
 	// -progress pipe:1 -nostats redirects ffmpeg's machine-readable progress
 	// to stdout (see ffmpeg_progress.go) instead of the default human-readable
 	// stats lines on stderr.
+	args := []string{"-headers", ffmpegHeaders(cand.Headers), "-allowed_extensions", "ALL"}
 	args = append(args, "-y", "-i", cand.URL, "-c", "copy", "-f", "mp4", "-progress", "pipe:1", "-nostats", tempPath)
 
 	var stderr safeStderr

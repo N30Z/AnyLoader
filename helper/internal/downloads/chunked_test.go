@@ -242,3 +242,22 @@ func TestDownloadCandidate_StreamFallback(t *testing.T) {
 		t.Error("streamed content does not match source")
 	}
 }
+
+func TestFFmpegHeaders(t *testing.T) {
+	got := ffmpegHeaders(map[string]string{
+		"Referer":    "https://example.com/",
+		"User-Agent": "custom-agent",
+	})
+	want := "Referer: https://example.com/\r\nUser-Agent: custom-agent\r\n"
+	if got != want {
+		t.Errorf("ffmpegHeaders = %q, want %q", got, want)
+	}
+}
+
+func TestFFmpegHeaders_DefaultsUserAgent(t *testing.T) {
+	got := ffmpegHeaders(nil)
+	want := "User-Agent: " + defaultUserAgent + "\r\n"
+	if got != want {
+		t.Errorf("ffmpegHeaders(nil) = %q, want %q", got, want)
+	}
+}
