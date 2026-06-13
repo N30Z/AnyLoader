@@ -345,8 +345,10 @@ func (t *Tray) watchLogs() {
 
 // checkForUpdatesTimeout bounds a manual "Check for updates…" click — covers
 // the manifest fetch plus, if a newer version is found, the full
-// download+swap+restart+health-check cycle (HELPER_CONCEPT.md §9).
-const checkForUpdatesTimeout = 90 * time.Second
+// download+swap+restart+health-check cycle (HELPER_CONCEPT.md §9). Must
+// exceed updater.New's http.Client.Timeout (release zips now bundle ffmpeg,
+// tens of MB) with headroom for the swap/restart/health-check.
+const checkForUpdatesTimeout = 6 * time.Minute
 
 func (t *Tray) watchUpdates() {
 	for range t.updatesItem.ClickedCh {

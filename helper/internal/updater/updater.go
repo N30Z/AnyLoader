@@ -52,9 +52,13 @@ func New(currentVersion, platform string, logger *slog.Logger) *Updater {
 	return &Updater{
 		CurrentVersion: currentVersion,
 		Platform:       platform,
-		Client:         &http.Client{Timeout: 30 * time.Second},
-		Logger:         logger,
-		PubKey:         PublicKey(),
+		// Release zips now bundle ffmpeg (tens of MB) — 30s was enough for the
+		// JSON manifest but too tight for download() on a slow connection,
+		// surfacing as "context deadline exceeded (Client.Timeout ... while
+		// reading body)" from the tray's manual update check.
+		Client: &http.Client{Timeout: 5 * time.Minute},
+		Logger: logger,
+		PubKey: PublicKey(),
 	}
 }
 
