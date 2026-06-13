@@ -340,12 +340,13 @@ Der Helper löst Asset-`path`-Werte relativ zu `<paired-origin>/api/helper/relea
 
 **Ablauf** (Check bei Start + alle 6h + manuell via Tray, nur falls `update_source_origin` gesetzt):
 1. Manifest von `<update_source_origin>/api/helper/manifest` holen, Semver-Vergleich. Bei neuer Version: Asset für aktuelle Plattform/Arch von `<update_source_origin>/api/helper/releases/<path>` in temp herunterladen.
-2. SHA-256 + Ed25519-Signatur über Manifest verifizieren (Signatur bürgt für Checksum). Bei Fehlschlag: abbrechen, Log, laufendes Binary bleibt unverändert, Retry nächster Zyklus.
-3. **Atomarer Swap:**
+2. SHA-256 + Ed25519-Signatur über Manifest verifizieren (Signatur bürgt für Checksum, über das gesamte Zip-Asset). Bei Fehlschlag: abbrechen, Log, laufendes Binary bleibt unverändert, Retry nächster Zyklus.
+3. **Entpacken:** Das Asset ist ein Zip (gleiches Bundle wie für manuelle Downloads, `.github/workflows/helper-release.yml`) mit `AnyLoaderHelper(.exe)` + gebündeltem `ffmpeg(.exe)`/`libs/*.dylib`. `extractRelease` liest `AnyLoaderHelper(.exe)` für den Swap heraus; die übrigen Dateien (ffmpeg, dylibs) schreibt `writeExtras` direkt neben das (neue) Helper-Binary — Fehler dabei sind nicht fatal (`FindFFmpeg` fällt auf `PATH`/Auto-Install zurück, §5/§8).
+4. **Atomarer Swap:**
    - **Windows:** Laufendes `.exe` kann nicht überschrieben werden → neues Binary als `.new` schreiben, dann: aktuelles → `.old` umbenennen, `.new` → aktiv umbenennen, neuen Prozess mit `--post-update-check` starten, alter Prozess beendet sich erst nachdem der neue seinen Health-Check (`GET /api/v1/info` auf sich selbst) bestanden hat. Schlägt der Health-Check fehl: `.old` zurückbenennen, diesen re-spawnen, neuen Prozess beenden (Rollback ohne externen Watchdog).
    - **macOS:** Analoges Rename-Swap-Restart-Pattern, ob `.app`-Bundle oder bare Binary (LaunchAgent kann auf beides zeigen).
-4. **Restart-Sequenz:** alter Prozess schließt HTTP-Listener → spawnt neuen Prozess → neuer Prozess bindet Port + Self-Check → alter Prozess `os.Exit(0)`. Verfügbarkeitslücke <1s; SPA-Polling sieht höchstens einen fehlgeschlagenen Probe.
-5. **SPA-Benachrichtigung:** `api_version` aus `/api/v1/info` wird mit dem zuletzt gecachten Wert verglichen. Erhöht sich `api_version` (Breaking Change), zeigt SPA Toast: "AnyLoader Helper wurde aktualisiert — Seite neu laden, um neue Funktionen zu nutzen" (Pattern aus `v3-notifications.jsx`). Bei unverändertem `api_version` (Patch/Minor): keine Aktion, da abwärtskompatibel.
+5. **Restart-Sequenz:** alter Prozess schließt HTTP-Listener → spawnt neuen Prozess → neuer Prozess bindet Port + Self-Check → alter Prozess `os.Exit(0)`. Verfügbarkeitslücke <1s; SPA-Polling sieht höchstens einen fehlgeschlagenen Probe.
+6. **SPA-Benachrichtigung:** `api_version` aus `/api/v1/info` wird mit dem zuletzt gecachten Wert verglichen. Erhöht sich `api_version` (Breaking Change), zeigt SPA Toast: "AnyLoader Helper wurde aktualisiert — Seite neu laden, um neue Funktionen zu nutzen" (Pattern aus `v3-notifications.jsx`). Bei unverändertem `api_version` (Patch/Minor): keine Aktion, da abwärtskompatibel.
 
 ---
 
@@ -381,7 +382,7 @@ helper/
 │   ├── auth/      (pairing.go, tokens.go, *_test.go)
 │   ├── library/   (config.go, sanitize.go, paths.go, browse.go, *_test.go)
 │   ├── downloads/  (queue.go, worker.go, chunked.go, resume.go, events.go, *_test.go)
-│   ├── updater/    (updater.go, manifest.go, swap.go, version.go, pubkey.go, *_test.go)
+│   ├── updater/    (updater.go, manifest.go, swap.go, extract.go, version.go, pubkey.go, *_test.go)
 │   ├── tray/       (tray.go, menu_windows.go, menu_darwin.go)
 │   ├── config/     (config.go)
 │   └── platform/   (autostart_windows.go, autostart_darwin.go, openfolder_windows.go, openfolder_darwin.go, singleinstance_*.go)
