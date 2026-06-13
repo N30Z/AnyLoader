@@ -7,9 +7,12 @@ calls in templates work without modification.
 """
 
 import copy
+import hashlib
+import hmac
 import json
 import logging
 import re
+import secrets
 import threading
 import time
 import uuid
@@ -58,7 +61,7 @@ except Exception as e:
 
 # ── constants ─────────────────────────────────────────────────────────────────
 
-VERSION = "1.7.0"
+VERSION = "1.7.1"
 
 # Cache-busting token for static assets (?v=...). Computed once at import so the
 # browser can cache the ~330 KB of JSX between page loads within a server run;
@@ -86,15 +89,49 @@ _HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit
 
 _M3U8_URI_ATTR_RE = re.compile(r'URI="([^"]+)"')
 
+# How long a signed /api/helper/stream-proxy URL stays valid, in seconds —
+# long enough to cover a full-episode HLS remux.
+_HELPER_PROXY_TTL = 6 * 3600
 
-def _stream_proxy_url(raw_url: str, base_url: str) -> str:
-    """Resolve a (possibly relative) playlist/segment URL and wrap it in stream-proxy."""
-    return "/api/stream-proxy?url=" + quote(urljoin(base_url, raw_url), safe="")
+HELPER_PROXY_KEY_FILE = DATA_DIR / ".helper_proxy_key"
+_helper_proxy_key: bytes | None = None
 
 
-def _rewrite_m3u8(text: str, base_url: str) -> str:
-    """Rewrite all playlist/segment/key URIs in an HLS playlist to route through
-    /api/stream-proxy, so the browser only ever talks to our own origin."""
+def _helper_proxy_secret() -> bytes:
+    """Lazily load (or create) the HMAC key used to sign /api/helper/stream-proxy
+    URLs. Independent of the Flask session secret so it works in single-user
+    mode too, where app.secret_key isn't set."""
+    global _helper_proxy_key
+    if _helper_proxy_key is not None:
+        return _helper_proxy_key
+    try:
+        if HELPER_PROXY_KEY_FILE.exists():
+            _helper_proxy_key = HELPER_PROXY_KEY_FILE.read_bytes()
+        else:
+            DATA_DIR.mkdir(parents=True, exist_ok=True)
+            _helper_proxy_key = secrets.token_bytes(32)
+            HELPER_PROXY_KEY_FILE.write_bytes(_helper_proxy_key)
+    except OSError:
+        _helper_proxy_key = secrets.token_bytes(32)
+    return _helper_proxy_key
+
+
+def _sign_helper_proxy(url: str, exp: int) -> str:
+    return hmac.new(_helper_proxy_secret(), f"{url}|{exp}".encode(), hashlib.sha256).hexdigest()
+
+
+def _helper_proxy_url(url: str, exp: int) -> str:
+    """Build a signed, unauthenticated /api/helper/stream-proxy URL for url,
+    valid until exp (epoch seconds)."""
+    sig = _sign_helper_proxy(url, exp)
+    return f"/api/helper/stream-proxy?url={quote(url, safe='')}&exp={exp}&sig={sig}"
+
+
+def _rewrite_m3u8(text: str, base_url: str, wrap_url) -> str:
+    """Rewrite all playlist/segment/key URIs in an HLS playlist by passing each
+    resolved absolute URL through wrap_url(url), so the client only ever talks
+    to our own origin (used by both /api/stream-proxy and
+    /api/helper/stream-proxy)."""
     out_lines = []
     for line in text.splitlines():
         stripped = line.strip()
@@ -103,12 +140,12 @@ def _rewrite_m3u8(text: str, base_url: str) -> str:
         elif stripped.startswith("#"):
             if "URI=" in stripped:
                 stripped = _M3U8_URI_ATTR_RE.sub(
-                    lambda m: 'URI="%s"' % _stream_proxy_url(m.group(1), base_url),
+                    lambda m: 'URI="%s"' % wrap_url(urljoin(base_url, m.group(1))),
                     stripped,
                 )
             out_lines.append(stripped)
         else:
-            out_lines.append(_stream_proxy_url(stripped, base_url))
+            out_lines.append(wrap_url(urljoin(base_url, stripped)))
     return "\n".join(out_lines)
 
 DEFAULT_PREFS: dict = {
@@ -1493,7 +1530,10 @@ def register_routes(app) -> None:
                 upstream = requests.get(target_url, timeout=30, headers=upstream_headers)
                 if not upstream.ok:
                     return jsonify({"error": f"Upstream returned {upstream.status_code}"}), upstream.status_code
-                body = _rewrite_m3u8(upstream.text, target_url)
+                body = _rewrite_m3u8(
+                    upstream.text, target_url,
+                    lambda u: "/api/stream-proxy?url=" + quote(u, safe=""),
+                )
                 return Response(
                     body,
                     headers={"Content-Type": "application/vnd.apple.mpegurl"},
@@ -1656,7 +1696,7 @@ def register_routes(app) -> None:
 
         candidates: list[dict] = []
         for link in links:
-            if len(candidates) >= 3:
+            if len(candidates) >= 4:
                 break
             hoster_url = link.get("url", "")
             if not hoster_url:
@@ -1683,6 +1723,15 @@ def register_routes(app) -> None:
                 continue
             if direct_url:
                 candidates.append({"url": direct_url, "headers": _HEADERS})
+                if ".m3u8" in direct_url:
+                    # Some HLS CDNs (e.g. cloudwindow-route.com) sign playlist/
+                    # segment URLs to the IP/ASN of the resolver — this server,
+                    # not the Helper's machine — so a direct fetch 403s. Offer a
+                    # same-server proxy as a fallback candidate; the Helper tries
+                    # candidates in order and falls over to this on failure.
+                    exp = int(time.time()) + _HELPER_PROXY_TTL
+                    proxy_url = request.host_url.rstrip("/") + _helper_proxy_url(direct_url, exp)
+                    candidates.append({"url": proxy_url, "headers": _HEADERS})
 
         if not candidates:
             logger.log(HELPER, "helper/resolve: could not resolve a direct media URL for %s", episode_url)
@@ -1690,6 +1739,63 @@ def register_routes(app) -> None:
 
         logger.log(HELPER, "helper/resolve: resolved %d candidate(s) for %s", len(candidates), episode_url)
         return jsonify({"success": True, "candidates": candidates})
+
+    @app.route("/api/helper/stream-proxy")
+    def api_helper_stream_proxy():
+        """Unauthenticated, signature-scoped proxy for AnyLoader Helper HLS
+        downloads — see the proxy fallback candidate added by /api/helper/resolve.
+
+        Some HLS CDNs bind signed playlist/segment URLs to the IP/ASN that
+        requested them. /api/helper/resolve runs on this server, so a direct
+        fetch from the Helper's machine (a different address) gets a 403.
+        Re-fetching through this server reuses the resolver's address. Since
+        the Helper has no AnyLoader session, access is gated by an HMAC
+        signature + expiry embedded in the URL (_helper_proxy_url) instead of
+        @login_required.
+        """
+        target_url = request.args.get("url", "").strip()
+        exp_raw = request.args.get("exp", "")
+        sig = request.args.get("sig", "")
+        if not target_url or not exp_raw or not sig:
+            abort(403)
+        try:
+            exp = int(exp_raw)
+        except ValueError:
+            abort(403)
+        if time.time() > exp or not hmac.compare_digest(sig, _sign_helper_proxy(target_url, exp)):
+            abort(403)
+
+        try:
+            if urlparse(target_url).path.endswith(".m3u8"):
+                upstream = requests.get(target_url, timeout=30, headers=_HEADERS)
+                if not upstream.ok:
+                    return jsonify({"error": f"Upstream returned {upstream.status_code}"}), upstream.status_code
+                body = _rewrite_m3u8(upstream.text, target_url, lambda u: _helper_proxy_url(u, exp))
+                return Response(
+                    body,
+                    headers={"Content-Type": "application/vnd.apple.mpegurl"},
+                    status=200,
+                )
+
+            upstream_headers = dict(_HEADERS)
+            range_header = request.headers.get("Range")
+            if range_header:
+                upstream_headers["Range"] = range_header
+            upstream = requests.get(target_url, stream=True, timeout=30, headers=upstream_headers)
+            if not upstream.ok:
+                return jsonify({"error": f"Upstream returned {upstream.status_code}"}), upstream.status_code
+            resp_headers = {"Content-Type": upstream.headers.get("Content-Type", "application/octet-stream"), "Accept-Ranges": "bytes"}
+            for h in ("Content-Length", "Content-Range"):
+                if h in upstream.headers:
+                    resp_headers[h] = upstream.headers[h]
+            return Response(
+                stream_with_context(upstream.iter_content(65536)),
+                headers=resp_headers,
+                status=upstream.status_code,
+            )
+        except Exception as exc:
+            logger.error("helper/stream-proxy error: %s", exc)
+            return jsonify({"error": str(exc)}), 502
 
     # ── API: preferences ──────────────────────────────────────────────────────
 

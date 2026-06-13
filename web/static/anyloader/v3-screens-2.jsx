@@ -1559,8 +1559,14 @@ function V3PrefAppearance() {
 
 const CHANGELOG = [
   {
-    version: "1.7.0",
+    version: "1.7.1",
     label: "current",
+    entries: [
+      "Helper HLS downloads now fall back to a server-side proxy when a CDN rejects the direct request (fixes 403 errors on some hosters)",
+    ],
+  },
+  {
+    version: "1.7.0",
     entries: [
       "Library now highlights already-downloaded episodes/movies and plays them locally instead of streaming, for both local downloads and Helper library matches",
     ],
