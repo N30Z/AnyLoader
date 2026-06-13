@@ -296,7 +296,7 @@ Re-Probe alle 30s solange Helper-relevante UI sichtbar ist (Pattern wie `_startQ
 
 ## 8. Download- & Synchronisationskonzept
 
-1. SPA löst Episode → Kandidaten-URLs/Header über bestehende Server-Endpunkte auf (unverändert).
+1. SPA löst Episode → Kandidaten-URLs/Header über `/api/helper/resolve` auf (Server-Endpunkt). Für `.m3u8`-Kandidaten hängt der Server zusätzlich einen Proxy-Kandidaten an: `<server>/api/helper/stream-proxy?url=<direct_url>&exp=<unix_ts>&sig=<hmac>` (6h gültig, HMAC-signiert mit `data/.helper_proxy_key`, kein Login erforderlich). Hintergrund: manche HLS-CDNs (z.B. `cloudwindow-route.com`) binden signierte Playlist-/Segment-URLs an die IP/ASN des Resolvers — da `/api/helper/resolve` serverseitig läuft, der Helper aber vom Client-Gerät lädt, schlägt der direkte Kandidat mit `403` fehl. Der Proxy-Kandidat routet die Anfrage (inkl. rekursiv umgeschriebener Playlist via `_rewrite_m3u8`) zurück über den Server und greift dadurch über dessen Adresse zu. Hoster-Failover (Schritt 4) probiert den direkten Kandidaten zuerst und fällt erst bei Fehler auf den Proxy-Kandidaten zurück.
 2. SPA → `POST /api/v1/downloads` mit `candidates` + Metadaten.
 3. Helper berechnet Zielpfad (§7), prüft auf existierende, nicht-`.part`-Datei am Zielpfad → bei Treffer `409 conflict` mit `existing_path`, außer `"overwrite": true`.
 4. Worker-Pool (Goroutines, konfigurierbare `chunks`):
