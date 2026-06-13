@@ -2,7 +2,6 @@ package downloads
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -89,9 +88,15 @@ func probeURL(ctx context.Context, client *http.Client, url string, headers map[
 // error (HELPER_CONCEPT.md §8 hoster failover).
 func (q *Queue) downloadCandidate(ctx context.Context, item *Item, cand Candidate, dest string) error {
 	if strings.Contains(strings.ToLower(cand.URL), ".m3u8") {
-		ffmpegPath, err := exec.LookPath("ffmpeg")
+		ffmpegPath, err := FindFFmpeg()
 		if err != nil {
-			return errors.New("HLS candidate skipped: ffmpeg not found in PATH")
+			// Last resort: try installing ffmpeg via the platform package
+			// manager (winget/Homebrew). InstallFFmpeg is attempted at most
+			// once per process, so this is cheap on subsequent candidates.
+			ffmpegPath, err = InstallFFmpeg(context.Background())
+			if err != nil {
+				return fmt.Errorf("HLS candidate skipped: ffmpeg not found (bundled, PATH, or auto-install): %w", err)
+			}
 		}
 		return q.downloadHLS(ctx, item, cand, dest, ffmpegPath)
 	}
@@ -346,7 +351,7 @@ func (q *Queue) downloadStream(ctx context.Context, item *Item, url string, head
 }
 
 // downloadHLS remuxes an HLS (.m3u8) candidate to dest via ffmpeg, used only
-// when ffmpeg is present in PATH (HELPER_CONCEPT.md §5/§8 — otherwise the
+// when ffmpeg is found by FindFFmpeg (HELPER_CONCEPT.md §5/§8 — otherwise the
 // candidate is skipped in favor of direct MP4 candidates).
 func (q *Queue) downloadHLS(ctx context.Context, item *Item, cand Candidate, dest string, ffmpegPath string) error {
 	tempPath := dest + ".part"

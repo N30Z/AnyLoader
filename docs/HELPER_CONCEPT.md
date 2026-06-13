@@ -214,7 +214,7 @@ Request:
 Response: `{ "id": "dl_7f3a2c1d" }`
 - Zielpfad via portierter `_make_dest_path`/`_sanitize_path_component`-Logik.
 - Kandidaten werden in Reihenfolge versucht (Hoster-Failover wie im bestehenden Download-Manager).
-- `.m3u8`-Kandidaten nutzen ffmpeg-Remux nur falls `ffmpeg` im `PATH` gefunden wird (→ `capabilities: ["hls"]` in `/api/v1/info`), sonst Überspringen zugunsten direkter MP4-Kandidaten.
+- `.m3u8`-Kandidaten nutzen ffmpeg-Remux nur falls `internal/downloads.FindFFmpeg` ein ffmpeg findet (→ `capabilities: ["hls"]` in `/api/v1/info`, ausgewertet beim Start), sonst Überspringen zugunsten direkter MP4-Kandidaten. `FindFFmpeg` prüft zuerst ein neben dem Helper-Binary gebündeltes `ffmpeg`/`ffmpeg.exe` (siehe §13: Windows amd64/arm64 via BtbN LGPL-Static-Build, macOS via Homebrew+dylibbundler, Apple-Silicon-only — auf Intel-Macs schlägt der Sanity-Check `ffmpeg -version` fehl und es wird auf `PATH` zurückgefallen), dann `PATH`. Findet sich gar kein ffmpeg, versucht `internal/downloads.InstallFFmpeg` als letzten Ausweg einen Install via `winget install Gyan.FFmpeg` (Windows) bzw. `brew install ffmpeg` (macOS, nur falls Homebrew bereits vorhanden ist) — höchstens einmal pro Prozesslauf.
 
 ### `GET /api/v1/downloads` (Auth) — Liste/Status
 ```json
@@ -419,6 +419,10 @@ OS-spezifische Dateien per Go-Build-Tags (`//go:build windows` / `//go:build dar
   - Windows: Inno Setup `.exe` (per-user, kein Admin), schreibt `HKCU Run`-Key, optional Autostart nach Install.
   - macOS: `.pkg` via `pkgbuild`/`productbuild` mit Postinstall-Skript, das Binary/`.app` platziert und LaunchAgent via `launchctl bootstrap` aktiviert.
 - **Artefakt-Namen:** `AnyLoaderHelper-<version>-windows-amd64-setup.exe`, `-windows-arm64-setup.exe`, `-darwin-universal.pkg`, abgelegt unter `data/helper_releases/<windows-amd64|darwin-universal>/...` gemäß den `path`-Werten im Manifest.
+- **Gebündeltes ffmpeg:** Jedes Release-Zip enthält neben dem Helper-Binary ein ffmpeg für HLS-Remux (§5/§8, `internal/downloads.FindFFmpeg`):
+  - Windows (amd64/arm64): `ffmpeg.exe` aus dem `BtbN/FFmpeg-Builds`-LGPL-Static-Build des jeweiligen Arch.
+  - macOS (darwin-universal): `ffmpeg` + `libs/*.dylib` via Homebrew + `dylibbundler` auf dem (Apple-Silicon-)CI-Runner — arm64-only; auf Intel-Macs fällt `FindFFmpeg` auf `PATH` zurück.
+  - Lizenzhinweis: FFmpeg ist LGPL/GPL-lizenziert (je nach Build-Variante); der Helper ruft es als separaten Subprozess auf (keine Verlinkung), Quelltext/Lizenztexte siehe ffmpeg.org.
 
 ---
 

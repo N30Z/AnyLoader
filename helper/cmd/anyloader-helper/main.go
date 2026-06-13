@@ -13,7 +13,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"runtime"
@@ -163,7 +162,7 @@ func run(background bool, portOverride int, postUpdateCheck bool, logger *slog.L
 	pairing := auth.NewManager(tokens, approver)
 
 	capabilities := []string{"downloads", "library"}
-	if _, err := exec.LookPath("ffmpeg"); err == nil {
+	if _, err := downloads.FindFFmpeg(); err == nil {
 		capabilities = append(capabilities, "hls")
 	}
 
