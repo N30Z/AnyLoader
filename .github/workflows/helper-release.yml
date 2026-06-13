@@ -22,10 +22,6 @@ on:
 permissions:
   contents: write
 
-defaults:
-  run:
-    working-directory: helper
-
 env:
   GO_VERSION: "1.22"
 
@@ -49,6 +45,9 @@ jobs:
     strategy:
       matrix:
         arch: [amd64, arm64]
+    defaults:
+      run:
+        working-directory: helper
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -76,6 +75,9 @@ jobs:
   build-darwin:
     needs: version
     runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: helper
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -106,6 +108,9 @@ jobs:
   sign-and-release:
     needs: [version, build-windows, build-darwin]
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: helper
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
