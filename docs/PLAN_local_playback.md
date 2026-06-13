@@ -1,6 +1,6 @@
 # Plan: "Already downloaded" detection + local playback in the Library
 
-Status: **planned, not yet implemented**
+Status: **implemented** (v1.7.0)
 
 ## Context
 

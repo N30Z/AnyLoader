@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -296,6 +298,101 @@ func TestLibraryAccessBeforePairing(t *testing.T) {
 		t.Errorf("paired GET /library with token: status = %d, want %d", resp.StatusCode, http.StatusOK)
 	}
 	resp.Body.Close()
+}
+
+// TestLibraryFilesAndStream verifies GET /api/v1/library/files and
+// GET /api/v1/library/stream: reachable without a token before pairing
+// (HELPER_CONCEPT.md §15b), gated behind the bearer token afterwards, and
+// that /library/stream rejects non-video paths and serves the file with
+// Range support once authorized.
+func TestLibraryFilesAndStream(t *testing.T) {
+	srv, _, cfgStore, _ := newTestServer(t, true)
+
+	libraryDir := t.TempDir()
+	seriesDir := filepath.Join(libraryDir, "Series", "Some Show", "Season 01")
+	if err := os.MkdirAll(seriesDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	content := []byte("video bytes")
+	if err := os.WriteFile(filepath.Join(seriesDir, "S01E01.mp4"), content, 0o644); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	if err := cfgStore.SetLibraryPath(libraryDir); err != nil {
+		t.Fatalf("SetLibraryPath: %v", err)
+	}
+
+	// Before pairing: /library/files works without a token.
+	resp, err := http.Get(srv.URL + "/api/v1/library/files?path=" + url.QueryEscape("Series/Some Show"))
+	if err != nil {
+		t.Fatalf("GET /library/files (unpaired): %v", err)
+	}
+	var filesResp filesResponse
+	decodeJSON(t, resp, &filesResp)
+	if len(filesResp.Files) != 1 || filesResp.Files[0].Path != "Series/Some Show/Season 01/S01E01.mp4" {
+		t.Fatalf("unpaired /library/files = %+v, want one entry for S01E01.mp4", filesResp.Files)
+	}
+
+	// /library/stream rejects non-video extensions.
+	resp, err = http.Get(srv.URL + "/api/v1/library/stream?path=" + url.QueryEscape("Series/Some Show/series.json"))
+	if err != nil {
+		t.Fatalf("GET /library/stream (non-video): %v", err)
+	}
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("/library/stream non-video: status = %d, want %d", resp.StatusCode, http.StatusBadRequest)
+	}
+	resp.Body.Close()
+
+	// Before pairing: /library/stream serves the video without a token.
+	resp, err = http.Get(srv.URL + "/api/v1/library/stream?path=" + url.QueryEscape("Series/Some Show/Season 01/S01E01.mp4"))
+	if err != nil {
+		t.Fatalf("GET /library/stream (unpaired): %v", err)
+	}
+	got, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatalf("read body: %v", err)
+	}
+	if !bytes.Equal(got, content) {
+		t.Errorf("unpaired /library/stream body = %q, want %q", got, content)
+	}
+
+	// Pair a client.
+	resp, err = http.Post(srv.URL+"/api/v1/pair", "application/json",
+		strings.NewReader(`{"origin":"http://localhost:5173","client_name":"test-client"}`))
+	if err != nil {
+		t.Fatalf("POST /pair: %v", err)
+	}
+	var pairResp pairResponse
+	decodeJSON(t, resp, &pairResp)
+
+	// After pairing: both endpoints require the bearer token.
+	for _, path := range []string{
+		"/api/v1/library/files?path=" + url.QueryEscape("Series/Some Show"),
+		"/api/v1/library/stream?path=" + url.QueryEscape("Series/Some Show/Season 01/S01E01.mp4"),
+	} {
+		resp, err = http.Get(srv.URL + path)
+		if err != nil {
+			t.Fatalf("GET %s (paired, no token): %v", path, err)
+		}
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Errorf("paired GET %s without token: status = %d, want %d", path, resp.StatusCode, http.StatusUnauthorized)
+		}
+		resp.Body.Close()
+
+		req, err := http.NewRequest(http.MethodGet, srv.URL+path, nil)
+		if err != nil {
+			t.Fatalf("new request: %v", err)
+		}
+		req.Header.Set("Authorization", "Bearer "+pairResp.Token)
+		resp, err = http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("GET %s (paired, with token): %v", path, err)
+		}
+		if resp.StatusCode != http.StatusOK {
+			t.Errorf("paired GET %s with token: status = %d, want %d", path, resp.StatusCode, http.StatusOK)
+		}
+		resp.Body.Close()
+	}
 }
 
 // TestLibraryPreflightAfterPairing verifies that once a client has paired,

@@ -1559,8 +1559,14 @@ function V3PrefAppearance() {
 
 const CHANGELOG = [
   {
-    version: "1.6.0",
+    version: "1.7.0",
     label: "current",
+    entries: [
+      "Library now highlights already-downloaded episodes/movies and plays them locally instead of streaming, for both local downloads and Helper library matches",
+    ],
+  },
+  {
+    version: "1.6.0",
     entries: [
       "Opening a series/movie that isn't cached yet now falls back to live search to find its source",
       "Mobile search results now have the same type, provider, and sort filters as desktop",

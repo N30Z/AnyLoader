@@ -670,6 +670,15 @@ function V3DownloadModal({ series, onClose = () => {} }) {
     ? liveSeasons
     : (SAMPLE_SEASONS && SAMPLE_SEASONS.length ? SAMPLE_SEASONS : []);
 
+  // Helper library "already downloaded" detection (PLAN_local_playback.md Part B).
+  const [helperMatch, setHelperMatch] = React.useState({ episodeFiles: new Map(), moviePath: null });
+  React.useEffect(() => {
+    if (!helper.paired) { setHelperMatch({ episodeFiles: new Map(), moviePath: null }); return; }
+    let cancelled = false;
+    _loadHelperMatch(helper.client, url, s.title).then(m => { if (!cancelled) setHelperMatch(m); });
+    return () => { cancelled = true; };
+  }, [helper.paired, url, s.title]);
+
   return (
     <div style={{
       position: "absolute", inset: 0, background: "rgba(0,0,0,0.6)",
@@ -833,6 +842,8 @@ function V3DownloadModal({ series, onClose = () => {} }) {
                   {season.episodes.map(ep => {
                     const key = `${season.n}-${ep.n}`;
                     const checked = !!sel[key];
+                    const epKey = `S${String(season.n).padStart(2,"0")}E${String(ep.n).padStart(2,"0")}`;
+                    const helperPath = ep.movie ? helperMatch.moviePath : helperMatch.episodeFiles.get(epKey);
                     return (
                       <label key={key} style={{
                         display: "flex", alignItems: "center", gap: 14, padding: "8px 32px 8px 56px",
@@ -875,21 +886,27 @@ function V3DownloadModal({ series, onClose = () => {} }) {
                             })}
                           </div>
                         )}
-                        {(ep.dl || ep.dlByUser) && (
+                        {(ep.dl || ep.dlByUser || helperPath) && (
                           <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 9.5, color: v3.active, textTransform: "uppercase", letterSpacing: "0.08em" }}>
-                            {ep.dlByUser && !ep.dl ? "DOWNLOADED" : "ON DISK"}
+                            {ep.dlByUser && !ep.dl && !helperPath ? "DOWNLOADED" : "ON DISK"}
                           </span>
                         )}
                         <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10.5, color: v3.textMute }}>
                           {ep.runtime}
                         </span>
-                        {isServerMode && ep.url && (
+                        {(ep.localPath || helperPath || (isServerMode && ep.url)) && (
                           <button
                             title="Watch now"
                             onClick={(e) => {
                               e.preventDefault(); e.stopPropagation();
-                              const _su = _sortSourcesByPref(ep.allUrls, kind);
-                              setPlayItem({ title: s.title, ep: `S${String(season.n).padStart(2,"0")}E${String(ep.n).padStart(2,"0")}`, episode_url: _su && _su.length ? _su[0].url : ep.url, lang, all_urls: _su });
+                              if (ep.localPath) {
+                                setPlayItem({ title: s.title, ep: epKey, file_path: ep.localPath });
+                              } else if (helperPath) {
+                                setPlayItem({ title: s.title, ep: epKey, helper_path: helperPath });
+                              } else {
+                                const _su = _sortSourcesByPref(ep.allUrls, kind);
+                                setPlayItem({ title: s.title, ep: epKey, episode_url: _su && _su.length ? _su[0].url : ep.url, lang, all_urls: _su });
+                              }
                             }}
                             style={{
                               background: "transparent", border: `1px solid ${v3.borderSoft}`,
