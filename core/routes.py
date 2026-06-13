@@ -6,6 +6,8 @@ Endpoint names are unqualified (no blueprint prefix) so Jinja url_for()
 calls in templates work without modification.
 """
 
+import base64
+import binascii
 import copy
 import hashlib
 import hmac
@@ -13,6 +15,7 @@ import json
 import logging
 import re
 import secrets
+import subprocess
 import threading
 import time
 import uuid
@@ -61,7 +64,7 @@ except Exception as e:
 
 # ── constants ─────────────────────────────────────────────────────────────────
 
-VERSION = "1.7.2"
+VERSION = "1.7.3"
 
 # Cache-busting token for static assets (?v=...). Computed once at import so the
 # browser can cache the ~330 KB of JSX between page loads within a server run;
@@ -125,6 +128,18 @@ def _helper_proxy_url(url: str, exp: int) -> str:
     valid until exp (epoch seconds)."""
     sig = _sign_helper_proxy(url, exp)
     return f"/api/helper/stream-proxy?url={quote(url, safe='')}&exp={exp}&sig={sig}"
+
+
+def _helper_remux_url(url: str, exp: int) -> str:
+    """Build a signed, unauthenticated /api/helper/stream-remux URL for url,
+    valid until exp (epoch seconds). The target url is base64-encoded so the
+    candidate URL never contains the literal ".m3u8" substring the Helper
+    uses to detect HLS candidates (downloadCandidate in chunked.go) — this
+    endpoint always returns an already-remuxed MP4 stream, which the Helper
+    downloads as a plain file."""
+    sig = _sign_helper_proxy(url, exp)
+    token = base64.urlsafe_b64encode(url.encode()).decode()
+    return f"/api/helper/stream-remux?url={quote(token, safe='')}&exp={exp}&sig={sig}"
 
 
 def _rewrite_m3u8(text: str, base_url: str, wrap_url) -> str:
@@ -1732,6 +1747,17 @@ def register_routes(app) -> None:
                     exp = int(time.time()) + _HELPER_PROXY_TTL
                     proxy_url = request.host_url.rstrip("/") + _helper_proxy_url(direct_url, exp)
                     candidates.append({"url": proxy_url, "headers": _HEADERS})
+                    # Some CDNs sign variant playlists separately from the
+                    # master and reject independent re-fetches even from the
+                    # resolver's own IP/ASN, so /api/helper/stream-proxy can
+                    # fail on the variant levels even though it succeeds for
+                    # the master playlist. As a last resort, have this server
+                    # fetch + remux the whole stream itself (the same ffmpeg
+                    # invocation used for staged direct downloads, which
+                    # already works against these CDNs) and stream the
+                    # resulting MP4 to the Helper as a plain file.
+                    remux_url = request.host_url.rstrip("/") + _helper_remux_url(direct_url, exp)
+                    candidates.append({"url": remux_url, "headers": _HEADERS})
 
         if not candidates:
             logger.log(HELPER, "helper/resolve: could not resolve a direct media URL for %s", episode_url)
@@ -1796,6 +1822,70 @@ def register_routes(app) -> None:
         except Exception as exc:
             logger.error("helper/stream-proxy error: %s", exc)
             return jsonify({"error": str(exc)}), 502
+
+    @app.route("/api/helper/stream-remux", methods=["GET", "HEAD"])
+    def api_helper_stream_remux():
+        """Unauthenticated, signature-scoped fallback for AnyLoader Helper HLS
+        downloads — see the remux candidate added by /api/helper/resolve.
+
+        Some CDNs (e.g. cloudwindow-route.com) sign each playlist level
+        separately and reject independent re-fetches of variant playlists even
+        from the resolver's own IP/ASN, so /api/helper/stream-proxy can fail on
+        those even though it succeeds for the master playlist. This endpoint
+        instead lets ffmpeg fetch the whole stream itself — master, variants,
+        and segments, "as is" — from this server (whose IP/ASN the CDN already
+        trusts) and remuxes it to MP4 on the fly, streaming the result to the
+        Helper as a plain file. The target URL is base64-encoded in `url` so it
+        never contains ".m3u8" (see _helper_remux_url) — the Helper downloads
+        this as a regular file instead of treating it as an HLS candidate.
+        """
+        token = request.args.get("url", "").strip()
+        exp_raw = request.args.get("exp", "")
+        sig = request.args.get("sig", "")
+        if not token or not exp_raw or not sig:
+            abort(403)
+        try:
+            target_url = base64.urlsafe_b64decode(token).decode("utf-8")
+            exp = int(exp_raw)
+        except (ValueError, binascii.Error, UnicodeDecodeError):
+            abort(403)
+        if time.time() > exp or not hmac.compare_digest(sig, _sign_helper_proxy(target_url, exp)):
+            abort(403)
+
+        if request.method == "HEAD":
+            return Response(status=200, headers={"Content-Type": "video/mp4"})
+
+        cmd = [
+            "ffmpeg", "-loglevel", "error",
+            "-headers", f"User-Agent: {_HEADERS['User-Agent']}\r\n",
+            "-allowed_extensions", "ALL",
+            "-fflags", "+genpts",
+            "-i", target_url,
+            "-c", "copy",
+            "-movflags", "frag_keyframe+empty_moov+default_base_moof",
+            "-f", "mp4",
+            "pipe:1",
+        ]
+        try:
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        except OSError as exc:
+            logger.error("helper/stream-remux: ffmpeg launch failed: %s", exc)
+            return jsonify({"error": "ffmpeg unavailable"}), 502
+
+        def generate():
+            try:
+                while True:
+                    chunk = proc.stdout.read(65536)
+                    if not chunk:
+                        break
+                    yield chunk
+            finally:
+                proc.stdout.close()
+                if proc.poll() is None:
+                    proc.kill()
+                proc.wait()
+
+        return Response(stream_with_context(generate()), headers={"Content-Type": "video/mp4"}, status=200)
 
     # ── API: preferences ──────────────────────────────────────────────────────
 

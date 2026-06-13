@@ -1,6 +1,8 @@
+import base64
 import tempfile
 import unittest
 from pathlib import Path
+from urllib.parse import unquote
 
 from core import routes
 
@@ -45,6 +47,21 @@ class HelperStreamProxySigningTests(unittest.TestCase):
 
         self.assertEqual(first, second)
         self.assertTrue(routes.HELPER_PROXY_KEY_FILE.exists())
+
+    def test_helper_remux_url_encodes_and_signs(self):
+        url = "https://cdn.example.com/path/master.m3u8?t=abc"
+        exp = 9999999999
+        remux_url = routes._helper_remux_url(url, exp)
+
+        self.assertNotIn(".m3u8", remux_url)
+        self.assertIn(f"exp={exp}", remux_url)
+
+        token = unquote(remux_url.split("url=")[1].split("&")[0])
+        decoded = base64.urlsafe_b64decode(token).decode("utf-8")
+        self.assertEqual(decoded, url)
+
+        sig = remux_url.split("sig=")[1]
+        self.assertEqual(sig, routes._sign_helper_proxy(url, exp))
 
 
 class RewriteM3U8Tests(unittest.TestCase):
