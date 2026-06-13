@@ -568,7 +568,8 @@ function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
 
         <MobilePrefGroup label="Changelog">
           {[
-            { version: "1.6.0", label: "current", entries: ["Open uncached series/movies now fall back to live search", "Mobile search now has type, provider & sort filters", "Fixed disabled providers still being used in search", "aether.mom now disabled by default", "Subs, favourites & downloads cached in the background", "Stale/failed caches auto-refresh; manual re-cache button"] },
+            { version: "1.7.0", label: "current", entries: ["Library highlights already-downloaded episodes/movies", "Play now plays them locally instead of streaming"] },
+            { version: "1.6.0", entries: ["Open uncached series/movies now fall back to live search", "Mobile search now has type, provider & sort filters", "Fixed disabled providers still being used in search", "aether.mom now disabled by default", "Subs, favourites & downloads cached in the background", "Stale/failed caches auto-refresh; manual re-cache button"] },
             { version: "1.5.0", entries: ["AnyLoader Helper: pair a local device for a real, structured library with resumable downloads", "Helper status badge + library banner in Library tab", "\"In Library herunterladen (Helper)\" button in detail view", "Library tab now available in Server Mode (Helper library)", "Download queue shows live Helper transfer progress", "Fixed stray console window during Helper HLS downloads"] },
             { version: "1.4.0", entries: ["Episode lists cached for downloads & subs — modal opens instantly", "Favourites cache their episode list too", "Favourites now sync to the server across restarts/devices"] },
             { version: "1.3.1", entries: ["Downloads now save the cover next to the file for the library"] },
@@ -1018,6 +1019,7 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
   });
   const [downloading, setDl]      = React.useState(false);
   const [playItem, setPlayItem]   = React.useState(null);
+  const helper = useHelper();
   const [subscribed, setSubscribed]   = React.useState(s.isSubscribed ?? false);
   const [subscribing, setSubscribing] = React.useState(false);
   const [auto, setAuto]   = React.useState(s.auto   ?? false);
@@ -1164,6 +1166,15 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
     ? liveSeasons
     : (SAMPLE_SEASONS && SAMPLE_SEASONS.length ? SAMPLE_SEASONS : []);
 
+  // Helper library "already downloaded" detection (PLAN_local_playback.md Part B).
+  const [helperMatch, setHelperMatch] = React.useState({ episodeFiles: new Map(), moviePath: null });
+  React.useEffect(() => {
+    if (!helper.paired) { setHelperMatch({ episodeFiles: new Map(), moviePath: null }); return; }
+    let cancelled = false;
+    _loadHelperMatch(helper.client, url, s.title).then(m => { if (!cancelled) setHelperMatch(m); });
+    return () => { cancelled = true; };
+  }, [helper.paired, url, s.title]);
+
   return (
     <div style={{
       position: "absolute", inset: 0, background: v3.bg, color: v3.text,
@@ -1294,6 +1305,8 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
             {openSeasons[season.n] && season.episodes.map(ep => {
               const key = `${season.n}-${ep.n}`;
               const checked = !!sel[key];
+              const epKey = `S${String(season.n).padStart(2,"0")}E${String(ep.n).padStart(2,"0")}`;
+              const helperPath = ep.movie ? helperMatch.moviePath : helperMatch.episodeFiles.get(epKey);
               return (
                 <label key={key} onClick={(e) => {
                   e.preventDefault();
@@ -1334,18 +1347,24 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
                       })}
                     </div>
                   )}
-                  {ep.dl && (
+                  {(ep.dl || ep.dlByUser || helperPath) && (
                     <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 9, color: v3.active, letterSpacing: "0.08em" }}>
                       ✓
                     </span>
                   )}
-                  {isServerMode && ep.url && (
+                  {(ep.localPath || helperPath || (isServerMode && ep.url)) && (
                     <button
                       title="Watch now"
                       onClick={(e) => {
                         e.preventDefault(); e.stopPropagation();
-                        const _su = _sortSourcesByPref(ep.allUrls, ep.movie ? "movie" : (s.kind || "series"));
-                        setPlayItem({ title: s.title, ep: `S${String(season.n).padStart(2,"0")}E${String(ep.n).padStart(2,"0")}`, episode_url: _su && _su.length ? _su[0].url : ep.url, lang, all_urls: _su });
+                        if (ep.localPath) {
+                          setPlayItem({ title: s.title, ep: epKey, file_path: ep.localPath });
+                        } else if (helperPath) {
+                          setPlayItem({ title: s.title, ep: epKey, helper_path: helperPath });
+                        } else {
+                          const _su = _sortSourcesByPref(ep.allUrls, ep.movie ? "movie" : (s.kind || "series"));
+                          setPlayItem({ title: s.title, ep: epKey, episode_url: _su && _su.length ? _su[0].url : ep.url, lang, all_urls: _su });
+                        }
                       }}
                       style={{
                         background: "transparent", border: `1px solid ${v3.borderSoft}`,

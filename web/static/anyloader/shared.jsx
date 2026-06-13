@@ -295,6 +295,7 @@ function _parseEpisodeData(data, fallbackTitle) {
     langs: ep.languages || [],
     movie: !!ep.movie,
     allUrls: ep.all_urls || [],
+    localPath: ep.local_path || null,
   });
   if (Array.isArray(data.seasons)) {
     seasons = data.seasons.map(sea => ({
@@ -327,11 +328,54 @@ function _parseEpisodeData(data, fallbackTitle) {
       n: sn, year: data.movies[0]?.year || "", isMovie: true,
       episodes: data.movies.map((m, i) => _mapEp({
         episode: i + 1, season: sn, title: m.title || fallbackTitle || "Film",
-        url: m.url, local: m.local, all_urls: m.all_urls, movie: true,
+        url: m.url, local: m.local, local_path: m.local_path, all_urls: m.all_urls, movie: true,
       })),
     });
   }
   return { seasons, availLangs };
+}
+
+/* ------------------------------------------------------------------ */
+/* Helper library matching — finds already-downloaded episodes/movies in   */
+/* the paired Helper's library (see docs/HELPER_CONCEPT.md and             */
+/* docs/PLAN_local_playback.md Part B).                                     */
+function _normalizeTitle(t) {
+  return String(t || "").replace(/[\s.\-_]+/g, "").toLowerCase();
+}
+
+function _titlesMatch(a, b) {
+  if (!a || !b) return false;
+  return a.includes(b) || b.includes(a);
+}
+
+/** Resolve already-downloaded files for a series/movie in the paired
+ *  Helper's library. Returns { episodeFiles: Map<"SxxExx", path>, moviePath }. */
+async function _loadHelperMatch(client, seriesUrl, title) {
+  const empty = { episodeFiles: new Map(), moviePath: null };
+  try {
+    const browse = await client.browseLibrary();
+    const norm = _normalizeTitle(title);
+
+    const series = (browse.series || []).find(e =>
+      (seriesUrl && e.series_url === seriesUrl) || _titlesMatch(_normalizeTitle(e.name), norm)
+    );
+    if (series) {
+      const { files } = await client.listSeriesFiles(series.path);
+      const episodeFiles = new Map();
+      (files || []).forEach(f => {
+        const m = f.name.match(/[Ss](\d+)[Ee](\d+)/);
+        if (m) episodeFiles.set(`S${m[1].padStart(2, "0")}E${m[2].padStart(2, "0")}`, f.path);
+      });
+      return { episodeFiles, moviePath: null };
+    }
+
+    const movie = (browse.movies || []).find(e => _titlesMatch(_normalizeTitle(e.name), norm));
+    if (movie) return { episodeFiles: new Map(), moviePath: movie.path };
+
+    return empty;
+  } catch (_) {
+    return empty;
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -352,9 +396,9 @@ function V3VideoPlayer({ item, onClose }) {
   const videoRef = React.useRef(null);
   const hlsRef   = React.useRef(null);
   const label    = item.title + (item.ep && item.ep !== "—" ? " · " + item.ep : "");
-  const progressKey = item.file_path || item.episode_url || "";
+  const progressKey = item.file_path || (item.helper_path ? "helper:" + item.helper_path : item.episode_url) || "";
 
-  const [resolving, setResolving] = React.useState(!!item.episode_url && !item.file_path);
+  const [resolving, setResolving] = React.useState(!!item.episode_url && !item.file_path && !item.helper_path);
   const [resolveError, setResolveError] = React.useState(null);
 
   const [castOpen, setCastOpen]       = React.useState(false);
@@ -454,6 +498,23 @@ function V3VideoPlayer({ item, onClose }) {
         .then(r => r.json())
         .then(data => {
           const p = data.progress && data.progress[item.file_path];
+          const v = videoRef.current;
+          if (!v) return;
+          v.src = url;
+          if (p && p.percentage > 1 && p.percentage < 95) {
+            v.addEventListener("loadedmetadata", () => { v.currentTime = p.current_time; }, { once: true });
+          }
+          v.play().catch(() => {});
+        }).catch(() => {
+          const v = videoRef.current;
+          if (v) { v.src = url; v.play().catch(() => {}); }
+        });
+    } else if (item.helper_path) {
+      const url = window.helperClient.streamURL(item.helper_path);
+      fetch("/api/watch-progress")
+        .then(r => r.json())
+        .then(data => {
+          const p = data.progress && data.progress[progressKey];
           const v = videoRef.current;
           if (!v) return;
           v.src = url;

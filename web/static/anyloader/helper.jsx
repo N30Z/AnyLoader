@@ -81,6 +81,16 @@ class HelperClient {
     return `${this.baseUrl}/api/v1/library/cover?path=${encodeURIComponent(path)}&token=${encodeURIComponent(this.token)}`;
   }
 
+  async listSeriesFiles(path)  { return this._fetch(`/api/v1/library/files?path=${encodeURIComponent(path)}`); }
+
+  /** URL for a <video src> tag pointing at a video file under the Helper's
+   *  library — mirrors coverURL: the token travels via ?token= since
+   *  <video> requests can't set an Authorization header. */
+  streamURL(path) {
+    if (!path || !this.port || !this.token) return null;
+    return `${this.baseUrl}/api/v1/library/stream?path=${encodeURIComponent(path)}&token=${encodeURIComponent(this.token)}`;
+  }
+
   async enqueueDownload(payload) { return this._fetch("/api/v1/downloads", { method: "POST", body: JSON.stringify(payload) }); }
   async listDownloads()          { return this._fetch("/api/v1/downloads"); }
   async cancelDownload(id)       { return this._fetch(`/api/v1/downloads/${encodeURIComponent(id)}/cancel`, { method: "POST" }); }

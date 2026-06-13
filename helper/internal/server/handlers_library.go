@@ -165,3 +165,70 @@ func (s *Server) handleLibraryCover(w http.ResponseWriter, r *http.Request) {
 
 	http.ServeFile(w, r, abs)
 }
+
+// filesResponse mirrors GET /api/v1/library/files (HELPER_CONCEPT.md §5).
+type filesResponse struct {
+	Files []library.FileEntry `json:"files"`
+}
+
+// handleLibraryFiles implements GET /api/v1/library/files?path=<series-relative-path>
+// — lists the video files under a series folder so the SPA can match
+// episodes already present in the Helper's library (HELPER_CONCEPT.md §5).
+func (s *Server) handleLibraryFiles(w http.ResponseWriter, r *http.Request) {
+	root := s.cfg.LibraryPath()
+	if root == "" {
+		writeError(w, http.StatusNotFound, CodeNotFound, "library not configured")
+		return
+	}
+
+	rel := r.URL.Query().Get("path")
+	if rel == "" {
+		writeError(w, http.StatusBadRequest, CodeInvalidRequest, "path is required")
+		return
+	}
+
+	files, err := library.ListSeriesFiles(root, rel)
+	if err != nil {
+		if errors.Is(err, library.ErrPathTraversal) {
+			writeError(w, http.StatusBadRequest, CodeInvalidRequest, "invalid path")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, CodeInternalError, err.Error())
+		return
+	}
+
+	writeJSON(w, http.StatusOK, filesResponse{Files: files})
+}
+
+// handleLibraryStream implements GET /api/v1/library/stream?path=<file-relative-path>&token=...
+// — serves a video file from the library with Range support, for use as a
+// <video src> (HELPER_CONCEPT.md §5). path is relative to the library root
+// and resolved via library.SafeJoin, and restricted to known video
+// extensions so this endpoint can't be used to serve arbitrary files.
+func (s *Server) handleLibraryStream(w http.ResponseWriter, r *http.Request) {
+	root := s.cfg.LibraryPath()
+	if root == "" {
+		writeError(w, http.StatusNotFound, CodeNotFound, "library not configured")
+		return
+	}
+
+	rel := r.URL.Query().Get("path")
+	if rel == "" || !library.IsVideoFile(rel) {
+		writeError(w, http.StatusBadRequest, CodeInvalidRequest, "path must reference a video file")
+		return
+	}
+
+	abs, err := library.SafeJoin(root, rel)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, CodeInvalidRequest, "invalid path")
+		return
+	}
+
+	info, err := os.Stat(abs)
+	if err != nil || info.IsDir() {
+		writeError(w, http.StatusNotFound, CodeNotFound, "file not found")
+		return
+	}
+
+	http.ServeFile(w, r, abs)
+}

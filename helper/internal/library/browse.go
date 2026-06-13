@@ -19,6 +19,11 @@ var videoExtensions = map[string]bool{
 	".m4v":  true,
 }
 
+// IsVideoFile reports whether path has a known video file extension.
+func IsVideoFile(path string) bool {
+	return videoExtensions[strings.ToLower(filepath.Ext(path))]
+}
+
 // SeriesEntry describes one series folder under "<root>/Series/".
 type SeriesEntry struct {
 	Name       string `json:"name"`
@@ -157,6 +162,68 @@ func BrowseMovies(root string) ([]MovieEntry, error) {
 	}
 
 	sort.Slice(result, func(i, j int) bool { return result[i].Name < result[j].Name })
+	return result, nil
+}
+
+// FileEntry describes one video file found under a series folder.
+type FileEntry struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+	Size int64  `json:"size"`
+}
+
+// ListSeriesFiles recursively walks "<root>/<relPath>" and returns every
+// video file found, with Path relative to root (filepath.ToSlash). relPath
+// is resolved via SafeJoin so it cannot escape root.
+func ListSeriesFiles(root, relPath string) ([]FileEntry, error) {
+	dir, err := SafeJoin(root, relPath)
+	if err != nil {
+		return nil, err
+	}
+
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	absRoot = filepath.Clean(absRoot)
+
+	result := []FileEntry{}
+	err = filepath.WalkDir(dir, func(p string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			if os.IsNotExist(walkErr) {
+				return nil
+			}
+			return walkErr
+		}
+		if d.IsDir() {
+			return nil
+		}
+		if !videoExtensions[strings.ToLower(filepath.Ext(p))] {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return nil
+		}
+		rel, err := filepath.Rel(absRoot, p)
+		if err != nil {
+			return nil
+		}
+		result = append(result, FileEntry{
+			Name: d.Name(),
+			Path: filepath.ToSlash(rel),
+			Size: info.Size(),
+		})
+		return nil
+	})
+	if err != nil {
+		if os.IsNotExist(err) {
+			return []FileEntry{}, nil
+		}
+		return nil, err
+	}
+
+	sort.Slice(result, func(i, j int) bool { return result[i].Path < result[j].Path })
 	return result, nil
 }
 

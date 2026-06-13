@@ -184,6 +184,19 @@ Liefert vorhandene Einträge (für "schon vorhanden?"-Check), Shape analog zu An
 ```
 Liest `series.json`-Sidecars wie AnyLoaders File-Browser.
 
+### `GET /api/v1/library/cover?path=...&token=...` (Auth, `?token=` als Fallback für `<img src>`)
+Liefert eine `cover.jpg`/`poster`-Datei, referenziert über `cover` aus `SeriesEntry`/`MovieEntry`. `path` ist relativ zur Library-Root, wird via `SafeJoin` aufgelöst und auf bekannte Bild-Endungen beschränkt (kann also nicht zum Ausliefern beliebiger Library-Dateien missbraucht werden). `<img>`-Requests können keinen `Authorization`-Header setzen, daher trägt das Token hier `?token=`.
+
+### `GET /api/v1/library/files?path=<series-relative-path>` (Auth)
+Listet die Video-Dateien unter einem Serien-Ordner aus `library/browse` (rekursiv, gefiltert auf bekannte Video-Endungen), damit die SPA bereits heruntergeladene Episoden erkennen kann (siehe `docs/PLAN_local_playback.md`):
+```json
+{ "files": [{ "name": "S01E01.mp4", "path": "Series/Frieren/Season 01/S01E01.mp4", "size": 350000000 }] }
+```
+`path` ist relativ zur Library-Root und wird via `SafeJoin` aufgelöst; `400 invalid_request` bei fehlendem/ungültigem `path`.
+
+### `GET /api/v1/library/stream?path=<file-relative-path>&token=...` (Auth, `?token=` als Fallback für `<video src>`)
+Liefert eine Video-Datei aus der Library für In-App-Wiedergabe (`<video src>`). `path` ist relativ zur Library-Root, wird via `SafeJoin` aufgelöst und auf bekannte Video-Endungen beschränkt (analog `/library/cover`, aber für Videos). Genau wie `/library/cover` trägt das Token hier `?token=`, da `<video>` keinen `Authorization`-Header setzen kann. Implementiert via `http.ServeFile`/`http.ServeContent`, die Range-Requests nativ unterstützen — Seeking funktioniert wie bei AnyLoaders `/api/files/stream`.
+
 ### `POST /api/v1/downloads` (Auth) — Enqueue
 Request:
 ```json
@@ -297,6 +310,8 @@ Re-Probe alle 30s solange Helper-relevante UI sichtbar ist (Pattern wie `_startQ
 8. Orphan-Cleanup beim Start (analog `cleanup_orphaned_temp_files`): nur `.part`/`.part.json` ohne zugehörige Queue-Entry UND älter als z.B. 7 Tage werden gelöscht (Resume nach langer Downtime bleibt möglich).
 
 **Duplicate-Detection:** `GET /api/v1/library/browse?type=series` liefert vorhandene Ordner/Episoden → SPA kann vor Anzeige des Download-Buttons "Bereits in Library"-Badge zeigen.
+
+**Lokale Wiedergabe bereits vorhandener Dateien (siehe `docs/PLAN_local_playback.md`):** Beim Öffnen eines Eintrags in der Library matcht die SPA die Serie/den Film gegen `library/browse` (`series_url`-Match, sonst normalisierter Titel-Vergleich), holt für Serien-Treffer per `GET /api/v1/library/files?path=...` die vorhandenen Episodendateien und mappt sie via `S\d+E\d+`-Regex auf `S{2}E{2}`-Keys. Episoden/Filme mit Treffer zeigen das "ON DISK"-Badge und ein Play-Icon, das `GET /api/v1/library/stream?path=...&token=...` statt `/api/stream-play` als `<video src>` nutzt — dieselbe Logik wie für Dateien im eigenen `download_dir` (`/api/files/stream`), nur über den Helper.
 
 ---
 
