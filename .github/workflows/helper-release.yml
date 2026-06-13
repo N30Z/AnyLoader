@@ -86,6 +86,7 @@ jobs:
           cache-dependency-path: helper/go.sum
       - name: Build amd64 + arm64
         env:
+          CGO_ENABLED: "1"
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           mkdir -p dist
