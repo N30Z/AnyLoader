@@ -50,6 +50,15 @@ func (c *ConfigStore) SetPort(port int) error {
 	return c.cfg.Save()
 }
 
+// UpdateSourceOrigin returns the origin of the most recent successful
+// pairing, used as the source for Helper self-updates (HELPER_CONCEPT.md §9).
+// Returns "" if the Helper has never been paired.
+func (c *ConfigStore) UpdateSourceOrigin() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.cfg.UpdateSourceOrigin
+}
+
 // SetUpdateSourceOrigin records the origin of the most recent successful
 // pairing as the source for Helper self-updates (HELPER_CONCEPT.md §9).
 func (c *ConfigStore) SetUpdateSourceOrigin(origin string) error {

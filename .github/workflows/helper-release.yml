@@ -1,0 +1,143 @@
+name: Helper Release
+
+# Builds, signs, and publishes AnyLoader Helper releases (docs/HELPER_CONCEPT.md
+# §9, §13). Separate from the Python app's CI — only touches helper/.
+#
+# Produces per-platform zip archives of the bare Helper binary (the signed
+# Inno Setup / .pkg installers from §13 are a separate, not-yet-implemented
+# packaging step) plus a signed manifest.json for GET /api/helper/manifest.
+# An AnyLoader admin downloads the release assets and places them under
+# data/helper_releases/<platform-arch>/... alongside the manifest.
+
+on:
+  push:
+    tags:
+      - "helper-v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (semver, e.g. 0.4.0)"
+        required: true
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    working-directory: helper
+
+env:
+  GO_VERSION: "1.22"
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - id: version
+        run: |
+          if [ -n "${{ inputs.version }}" ]; then
+            echo "version=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=${GITHUB_REF_NAME#helper-v}" >> "$GITHUB_OUTPUT"
+          fi
+
+  build-windows:
+    needs: version
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: helper/go.sum
+      - name: Build
+        env:
+          GOOS: windows
+          GOARCH: ${{ matrix.arch }}
+          CGO_ENABLED: "0"
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          mkdir -p dist
+          go build -ldflags "-s -w -H=windowsgui -X main.Version=$VERSION" \
+            -o dist/AnyLoaderHelper.exe ./cmd/anyloader-helper
+      - name: Zip
+        run: |
+          cd dist && zip "AnyLoaderHelper-${{ needs.version.outputs.version }}-windows-${{ matrix.arch }}.zip" AnyLoaderHelper.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-${{ matrix.arch }}
+          path: helper/dist/AnyLoaderHelper-*-windows-${{ matrix.arch }}.zip
+
+  build-darwin:
+    needs: version
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: helper/go.sum
+      - name: Build amd64 + arm64
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          mkdir -p dist
+          GOOS=darwin GOARCH=amd64 go build -ldflags "-s -w -X main.Version=$VERSION" \
+            -o dist/AnyLoaderHelper-amd64 ./cmd/anyloader-helper
+          GOOS=darwin GOARCH=arm64 go build -ldflags "-s -w -X main.Version=$VERSION" \
+            -o dist/AnyLoaderHelper-arm64 ./cmd/anyloader-helper
+      - name: Combine into universal binary
+        run: |
+          lipo -create -output dist/AnyLoaderHelper dist/AnyLoaderHelper-amd64 dist/AnyLoaderHelper-arm64
+          rm dist/AnyLoaderHelper-amd64 dist/AnyLoaderHelper-arm64
+      - name: Zip
+        run: |
+          cd dist && zip "AnyLoaderHelper-${{ needs.version.outputs.version }}-darwin-universal.zip" AnyLoaderHelper
+      - uses: actions/upload-artifact@v4
+        with:
+          name: darwin-universal
+          path: helper/dist/AnyLoaderHelper-*-darwin-universal.zip
+
+  sign-and-release:
+    needs: [version, build-windows, build-darwin]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: helper/go.sum
+      - uses: actions/download-artifact@v4
+        with:
+          path: helper/dist
+          merge-multiple: true
+      - name: Sign manifest
+        env:
+          HELPER_MANIFEST_SIGNING_KEY: ${{ secrets.HELPER_MANIFEST_SIGNING_KEY }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          go run ./cmd/sign-manifest \
+            -version "$VERSION" \
+            -api-version 1 \
+            -min-api-version 1 \
+            -out dist/manifest.json \
+            -asset windows-amd64="dist/AnyLoaderHelper-$VERSION-windows-amd64.zip" \
+            -asset windows-arm64="dist/AnyLoaderHelper-$VERSION-windows-arm64.zip" \
+            -asset darwin-universal="dist/AnyLoaderHelper-$VERSION-darwin-universal.zip"
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          gh release create "helper-v$VERSION" \
+            --title "AnyLoader Helper v$VERSION" \
+            --notes "AnyLoader Helper v$VERSION. See docs/HELPER_CONCEPT.md for installation/update details." \
+            dist/AnyLoaderHelper-$VERSION-windows-amd64.zip \
+            dist/AnyLoaderHelper-$VERSION-windows-arm64.zip \
+            dist/AnyLoaderHelper-$VERSION-darwin-universal.zip \
+            dist/manifest.json

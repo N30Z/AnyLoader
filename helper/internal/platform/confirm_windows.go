@@ -24,3 +24,22 @@ func ConfirmDialog(ctx context.Context, title, message string) (bool, error) {
 		return ok, nil
 	}
 }
+
+// InfoDialog shows a native OK-only message box (used for "Check for
+// updates…" results). It returns once the user dismisses the dialog, or
+// ctx.Err() if ctx is done first — the dialog itself is left open in that
+// case, as dialog.MsgBuilder has no programmatic dismiss.
+func InfoDialog(ctx context.Context, title, message string) error {
+	doneCh := make(chan struct{})
+	go func() {
+		dialog.Message("%s", message).Title(title).Info()
+		close(doneCh)
+	}()
+
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-doneCh:
+		return nil
+	}
+}

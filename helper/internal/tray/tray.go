@@ -35,6 +35,12 @@ type Options struct {
 	Config    *server.ConfigStore
 	Tokens    *auth.TokenStore
 	Logger    *slog.Logger
+
+	// CheckForUpdates, if set, backs the "Check for updates…" menu item
+	// (HELPER_CONCEPT.md §4/§9: "Ticker 6h + 'Jetzt prüfen'"). It should
+	// perform an immediate update check (and, if found, apply it) and
+	// return once done or ctx expires.
+	CheckForUpdates func(ctx context.Context) error
 }
 
 // Tray owns the systray menu and its dynamic state.
@@ -113,8 +119,10 @@ func (t *Tray) onReady() {
 	systray.AddSeparator()
 
 	t.logsItem = systray.AddMenuItem("Open logs/config folder", "")
-	t.updatesItem = systray.AddMenuItem("Check for updates…", "Not yet available")
-	t.updatesItem.Disable()
+	t.updatesItem = systray.AddMenuItem("Check for updates…", "Check for a newer AnyLoader Helper version")
+	if t.opts.CheckForUpdates == nil {
+		t.updatesItem.Disable()
+	}
 
 	systray.AddSeparator()
 
@@ -129,6 +137,7 @@ func (t *Tray) onReady() {
 	go t.watchChangeFolder()
 	go t.watchAutostart()
 	go t.watchLogs()
+	go t.watchUpdates()
 	go t.watchQuit()
 	go t.refreshLoop()
 }
@@ -244,6 +253,34 @@ func (t *Tray) watchLogs() {
 		}
 		if err := platform.OpenFolder(t.opts.ConfigDir); err != nil {
 			t.opts.Logger.Warn("open config folder", "error", err)
+		}
+	}
+}
+
+// checkForUpdatesTimeout bounds a manual "Check for updates…" click — covers
+// the manifest fetch plus, if a newer version is found, the full
+// download+swap+restart+health-check cycle (HELPER_CONCEPT.md §9).
+const checkForUpdatesTimeout = 90 * time.Second
+
+func (t *Tray) watchUpdates() {
+	for range t.updatesItem.ClickedCh {
+		t.updatesItem.Disable()
+		t.updatesItem.SetTitle("Checking for updates…")
+
+		ctx, cancel := context.WithTimeout(context.Background(), checkForUpdatesTimeout)
+		err := t.opts.CheckForUpdates(ctx)
+		cancel()
+
+		t.updatesItem.SetTitle("Check for updates…")
+		t.updatesItem.Enable()
+
+		title := "AnyLoader Helper - Update Check"
+		message := "You're running the latest version."
+		if err != nil {
+			message = fmt.Sprintf("Update check failed:\n\n%s", err)
+		}
+		if err := platform.InfoDialog(context.Background(), title, message); err != nil {
+			t.opts.Logger.Warn("show update check result", "error", err)
 		}
 	}
 }

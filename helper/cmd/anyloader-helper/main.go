@@ -25,11 +25,15 @@ import (
 	"github.com/N30Z/AnyLoader/helper/internal/platform"
 	"github.com/N30Z/AnyLoader/helper/internal/server"
 	"github.com/N30Z/AnyLoader/helper/internal/tray"
+	"github.com/N30Z/AnyLoader/helper/internal/updater"
 )
 
 // Version is the AnyLoader Helper release version, reported via
-// GET /api/v1/info (HELPER_CONCEPT.md §5).
-const Version = "0.1.0"
+// GET /api/v1/info (HELPER_CONCEPT.md §5) and compared against
+// internal/updater manifests. A var (not const) so .github/workflows/helper-release.yml
+// can set it via -ldflags "-X main.Version=<tag>" at build time; defaults to
+// "0.0.0-dev" for local/dev builds so IsNewer always sees a real release as newer.
+var Version = "0.0.0-dev"
 
 // portFallbackRange is the number of alternate ports tried after the
 // preferred one (HELPER_CONCEPT.md §6: 53212-53215, i.e. DefaultPort + 1..4).
@@ -39,6 +43,7 @@ func main() {
 	background := flag.Bool("background", false, "run without an interactive pairing approver")
 	debug := flag.Bool("debug", false, "enable debug logging")
 	port := flag.Int("port", 0, "override the configured listen port")
+	postUpdateCheck := flag.Bool("post-update-check", false, "internal flag set when relaunched after a self-update")
 	flag.Parse()
 
 	level := slog.LevelInfo
@@ -48,13 +53,13 @@ func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
 	slog.SetDefault(logger)
 
-	if err := run(*background, *port, logger); err != nil {
+	if err := run(*background, *port, *postUpdateCheck, logger); err != nil {
 		logger.Error("fatal", "error", err)
 		os.Exit(1)
 	}
 }
 
-func run(background bool, portOverride int, logger *slog.Logger) error {
+func run(background bool, portOverride int, postUpdateCheck bool, logger *slog.Logger) error {
 	release, acquired := platform.AcquireSingleInstanceLock()
 	if !acquired {
 		return errors.New("another instance of AnyLoader Helper is already running")
@@ -96,6 +101,25 @@ func run(background bool, portOverride int, logger *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	// manualUpdateCh lets the tray's "Check for updates…" item trigger an
+	// immediate check (HELPER_CONCEPT.md §9: "Ticker 6h + 'Jetzt prüfen'");
+	// runUpdateLoop below owns the receive side.
+	manualUpdateCh := make(chan chan error)
+	checkForUpdates := func(ctx context.Context) error {
+		respCh := make(chan error, 1)
+		select {
+		case manualUpdateCh <- respCh:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		select {
+		case err := <-respCh:
+			return err
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+
 	// --background has no tray to show the pairing Allow/Deny popup, so
 	// pairing requests are rejected outright rather than blocking for the
 	// full 60s pairing timeout.
@@ -103,13 +127,14 @@ func run(background bool, portOverride int, logger *slog.Logger) error {
 	var trayInstance *tray.Tray
 	if !background {
 		trayInstance = tray.New(tray.Options{
-			Version:   Version,
-			Platform:  runtime.GOOS,
-			Port:      cfg.Port,
-			ConfigDir: configDir,
-			Config:    cfgStore,
-			Tokens:    tokens,
-			Logger:    logger,
+			Version:         Version,
+			Platform:        runtime.GOOS,
+			Port:            cfg.Port,
+			ConfigDir:       configDir,
+			Config:          cfgStore,
+			Tokens:          tokens,
+			Logger:          logger,
+			CheckForUpdates: checkForUpdates,
 		})
 		approver = trayInstance.Approver()
 	}
@@ -156,6 +181,25 @@ func run(background bool, portOverride int, logger *slog.Logger) error {
 
 	logger.Info("AnyLoader Helper listening", "addr", listener.Addr().String(), "version", Version)
 
+	upd := updater.New(Version, runtime.GOOS, logger)
+	hooksFn := func() updater.RestartHooks {
+		exePath, err := os.Executable()
+		if err != nil {
+			exePath = os.Args[0]
+		}
+		return updater.RestartHooks{
+			ExePath: exePath,
+			Args:    filterArgs(os.Args[1:]),
+			Addr:    listener.Addr().String(),
+			Shutdown: func(shutdownCtx context.Context) error {
+				err := httpServer.Shutdown(shutdownCtx)
+				release()
+				return err
+			},
+		}
+	}
+	go runUpdateLoop(ctx, upd, cfgStore, postUpdateCheck, manualUpdateCh, hooksFn, logger)
+
 	if trayInstance != nil {
 		trayInstance.Run(ctx, stop)
 	} else {
@@ -192,4 +236,77 @@ type autoRejectApprover struct{}
 
 func (autoRejectApprover) RequestApproval(_ context.Context, _ auth.PairingRequest) (bool, error) {
 	return false, nil
+}
+
+// runUpdateLoop checks ConfigStore.UpdateSourceOrigin for newer Helper
+// releases shortly after startup and every updater.CheckInterval thereafter,
+// plus on demand via manualCh (the tray's "Check for updates…" item),
+// (HELPER_CONCEPT.md §9). If an update is applied, the replacement process
+// takes over the listener and single-instance lock (via hooksFn's Shutdown)
+// and this process exits immediately.
+func runUpdateLoop(ctx context.Context, upd *updater.Updater, cfgStore *server.ConfigStore, postUpdateCheck bool, manualCh <-chan chan error, hooksFn func() updater.RestartHooks, logger *slog.Logger) {
+	check := func() error {
+		origin := cfgStore.UpdateSourceOrigin()
+		if origin == "" {
+			return nil
+		}
+
+		m, err := upd.Check(ctx, origin)
+		if err != nil {
+			return err
+		}
+		if m == nil {
+			return nil
+		}
+
+		logger.Info("update available", "version", m.Version())
+		restarted, err := upd.Apply(ctx, origin, m, hooksFn())
+		if restarted {
+			if err != nil {
+				logger.Error("update rollback", "error", err)
+			} else {
+				logger.Info("update applied, restarting", "version", m.Version())
+			}
+			os.Exit(0)
+		}
+		return err
+	}
+
+	// A process relaunched after a self-update has nothing new to find yet,
+	// so its first check waits a full cycle rather than ~30s.
+	initialDelay := 30 * time.Second
+	if postUpdateCheck {
+		initialDelay = updater.CheckInterval
+	}
+
+	timer := time.NewTimer(initialDelay)
+	defer timer.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+			if err := check(); err != nil {
+				logger.Warn("update check failed", "error", err)
+			}
+			timer.Reset(updater.CheckInterval)
+		case respCh := <-manualCh:
+			respCh <- check()
+		}
+	}
+}
+
+// filterArgs strips --post-update-check/-post-update-check from args so
+// Updater.Apply can append a single canonical copy for the relaunched
+// process.
+func filterArgs(args []string) []string {
+	out := make([]string, 0, len(args))
+	for _, a := range args {
+		if a == "--post-update-check" || a == "-post-update-check" {
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
 }

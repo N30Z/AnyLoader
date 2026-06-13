@@ -355,13 +355,15 @@ Der Helper löst Asset-`path`-Werte relativ zu `<paired-origin>/api/helper/relea
 ```
 helper/
 ├── go.mod / go.sum
-├── cmd/anyloader-helper/main.go
+├── cmd/
+│   ├── anyloader-helper/main.go
+│   └── sign-manifest/main.go  (CI tool: builds + signs manifest.json from release assets)
 ├── internal/
 │   ├── server/   (router.go, middleware.go, handlers_info.go, handlers_pair.go, handlers_library.go, handlers_downloads.go, ws.go)
 │   ├── auth/      (pairing.go, tokens.go, *_test.go)
 │   ├── library/   (config.go, sanitize.go, paths.go, browse.go, *_test.go)
 │   ├── downloads/  (queue.go, worker.go, chunked.go, resume.go, events.go, *_test.go)
-│   ├── updater/    (updater.go, manifest.go, swap_windows.go, swap_darwin.go, pubkey.go, *_test.go)
+│   ├── updater/    (updater.go, manifest.go, swap.go, version.go, pubkey.go, *_test.go)
 │   ├── tray/       (tray.go, menu_windows.go, menu_darwin.go)
 │   ├── config/     (config.go)
 │   └── platform/   (autostart_windows.go, autostart_darwin.go, openfolder_windows.go, openfolder_darwin.go, singleinstance_*.go)
@@ -370,6 +372,8 @@ helper/
 ├── packaging/windows/inno-setup.iss , packaging/macos/Info.plist + launchagent-template.plist
 └── docs/API.md
 ```
+
+`internal/updater/swap.go` has no `windows`/`darwin` build tags — renaming the running executable aside (`<path>.old`) before writing the replacement works identically on both platforms, so a single implementation covers both (the swap-sequence description in step 3 below is the same on Windows and macOS for this reason).
 
 OS-spezifische Dateien per Go-Build-Tags (`//go:build windows` / `//go:build darwin`) getrennt. Release-Build/-Signierung läuft als eigener Workflow unter `.github/workflows/helper-release.yml` (separat vom Python-Repo-CI, triggert nur auf Tags/Pfade unter `helper/`).
 
