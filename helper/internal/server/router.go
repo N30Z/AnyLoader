@@ -83,6 +83,7 @@ func New(opts Options) http.Handler {
 			r.Post("/library", s.handleSetLibrary)
 			r.Post("/library/pick", s.handlePickLibrary)
 			r.Get("/library/browse", s.handleBrowseLibrary)
+			r.Get("/library/cover", s.handleLibraryCover)
 		})
 
 		r.Group(func(r chi.Router) {

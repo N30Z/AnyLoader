@@ -31,9 +31,9 @@ func Default() *Config {
 }
 
 // Dir returns the Helper's per-user config directory, creating it if
-// necessary: "%LOCALAPPDATA%\AnyLoaderHelper" on Windows,
+// necessary: "%AppData%\AnyLoaderHelper" (Roaming) on Windows,
 // "~/Library/Application Support/AnyLoaderHelper" on macOS, and the XDG
-// config dir on Linux.
+// config dir on Linux. This is also where helper.log lives.
 func Dir() (string, error) {
 	base, err := os.UserConfigDir()
 	if err != nil {

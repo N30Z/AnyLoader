@@ -64,6 +64,8 @@ func (q *Queue) process(ctx context.Context, id string) {
 		}
 		if err := q.downloadCandidate(itemCtx, item, cand, item.DestPath); err != nil {
 			lastErr = err
+			q.logger.Warn("download candidate failed",
+				"id", item.ID, "title", item.Title, "url", cand.URL, "error", err)
 			continue
 		}
 
@@ -71,6 +73,7 @@ func (q *Queue) process(ctx context.Context, id string) {
 		item.setStatus(StatusCompleted)
 		q.finalizeMetadata(ctx, item)
 		q.publishStatus(item)
+		q.logger.Info("download completed", "id", item.ID, "title", item.Title, "path", item.RelPath)
 		return
 	}
 
@@ -85,6 +88,7 @@ func (q *Queue) process(ctx context.Context, id string) {
 	}
 	item.setError(lastErr.Error())
 	q.publishStatus(item)
+	q.logger.Error("download failed", "id", item.ID, "title", item.Title, "error", lastErr)
 }
 
 // finalizeMetadata writes series.json and/or cover.jpg next to a completed

@@ -71,7 +71,15 @@ class HelperClient {
   async getLibrary()           { return this._fetch("/api/v1/library"); }
   async setLibrary(path)       { return this._fetch("/api/v1/library", { method: "POST", body: JSON.stringify({ path }) }); }
   async pickLibraryFolder()    { return this._fetch("/api/v1/library/pick", { method: "POST" }); }
-  async browseLibrary(type)    { return this._fetch(`/api/v1/library/browse?type=${encodeURIComponent(type)}`); }
+  async browseLibrary(type)    { return this._fetch(`/api/v1/library/browse${type ? `?type=${encodeURIComponent(type)}` : ""}`); }
+
+  /** URL for an <img> tag pointing at a cover.jpg referenced by SeriesEntry/
+   *  MovieEntry.cover — <img> requests can't set an Authorization header, so
+   *  the token travels via the ?token= fallback (HELPER_CONCEPT.md §5). */
+  coverURL(path) {
+    if (!path || !this.port || !this.token) return null;
+    return `${this.baseUrl}/api/v1/library/cover?path=${encodeURIComponent(path)}&token=${encodeURIComponent(this.token)}`;
+  }
 
   async enqueueDownload(payload) { return this._fetch("/api/v1/downloads", { method: "POST", body: JSON.stringify(payload) }); }
   async listDownloads()          { return this._fetch("/api/v1/downloads"); }

@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -63,19 +64,25 @@ type Queue struct {
 	libraryRoot func() string
 	bus         *EventBus
 	client      *http.Client
+	logger      *slog.Logger
 
 	jobs chan string
 }
 
 // NewQueue constructs a Queue. libraryRoot is called on every Enqueue/process
 // to resolve the current library root (it may change at runtime via
-// POST /api/v1/library).
-func NewQueue(libraryRoot func() string, bus *EventBus) *Queue {
+// POST /api/v1/library). logger is used to record download failures
+// (including ffmpeg errors); if nil, slog.Default() is used.
+func NewQueue(libraryRoot func() string, bus *EventBus, logger *slog.Logger) *Queue {
+	if logger == nil {
+		logger = slog.Default()
+	}
 	return &Queue{
 		items:       make(map[string]*Item),
 		libraryRoot: libraryRoot,
 		bus:         bus,
 		client:      &http.Client{},
+		logger:      logger,
 		jobs:        make(chan string, 64),
 	}
 }

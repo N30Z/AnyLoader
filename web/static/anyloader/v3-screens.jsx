@@ -21,7 +21,7 @@ function V3Nav({ active = "home", query = "", onNavigate = () => {}, onSearch = 
 
   const navItems = [
     { l: "Home",          k: "home" },
-    ...(!isServerMode ? [{ l: "Library", k: "files" }] : []),
+    { l: "Library",       k: "files" },
     { l: "Subscriptions", k: "subs" },
   ];
 

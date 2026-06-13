@@ -104,6 +104,15 @@ function QueueRow({ item, onCancel, onRestart, onPlay, onFetchFile }) {
               {item.ep}
             </span>
           )}
+          {item.helper && (
+            <span style={{
+              fontFamily: "'Geist Mono', monospace", fontSize: 9, color: v3.active,
+              border: `1px solid ${v3.active}60`, borderRadius: 4, padding: "1px 5px",
+              letterSpacing: "0.04em", textTransform: "uppercase",
+            }}>
+              Helper
+            </span>
+          )}
           <div style={{ flex: 1 }} />
           <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10.5, color: statusColor, letterSpacing: "0.02em" }}>
             {statusLabel}
@@ -126,11 +135,11 @@ function QueueRow({ item, onCancel, onRestart, onPlay, onFetchFile }) {
                   <Icon name="download" size={12} />
                 </button>
               ))
-            : (
+            : (!item.helper && (
                 <button onClick={onRestart} title="Restart" style={iconBtn()}>
                   <Icon name="download" size={12} />
                 </button>
-              )
+              ))
         )}
         <button onClick={onCancel} title={isDone ? "Remove" : "Cancel"} style={iconBtn()}>
           <Icon name="close" size={12} />
@@ -190,8 +199,13 @@ function V3QueueModal({ onClose = () => {}, items = null }) {
 
   // local action helpers — also call API hooks if exposed
   const cancelOne = (id) => {
+    const item = queue.find(q => q.id === id);
     setQueue(qs => qs.filter(q => q.id !== id));
-    if (window.liveActions?.cancelDownload) window.liveActions.cancelDownload(id);
+    if (item?.helper) {
+      window.helperClient?.cancelDownload(item.helperId).catch(() => {});
+    } else if (window.liveActions?.cancelDownload) {
+      window.liveActions.cancelDownload(id);
+    }
   };
   const restartOne = (id) => {
     setQueue(qs => qs.map(q => q.id === id ? { ...q, status: "queued", pct: 0 } : q));
@@ -647,7 +661,11 @@ function V3MobileQueueSheet({ onClose = () => {}, items = null }) {
               key={q.id} item={q}
               onCancel={() => {
                 setQueue(qs => qs.filter(x => x.id !== q.id));
-                if (window.liveActions?.cancelDownload) window.liveActions.cancelDownload(q.id);
+                if (q.helper) {
+                  window.helperClient?.cancelDownload(q.helperId).catch(() => {});
+                } else if (window.liveActions?.cancelDownload) {
+                  window.liveActions.cancelDownload(q.id);
+                }
               }}
               onRestart={() => setQueue(qs => qs.map(x => x.id === q.id ? { ...x, status: "queued", pct: 0 } : x))}
               onPlay={q.file_path ? () => setPlaying(q) : null}

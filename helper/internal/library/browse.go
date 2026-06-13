@@ -28,6 +28,7 @@ type SeriesEntry struct {
 	Modified   string `json:"modified"`
 	SeriesURL  string `json:"series_url,omitempty"`
 	Site       string `json:"site,omitempty"`
+	Cover      string `json:"cover,omitempty"`
 }
 
 // MovieEntry describes one movie file under "<root>/Movies/".
@@ -36,6 +37,7 @@ type MovieEntry struct {
 	Path     string `json:"path"`
 	Size     int64  `json:"size"`
 	Modified string `json:"modified"`
+	Cover    string `json:"cover,omitempty"`
 }
 
 // seriesMeta mirrors the series.json sidecar written by
@@ -102,6 +104,10 @@ func BrowseSeries(root string) ([]SeriesEntry, error) {
 			se.Site = meta.Site
 		}
 
+		if _, err := os.Stat(filepath.Join(seriesPath, "cover.jpg")); err == nil {
+			se.Cover = filepath.ToSlash(filepath.Join("Series", entry.Name(), "cover.jpg"))
+		}
+
 		result = append(result, se)
 	}
 
@@ -137,12 +143,17 @@ func BrowseMovies(root string) ([]MovieEntry, error) {
 		if err != nil {
 			continue
 		}
-		result = append(result, MovieEntry{
-			Name:     strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name())),
+		stem := strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name()))
+		me := MovieEntry{
+			Name:     stem,
 			Path:     filepath.ToSlash(filepath.Join("Movies", entry.Name())),
 			Size:     info.Size(),
 			Modified: info.ModTime().UTC().Format(time.RFC3339),
-		})
+		}
+		if _, err := os.Stat(filepath.Join(dir, stem+".jpg")); err == nil {
+			me.Cover = filepath.ToSlash(filepath.Join("Movies", stem+".jpg"))
+		}
+		result = append(result, me)
 	}
 
 	sort.Slice(result, func(i, j int) bool { return result[i].Name < result[j].Name })

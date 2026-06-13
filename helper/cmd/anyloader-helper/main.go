@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -22,6 +23,7 @@ import (
 	"github.com/N30Z/AnyLoader/helper/internal/auth"
 	"github.com/N30Z/AnyLoader/helper/internal/config"
 	"github.com/N30Z/AnyLoader/helper/internal/downloads"
+	"github.com/N30Z/AnyLoader/helper/internal/logging"
 	"github.com/N30Z/AnyLoader/helper/internal/platform"
 	"github.com/N30Z/AnyLoader/helper/internal/server"
 	"github.com/N30Z/AnyLoader/helper/internal/tray"
@@ -50,7 +52,22 @@ func main() {
 	if *debug {
 		level = slog.LevelDebug
 	}
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
+
+	// The Windows release build is "-H=windowsgui" and has no console for
+	// stderr to go to, so also persist logs to a size-capped helper.log
+	// (HELPER_CONCEPT.md) — this is the only way to diagnose issues like
+	// ffmpeg failures on that platform.
+	out := io.Writer(os.Stderr)
+	if dir, err := config.Dir(); err == nil {
+		if fw, err := logging.NewFileWriter(dir, logging.DefaultMaxBytes); err == nil {
+			// fw must come first: on a -H=windowsgui build os.Stderr has no
+			// backing console and Write returns an error, which would make
+			// io.MultiWriter bail out before reaching fw if stderr were first.
+			out = io.MultiWriter(fw, os.Stderr)
+			defer fw.Close()
+		}
+	}
+	logger := slog.New(slog.NewTextHandler(out, &slog.HandlerOptions{Level: level}))
 	slog.SetDefault(logger)
 
 	if err := run(*background, *port, *postUpdateCheck, logger); err != nil {
@@ -120,6 +137,10 @@ func run(background bool, portOverride int, postUpdateCheck bool, logger *slog.L
 		}
 	}
 
+	bus := downloads.NewEventBus()
+	queue := downloads.NewQueue(cfgStore.LibraryPath, bus, logger)
+	queue.Start(ctx, 2)
+
 	// --background has no tray to show the pairing Allow/Deny popup, so
 	// pairing requests are rejected outright rather than blocking for the
 	// full 60s pairing timeout.
@@ -133,16 +154,13 @@ func run(background bool, portOverride int, postUpdateCheck bool, logger *slog.L
 			ConfigDir:       configDir,
 			Config:          cfgStore,
 			Tokens:          tokens,
+			Downloads:       queue,
 			Logger:          logger,
 			CheckForUpdates: checkForUpdates,
 		})
 		approver = trayInstance.Approver()
 	}
 	pairing := auth.NewManager(tokens, approver)
-
-	bus := downloads.NewEventBus()
-	queue := downloads.NewQueue(cfgStore.LibraryPath, bus)
-	queue.Start(ctx, 2)
 
 	capabilities := []string{"downloads", "library"}
 	if _, err := exec.LookPath("ffmpeg"); err == nil {

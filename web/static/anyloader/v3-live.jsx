@@ -649,12 +649,81 @@ function _startQueuePoll(setItems) {
   return () => { cancelled = true; clearInterval(id); };
 }
 
+/* ── Helper queue (downloads sent to the paired AnyLoader Helper) ────── */
+
+function _formatHelperSpeed(bps) {
+  if (!bps) return "—";
+  return `${(bps / 1e6).toFixed(1)} MB/s`;
+}
+
+function _formatHelperEta(seconds) {
+  if (seconds == null) return "—";
+  if (seconds < 60) return `${seconds}s`;
+  return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+}
+
+function _formatHelperSize(bytes) {
+  if (!bytes) return "—";
+  return `${(bytes / 1e9).toFixed(1)} GB`;
+}
+
+// Maps GET /api/v1/downloads active/completed entries (HELPER_CONCEPT.md §5)
+// to the same row shape _normalizeQueueItem produces, prefixing the id so it
+// never collides with a server-side queue id, and tagging the item so the
+// queue UI can route cancel/restart to the Helper instead of the server.
+function _normalizeHelperItem(item) {
+  return {
+    id:        `helper:${item.id}`,
+    helperId:  item.id,
+    helper:    true,
+    title:     item.title || "Unknown",
+    ep:        item.episode || "—",
+    kind:      item.episode ? "series" : "movie",
+    status:    _normalizeStatus(item.status),
+    stage:     item.status,
+    pct:       Math.round(item.progress || 0),
+    speed:     _formatHelperSpeed(item.speed_bps),
+    eta:       _formatHelperEta(item.eta_seconds),
+    size:      _formatHelperSize(item.size_bytes),
+    error:     item.error || "",
+    hue:       _hueFromTitle(item.title || ""),
+    file_path: null,
+    is_direct: false,
+    ready:     false,
+  };
+}
+
+function _startHelperQueuePoll(setItems) {
+  let cancelled = false;
+  const poll = async () => {
+    const client = window.helperClient;
+    if (!client?.port || !client?.token) {
+      if (!cancelled) setItems([]);
+      return;
+    }
+    try {
+      const data = await client.listDownloads();
+      if (cancelled) return;
+      const raw = [...(data?.active || []), ...(data?.completed || [])];
+      setItems(raw.map(_normalizeHelperItem));
+    } catch (err) {
+      if (!cancelled) console.warn("[live] helper queue:", err.message);
+    }
+  };
+  poll();
+  const id = setInterval(poll, 2000);
+  return () => { cancelled = true; clearInterval(id); };
+}
+
 function LiveV3Queue({ mobile = false, onClose = () => {} }) {
   const [items, setItems] = React.useState(window.SAMPLE_QUEUE || []);
+  const [helperItems, setHelperItems] = React.useState([]);
   React.useEffect(() => _startQueuePoll(setItems), []);
+  React.useEffect(() => _startHelperQueuePoll(setHelperItems), []);
+  const combined = [...helperItems, ...items];
   return mobile
-    ? <V3MobileQueueSheet onClose={onClose} items={items} />
-    : <V3QueueModal       onClose={onClose} items={items} />;
+    ? <V3MobileQueueSheet onClose={onClose} items={combined} />
+    : <V3QueueModal       onClose={onClose} items={combined} />;
 }
 
 /* ── Tiny corner badge that appears while loading or on error ────── */

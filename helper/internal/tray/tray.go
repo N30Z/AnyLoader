@@ -8,11 +8,13 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"fyne.io/systray"
 
 	"github.com/N30Z/AnyLoader/helper/internal/auth"
+	"github.com/N30Z/AnyLoader/helper/internal/downloads"
 	"github.com/N30Z/AnyLoader/helper/internal/library"
 	"github.com/N30Z/AnyLoader/helper/internal/platform"
 	"github.com/N30Z/AnyLoader/helper/internal/server"
@@ -26,6 +28,10 @@ const refreshInterval = 3 * time.Second
 // tray menu's revoke submenu.
 const maxClientSlots = 10
 
+// maxDownloadSlots bounds the number of active-download rows shown in the
+// tray menu's "Downloads" submenu.
+const maxDownloadSlots = 10
+
 // Options configures a new Tray.
 type Options struct {
 	Version   string
@@ -34,6 +40,7 @@ type Options struct {
 	ConfigDir string
 	Config    *server.ConfigStore
 	Tokens    *auth.TokenStore
+	Downloads *downloads.Queue
 	Logger    *slog.Logger
 
 	// CheckForUpdates, if set, backs the "Check for updates…" menu item
@@ -55,6 +62,8 @@ type Tray struct {
 	clientsItem   *systray.MenuItem
 	clientSlots   [maxClientSlots]*systray.MenuItem
 	clientIDs     [maxClientSlots]string
+	downloadsItem *systray.MenuItem
+	downloadSlots [maxDownloadSlots]*systray.MenuItem
 	logsItem      *systray.MenuItem
 	updatesItem   *systray.MenuItem
 	quitItem      *systray.MenuItem
@@ -102,6 +111,16 @@ func (t *Tray) onReady() {
 
 	t.libraryItem = systray.AddMenuItem("", "Click to open in Explorer/Finder")
 	t.changeItem = systray.AddMenuItem("Change library folder…", "Opens the native folder picker")
+
+	systray.AddSeparator()
+
+	t.downloadsItem = systray.AddMenuItem("Downloads", "")
+	for i := 0; i < maxDownloadSlots; i++ {
+		item := t.downloadsItem.AddSubMenuItem("", "")
+		item.Disable()
+		item.Hide()
+		t.downloadSlots[i] = item
+	}
 
 	systray.AddSeparator()
 
@@ -175,6 +194,73 @@ func (t *Tray) refresh() {
 			t.clientSlots[i].Hide()
 		}
 	}
+
+	active := t.opts.Downloads.Snapshot().Active
+	if len(active) == 0 {
+		t.downloadsItem.SetTitle("Downloads")
+		t.downloadsItem.Disable()
+	} else {
+		t.downloadsItem.SetTitle(fmt.Sprintf("Downloads (%d)", len(active)))
+		t.downloadsItem.Enable()
+	}
+
+	for i := 0; i < maxDownloadSlots; i++ {
+		if i < len(active) {
+			t.downloadSlots[i].SetTitle(formatDownloadEntry(active[i]))
+			t.downloadSlots[i].Show()
+		} else {
+			t.downloadSlots[i].Hide()
+		}
+	}
+}
+
+// formatDownloadEntry renders one GET /api/v1/downloads "active" entry as a
+// tray menu line, e.g. "Wistoria: Wand and Sword S01E02 — 42.3% · 3.2 MB/s · ETA 1:23".
+func formatDownloadEntry(e downloads.ActiveEntry) string {
+	title := e.Title
+	if e.Episode != "" {
+		title = fmt.Sprintf("%s %s", title, e.Episode)
+	}
+
+	if e.Status != string(downloads.StatusDownloading) {
+		return fmt.Sprintf("%s — %s", title, e.Status)
+	}
+
+	parts := []string{fmt.Sprintf("%.1f%%", e.Progress)}
+	if e.SpeedBps > 0 {
+		parts = append(parts, formatSpeed(e.SpeedBps))
+	}
+	if e.ETASeconds != nil {
+		parts = append(parts, "ETA "+formatETA(*e.ETASeconds))
+	}
+	return fmt.Sprintf("%s — %s", title, strings.Join(parts, " · "))
+}
+
+// formatSpeed renders a bytes/second rate as e.g. "3.2 MB/s".
+func formatSpeed(bps float64) string {
+	const unit = 1024.0
+	if bps < unit {
+		return fmt.Sprintf("%.0f B/s", bps)
+	}
+	div, exp := unit, 0
+	for n := bps / unit; n >= unit && exp < 4; n /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %cB/s", bps/div, "KMGTP"[exp])
+}
+
+// formatETA renders a remaining-time estimate in seconds as "m:ss" or
+// "h:mm:ss".
+func formatETA(seconds int) string {
+	d := time.Duration(seconds) * time.Second
+	h := int(d.Hours())
+	m := int(d.Minutes()) % 60
+	s := int(d.Seconds()) % 60
+	if h > 0 {
+		return fmt.Sprintf("%d:%02d:%02d", h, m, s)
+	}
+	return fmt.Sprintf("%d:%02d", m, s)
 }
 
 func (t *Tray) watchLibrary() {

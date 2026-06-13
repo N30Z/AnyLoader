@@ -25,7 +25,12 @@ func isLibraryPath(path string) bool {
 //     rule as /pair (HELPER_CONCEPT.md §15b — library setup must be reachable
 //     before the first pairing).
 //   - All other endpoints: reflects the request Origin only if it matches the
-//     origin stored for the presented bearer token at pairing time.
+//     origin stored for the presented bearer token at pairing time. CORS
+//     preflight (OPTIONS) requests never carry the Authorization header, so
+//     for those we instead reflect the Origin if it matches *any* paired
+//     client's origin (TokenStore.HasOrigin) — the actual request that
+//     follows still goes through authMiddleware, which enforces the
+//     per-token origin match (HELPER_CONCEPT.md §10).
 //
 // Access-Control-Allow-Private-Network is set on *every* response (§6):
 // Chrome's Private Network Access gates any cross-origin request whose
@@ -51,7 +56,12 @@ func (s *Server) corsMiddleware(next http.Handler) http.Handler {
 			}
 		default:
 			if origin != "" {
-				if rec, ok := s.tokens.Validate(bearerToken(r)); ok && rec.Origin == origin {
+				if r.Method == http.MethodOptions {
+					if s.tokens.HasOrigin(origin) {
+						w.Header().Set("Access-Control-Allow-Origin", origin)
+						w.Header().Set("Vary", "Origin")
+					}
+				} else if rec, ok := s.tokens.Validate(bearerToken(r)); ok && rec.Origin == origin {
 					w.Header().Set("Access-Control-Allow-Origin", origin)
 					w.Header().Set("Vary", "Origin")
 				}

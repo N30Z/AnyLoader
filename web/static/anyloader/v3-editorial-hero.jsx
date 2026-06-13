@@ -391,7 +391,7 @@ function V3HomePage({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQueu
         <div style={{ display: "flex", gap: 22 }}>
           {[
             { l: "Home", k: "home", active: true },
-            ...(!isServerMode ? [{ l: "Library", k: "files" }] : []),
+            { l: "Library", k: "files" },
             { l: "Subscriptions", k: "subs" },
           ].map(n => (
             <button key={n.l} onClick={() => onNavigate(n.k)} style={{

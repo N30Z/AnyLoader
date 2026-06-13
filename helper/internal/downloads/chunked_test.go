@@ -65,7 +65,7 @@ func TestDownloadRanged_ByteIdentical(t *testing.T) {
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "video.mp4")
 
-	q := NewQueue(func() string { return dir }, NewEventBus())
+	q := NewQueue(func() string { return dir }, NewEventBus(), nil)
 	item := &Item{ID: "dl_test", Chunks: 4}
 
 	total, acceptsRanges, etag, lastModified, err := probeURL(context.Background(), q.client, srv.URL, map[string]string{})
@@ -139,7 +139,7 @@ func TestDownloadRanged_Resume(t *testing.T) {
 		t.Fatalf("save sidecar: %v", err)
 	}
 
-	q := NewQueue(func() string { return dir }, NewEventBus())
+	q := NewQueue(func() string { return dir }, NewEventBus(), nil)
 	item := &Item{ID: "dl_resume", Chunks: numChunks}
 
 	if err := q.downloadRanged(context.Background(), item, srv.URL, map[string]string{}, dest, total, numChunks, testETag, ""); err != nil {
@@ -198,7 +198,7 @@ func TestDownloadRanged_ValidatorMismatchRestarts(t *testing.T) {
 		t.Fatalf("save sidecar: %v", err)
 	}
 
-	q := NewQueue(func() string { return dir }, NewEventBus())
+	q := NewQueue(func() string { return dir }, NewEventBus(), nil)
 	item := &Item{ID: "dl_restart", Chunks: numChunks}
 
 	if err := q.downloadRanged(context.Background(), item, srv.URL, map[string]string{}, dest, total, numChunks, testETag, ""); err != nil {
@@ -227,7 +227,7 @@ func TestDownloadCandidate_StreamFallback(t *testing.T) {
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "video.mp4")
 
-	q := NewQueue(func() string { return dir }, NewEventBus())
+	q := NewQueue(func() string { return dir }, NewEventBus(), nil)
 	item := &Item{ID: "dl_stream", Chunks: 4}
 
 	if err := q.downloadCandidate(context.Background(), item, Candidate{URL: srv.URL}, dest); err != nil {

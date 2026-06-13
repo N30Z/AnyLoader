@@ -30,7 +30,7 @@ AnyLoader bietet im **Local Mode** (Flask läuft lokal beim Nutzer) bereits Vort
 | Autostart macOS | Per-User LaunchAgent-Plist (`~/Library/LaunchAgents/com.anyloader.helper.plist`), `RunAtLoad=true`, `KeepAlive=false` | Standardkonform, kein Admin nötig, `KeepAlive=false` respektiert manuelles Quit. |
 | Self-Update | Custom (kein Framework) — Manifest-JSON + SHA-256 + Ed25519-Signatur, stdlib `crypto/ed25519` | Atomarer Swap (Windows: laufendes .exe nicht überschreibbar; macOS: Bundle/Binary-Swap) ist plattformspezifisch genug, dass eine fokussierte ~150-LOC-Implementierung leichter zu auditieren ist als generische Libraries anzupassen. |
 | Config/Token-Storage | JSON via `os.UserConfigDir()`: Windows `%LOCALAPPDATA%\AnyLoaderHelper\`, macOS `~/Library/Application Support/AnyLoaderHelper/`. Tokens-Datei `0600`. | Menschenlesbar, analog zu AnyLoaders eigenem `data/*.json`-Konzept. |
-| Logging | `log/slog` + `gopkg.in/natefinch/lumberjack.v2` (Rotation) | Strukturiert, keine schweren Deps, Rotation verhindert unbegrenztes Wachstum. |
+| Logging | `log/slog` + eigener `internal/logging`-Writer (Rotation) | Strukturiert; ein ~80-LOC size-capped Writer (statt `lumberjack`) schreibt nach `helper.log` (max. 5 MB, ein Backup `helper.log.1` → ~10 MB Gesamt), parallel zu stderr. |
 | Folder-Picker | `github.com/sqweek/dialog` (`dialog.Directory().Browse()`) | Eine API für nativen Explorer- bzw. Finder-Dialog auf beiden Plattformen. |
 
 ---
@@ -225,6 +225,7 @@ Fallback bei WS-Fehler: Polling `GET /api/v1/downloads` alle 1-2s (analog `_star
 ### CORS-Policy
 - `GET /api/v1/info`: `Access-Control-Allow-Origin: *`, keine Credentials, keine sensiblen Daten.
 - Alle anderen Endpunkte: `Access-Control-Allow-Origin` reflektiert Request-Origin **nur** wenn in der beim Pairing gespeicherten Allowlist des Tokens. `Access-Control-Allow-Credentials: false` (Bearer-Token, keine Cookies → kein CSRF-Cookie-Problem).
+- CORS-Preflight (`OPTIONS`) trägt nie den `Authorization`-Header (Browser senden bei Preflights nur `Access-Control-Request-Method`/`-Headers`). Für `OPTIONS` wird `Access-Control-Allow-Origin` daher reflektiert, wenn der Origin zu **irgendeinem** gepaarten Client gehört (`TokenStore.HasOrigin`); der eigentliche Request danach durchläuft weiterhin `authMiddleware` mit dem strikten Token↔Origin-Abgleich.
 - Zusätzlich: server-seitige Origin-Validierung bei jedem mutierenden Request gegen den beim Pairing gespeicherten Origin (Defense-in-Depth gegen DNS-Rebinding, siehe §10).
 
 ---
@@ -259,6 +260,8 @@ Re-Probe alle 30s solange Helper-relevante UI sichtbar ist (Pattern wie `_startQ
   "update_channel": "stable"
 }
 ```
+
+**Logging:** Im selben Verzeichnis liegt `helper.log` (zusätzlich zu stderr) — strukturierte `slog`-Ausgabe inkl. Download-/ffmpeg-Fehlern (siehe §8). Size-capped via `internal/logging`: rotiert bei 5 MB nach `helper.log.1` (1 Backup, ~10 MB Gesamt), damit das Log nicht unbegrenzt wächst. Auf Windows (`-H=windowsgui`, kein Konsolenfenster) ist diese Datei die einzige Möglichkeit, Fehler wie fehlschlagende ffmpeg-Remuxe zu diagnostizieren.
 
 **UX:**
 - Tray-Menü zeigt aktuellen Pfad (Klick → öffnet im Explorer/Finder) + "Ordner ändern…" (öffnet nativen Dialog, gleicher Codepfad wie `/api/v1/library/pick`).

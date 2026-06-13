@@ -154,6 +154,22 @@ func (s *TokenStore) Any() bool {
 	return len(s.tokens) > 0
 }
 
+// HasOrigin reports whether any issued token was paired for the given
+// origin. Used by corsMiddleware for CORS preflight (OPTIONS) requests to
+// authenticated endpoints, which never carry the Authorization header that
+// Validate needs — origin-pinning against the *specific* token is enforced
+// by authMiddleware on the actual request.
+func (s *TokenStore) HasOrigin(origin string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, rec := range s.tokens {
+		if rec.Origin == origin {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *TokenStore) saveLocked() error {
 	if s.path == "" {
 		return nil

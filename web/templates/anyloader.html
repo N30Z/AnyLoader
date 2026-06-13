@@ -170,7 +170,6 @@ function App() {
   }, []);
 
   const onNavigate = (t, p) => {
-    if (window.SERVER_MODE && t === "files") return;
     if (t === "search") { if (p) setQuery(p); setScreen("search"); }
     else setScreen(t);
   };
@@ -185,13 +184,17 @@ function App() {
   const screens = isMobile ? {
     home:   <LiveV3HomePage      mobile={true} onNavigate={onNavigate} onOpenSeries={onOpenSeries} onOpenQueue={onOpenQueue} />,
     search: <LiveV3MobileSearch  query={query} onNavigate={onNavigate} onOpenSeries={onOpenSeries} onSearch={onSearch} />,
-    ...(isServerMode ? {} : { files: <LiveV3FileBrowser mobile={true} onNavigate={onNavigate} onOpenSeries={onOpenSeries} onOpenQueue={onOpenQueue} /> }),
+    files:  isServerMode
+      ? <V3HelperLibrary mobile={true} onNavigate={onNavigate} onOpenSeries={onOpenSeries} onOpenQueue={onOpenQueue} />
+      : <LiveV3FileBrowser mobile={true} onNavigate={onNavigate} onOpenSeries={onOpenSeries} onOpenQueue={onOpenQueue} />,
     subs:   <LiveV3Subscriptions mobile={true} onNavigate={onNavigate} onOpenSeries={onOpenSeries} onOpenQueue={onOpenQueue} />,
     prefs:  <LiveV3Preferences   mobile={true} onNavigate={onNavigate} onOpenQueue={onOpenQueue} />,
   } : {
     home:   <LiveV3HomePage       onNavigate={onNavigate} onOpenSeries={onOpenSeries} onOpenQueue={onOpenQueue} />,
     search: <LiveV3SearchResults  query={query || "anime"} onNavigate={onNavigate} onSearch={onSearch} onOpenSeries={onOpenSeries} onOpenQueue={onOpenQueue} />,
-    ...(isServerMode ? {} : { files: <LiveV3FileBrowser onNavigate={onNavigate} onOpenSeries={onOpenSeries} onOpenQueue={onOpenQueue} /> }),
+    files:  isServerMode
+      ? <V3HelperLibrary onNavigate={onNavigate} onOpenSeries={onOpenSeries} onOpenQueue={onOpenQueue} />
+      : <LiveV3FileBrowser onNavigate={onNavigate} onOpenSeries={onOpenSeries} onOpenQueue={onOpenQueue} />,
     subs:   <LiveV3Subscriptions  onNavigate={onNavigate} onOpenSeries={onOpenSeries} onOpenQueue={onOpenQueue} />,
     prefs:  <LiveV3Preferences    onNavigate={onNavigate} onOpenQueue={onOpenQueue} />,
   };

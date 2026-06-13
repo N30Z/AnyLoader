@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+
+	"github.com/N30Z/AnyLoader/helper/internal/platform"
 )
 
 // defaultUserAgent mirrors the header sent by
@@ -18,6 +20,25 @@ import (
 const defaultUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
 
 const chunkBufferSize = 64 * 1024
+
+// ffmpegErrTailBytes bounds how much of ffmpeg's stderr is appended to the
+// error surfaced to the API/UI (item.Error) — enough to show the actual
+// failure reason without bloating the response.
+const ffmpegErrTailBytes = 300
+
+// ffmpegLogTailBytes bounds how much of ffmpeg's stderr is written to
+// helper.log on failure — more generous than ffmpegErrTailBytes since the
+// log file is the primary place to diagnose issues.
+const ffmpegLogTailBytes = 4000
+
+// tail returns the last n bytes of s, trimmed of surrounding whitespace.
+func tail(s string, n int) string {
+	s = strings.TrimSpace(s)
+	if len(s) <= n {
+		return s
+	}
+	return "…" + s[len(s)-n:]
+}
 
 func mergeHeaders(custom map[string]string) map[string]string {
 	headers := map[string]string{"User-Agent": defaultUserAgent}
@@ -335,15 +356,47 @@ func (q *Queue) downloadHLS(ctx context.Context, item *Item, cand Candidate, des
 	if ua := cand.Headers["User-Agent"]; ua != "" {
 		args = append(args, "-user_agent", ua)
 	}
-	args = append(args, "-y", "-i", cand.URL, "-c", "copy", tempPath)
+	// -f mp4 is required because tempPath ends in ".part", not ".mp4" — without
+	// an explicit format, ffmpeg can't guess a muxer from that extension and
+	// fails with "Error initializing the muxer ...: Invalid argument".
+	// -progress pipe:1 -nostats redirects ffmpeg's machine-readable progress
+	// to stdout (see ffmpeg_progress.go) instead of the default human-readable
+	// stats lines on stderr.
+	args = append(args, "-y", "-i", cand.URL, "-c", "copy", "-f", "mp4", "-progress", "pipe:1", "-nostats", tempPath)
 
+	var stderr safeStderr
 	cmd := exec.CommandContext(ctx, ffmpegPath, args...)
-	if err := cmd.Run(); err != nil {
+	cmd.Stderr = &stderr
+	platform.HideConsoleWindow(cmd)
+
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+
+	progressDone := make(chan struct{})
+	go func() {
+		defer close(progressDone)
+		watchFFmpegProgress(stdout, stderr.String, func(downloaded, total int64) {
+			progress, speed, eta := item.updateProgress(downloaded, total)
+			q.bus.Publish(Event{Type: EventProgress, ID: item.ID, Progress: progress, SpeedBps: speed, ETASeconds: eta})
+		})
+	}()
+
+	runErr := cmd.Wait()
+	<-progressDone
+
+	if runErr != nil {
 		_ = os.Remove(tempPath)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return fmt.Errorf("ffmpeg: %w", err)
+		q.logger.Error("ffmpeg failed", "id", item.ID, "url", cand.URL, "error", runErr, "stderr", tail(stderr.String(), ffmpegLogTailBytes))
+		return fmt.Errorf("ffmpeg: %w: %s", runErr, tail(stderr.String(), ffmpegErrTailBytes))
 	}
 
 	if err := os.Rename(tempPath, dest); err != nil {

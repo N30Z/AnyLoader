@@ -249,6 +249,169 @@ function HelperLibraryBanner() {
 }
 
 /* ---------------------------------------------------------------- */
+/* Helper library — "Library" tab in server mode                   */
+/* The server's own disk (V3FileBrowser/LiveV3FileBrowser) stays    */
+/* hidden in server mode (shared download_dir, not per-user). This  */
+/* browses the *paired Helper's* local library instead, via         */
+/* GET /api/v1/library/browse (HELPER_CONCEPT.md §5).               */
+/* ---------------------------------------------------------------- */
+function V3HelperLibrary({ mobile = false, onNavigate = () => {}, onOpenSeries = () => {}, onOpenQueue = () => {} }) {
+  const helper = useHelper();
+  const [tab, setTab] = React.useState("series");
+  const [data, setData] = React.useState({ series: [], movies: [] });
+  const [loading, setLoading] = React.useState(false);
+
+  React.useEffect(() => {
+    if (!helper.available || !helper.paired) { setData({ series: [], movies: [] }); return; }
+    let cancelled = false;
+    setLoading(true);
+    helper.client.browseLibrary()
+      .then(res => { if (!cancelled) setData({ series: res.series || [], movies: res.movies || [] }); })
+      .catch(err => console.warn("[helper] browseLibrary:", err.message))
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [helper.available, helper.paired]);
+
+  const items = (tab === "series" ? data.series : data.movies).map((e, i) => ({
+    id: e.path || `${tab}-${i}`,
+    title: (e.name || "").replace(/\.[a-z0-9]+$/i, ""),
+    size: e.size ? `${(e.size / 1e9).toFixed(1)} GB` : "—",
+    modified: e.modified || "—",
+    videoCount: e.video_count || 0,
+    seriesUrl: e.series_url || "",
+    site: e.site || "",
+    cover: helper.client.coverURL(e.cover),
+    hue: _hueFromTitle(e.name || ""),
+  }));
+
+  const openItem = (it) => {
+    if (!it.seriesUrl || !it.site) return;
+    onOpenSeries({ id: it.seriesUrl, title: it.title, url: it.seriesUrl, site: it.site, cover: "", meta: "TV", hue: it.hue, kind: "series" });
+  };
+
+  const tabs = [
+    { l: "Series", k: "series", n: data.series.length, icon: "tv" },
+    { l: "Films",  k: "movies", n: data.movies.length, icon: "film" },
+  ];
+
+  const body = !helper.paired ? null : (
+    <React.Fragment>
+      <div style={{
+        padding: mobile ? "0 20px" : "20px 56px 0", display: "flex", gap: 4, flexShrink: 0,
+        borderBottom: `1px solid ${v3.borderSoft}`, marginTop: mobile ? 0 : 18,
+      }}>
+        {tabs.map(t => {
+          const active = tab === t.k;
+          return (
+            <button key={t.k} onClick={() => setTab(t.k)} style={{
+              background: "transparent", border: "none", padding: mobile ? "10px 4px" : "12px 4px",
+              fontFamily: "Geist, sans-serif", fontSize: mobile ? 12.5 : 13, fontWeight: active ? 600 : 400,
+              color: active ? v3.text : v3.textDim, cursor: "pointer",
+              borderBottom: active ? `2px solid ${v3.text}` : "2px solid transparent",
+              marginBottom: -1, display: "flex", alignItems: "center", gap: mobile ? 6 : 8,
+            }}>
+              <Icon name={t.icon} size={mobile ? 12 : 13} />
+              {t.l}
+              <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, color: v3.textMute, fontWeight: 400 }}>
+                {t.n}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      <div style={{ flex: 1, overflow: "auto", padding: mobile ? "12px 20px 180px" : "24px 56px 96px" }}>
+        {items.length === 0 ? (
+          <div style={{ padding: "60px 0", textAlign: "center", fontFamily: "Geist, sans-serif", fontSize: mobile ? 13 : 14, color: v3.textMute }}>
+            {loading ? "Loading…" : (tab === "series" ? "No series in the Helper library yet." : "No films in the Helper library yet.")}
+          </div>
+        ) : mobile ? (
+          items.map(it => (
+            <button key={it.id} onClick={() => openItem(it)} style={{
+              display: "flex", gap: 12, padding: "10px 0", width: "100%",
+              background: "transparent", border: "none", cursor: it.seriesUrl ? "pointer" : "default", textAlign: "left",
+              borderBottom: `1px solid ${v3.borderSoft}`, alignItems: "center",
+            }}>
+              <MediaCover title={it.title} cover={it.cover} hue={it.hue} kind={tab === "series" ? "series" : "movie"} width={48} />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontFamily: "Geist, sans-serif", fontSize: 13.5, fontWeight: 600, color: v3.text, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  {it.title}
+                </div>
+                <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, color: v3.textMute, marginTop: 3 }}>
+                  {tab === "series" ? `${it.videoCount} ep · ${it.size}` : it.size}
+                </div>
+                <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 9.5, color: v3.textMute, marginTop: 2 }}>
+                  {it.modified}
+                </div>
+              </div>
+              {it.seriesUrl && <Icon name="chevron-right" size={14} style={{ color: v3.textMute }} />}
+            </button>
+          ))
+        ) : (
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(6, 1fr)", gap: "24px 18px" }}>
+            {items.map(it => (
+              <div key={it.id} onClick={() => openItem(it)} style={{ cursor: it.seriesUrl ? "pointer" : "default" }}>
+                <MediaCover title={it.title} cover={it.cover} hue={it.hue} kind={tab === "series" ? "series" : "movie"} />
+                <div style={{ marginTop: 8, fontFamily: "Geist, sans-serif", fontWeight: 500, fontSize: 12.5, color: v3.text, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  {it.title}
+                </div>
+                <div style={{ marginTop: 2, fontFamily: "'Geist Mono', monospace", fontSize: 10, color: v3.textMute }}>
+                  {tab === "series" ? `${it.videoCount} ep · ${it.size} · ${it.modified}` : `${it.size} · ${it.modified}`}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </React.Fragment>
+  );
+
+  if (mobile) {
+    return (
+      <div style={{
+        width: "100%", height: "100%", background: v3.bg, color: v3.text,
+        fontFamily: "Geist, sans-serif", display: "flex", flexDirection: "column",
+        overflow: "hidden", position: "relative",
+      }}>
+        <StatusBar color={v3.text} />
+        <MobileHeader title="Library" subtitle={helper.paired ? `${data.series.length} series · ${data.movies.length} films` : "AnyLoader Helper"} />
+        <div style={{ padding: "0 20px 14px", flexShrink: 0 }}>
+          <HelperLibraryBanner />
+        </div>
+        {body}
+        <MobileQueuePill onClick={onOpenQueue} />
+        <MobileBottomNav active="files" onNavigate={onNavigate} />
+      </div>
+    );
+  }
+
+  return (
+    <div style={{
+      width: "100%", height: "100%", background: v3.bg, color: v3.text,
+      fontFamily: "Geist, sans-serif", display: "flex", flexDirection: "column",
+      overflow: "hidden", position: "relative",
+    }}>
+      <V3Nav active="files" onNavigate={onNavigate} />
+
+      <div style={{ padding: "8px 56px 0", flexShrink: 0, display: "flex", alignItems: "baseline", gap: 14 }}>
+        <h1 style={{ fontFamily: "Geist, sans-serif", fontSize: 28, fontWeight: 600, letterSpacing: "-0.025em", margin: 0 }}>
+          Library
+        </h1>
+        {helper.paired && (
+          <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 11, color: v3.textMute, letterSpacing: "0.04em" }}>
+            {data.series.length} series · {data.movies.length} films
+          </span>
+        )}
+      </div>
+
+      <HelperLibraryBanner />
+
+      {body}
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------- */
 /* Library helpers                                                  */
 /* ---------------------------------------------------------------- */
 function LibrarySeriesHeader({ series, episodes, onOpenSeries, onPlay: onPlayEp }) {
@@ -1377,6 +1540,9 @@ const CHANGELOG = [
       "AnyLoader Helper (optional companion app): pair a local device to build a real, structured library with resumable downloads, even in Server Mode",
       "New Helper status badge, pairing flow, and library banner in the Library tab",
       "\"In Library herunterladen (Helper)\" button in the episode/movie detail view when paired",
+      "Library tab is now available in Server Mode, showing your paired Helper's local library",
+      "Download queue now shows live progress for transfers running on the Helper",
+      "Fixed a stray console window flashing during Helper HLS downloads on Windows",
     ],
   },
   {
@@ -1769,7 +1935,7 @@ function SectionHeader({ title, subtitle }) {
 }
 
 Object.assign(window, {
-  V3FileBrowser, V3Subscriptions, V3Preferences,
+  V3FileBrowser, V3Subscriptions, V3Preferences, V3HelperLibrary,
   applyAppearance, ACCENT_TOKENS,
   LIBRARY, SUBSCRIPTIONS, PREFS,
 });

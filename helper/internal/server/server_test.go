@@ -40,7 +40,7 @@ func newTestServer(t *testing.T, approve bool) (*httptest.Server, *auth.TokenSto
 
 	cfgStore := NewConfigStore(config.Default())
 	bus := downloads.NewEventBus()
-	queue := downloads.NewQueue(cfgStore.LibraryPath, bus)
+	queue := downloads.NewQueue(cfgStore.LibraryPath, bus, nil)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -296,6 +296,59 @@ func TestLibraryAccessBeforePairing(t *testing.T) {
 		t.Errorf("paired GET /library with token: status = %d, want %d", resp.StatusCode, http.StatusOK)
 	}
 	resp.Body.Close()
+}
+
+// TestLibraryPreflightAfterPairing verifies that once a client has paired,
+// CORS preflight (OPTIONS) requests to authenticated endpoints like
+// /api/v1/library reflect Access-Control-Allow-Origin for the paired origin —
+// even though preflight requests never carry the Authorization header that
+// the actual-request CORS check (and authMiddleware) rely on. Without this,
+// Chrome blocks the preflight and the real GET never goes out, breaking every
+// authenticated endpoint after pairing.
+func TestLibraryPreflightAfterPairing(t *testing.T) {
+	srv, _, _, _ := newTestServer(t, true)
+
+	pairOrigin := "http://192.168.179.59:4001"
+	resp, err := http.Post(srv.URL+"/api/v1/pair", "application/json",
+		strings.NewReader(fmt.Sprintf(`{"origin":%q,"client_name":"test-client"}`, pairOrigin)))
+	if err != nil {
+		t.Fatalf("POST /pair: %v", err)
+	}
+	resp.Body.Close()
+
+	// Preflight from the paired origin reflects Access-Control-Allow-Origin.
+	req, err := http.NewRequest(http.MethodOptions, srv.URL+"/api/v1/library", nil)
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	req.Header.Set("Origin", pairOrigin)
+	req.Header.Set("Access-Control-Request-Method", "GET")
+	req.Header.Set("Access-Control-Request-Headers", "Authorization")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("OPTIONS /library (paired origin): %v", err)
+	}
+	resp.Body.Close()
+	if got := resp.Header.Get("Access-Control-Allow-Origin"); got != pairOrigin {
+		t.Errorf("Access-Control-Allow-Origin = %q, want %q", got, pairOrigin)
+	}
+
+	// Preflight from a different, unpaired origin does not get reflected.
+	req, err = http.NewRequest(http.MethodOptions, srv.URL+"/api/v1/library", nil)
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	req.Header.Set("Origin", "http://evil.example")
+	req.Header.Set("Access-Control-Request-Method", "GET")
+	req.Header.Set("Access-Control-Request-Headers", "Authorization")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("OPTIONS /library (unpaired origin): %v", err)
+	}
+	resp.Body.Close()
+	if got := resp.Header.Get("Access-Control-Allow-Origin"); got != "" {
+		t.Errorf("Access-Control-Allow-Origin = %q, want empty for unpaired origin", got)
+	}
 }
 
 // TestEnqueueDownloadFlow pairs a client, configures the library root, enqueues

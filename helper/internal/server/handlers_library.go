@@ -5,11 +5,24 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/N30Z/AnyLoader/helper/internal/library"
 	"github.com/N30Z/AnyLoader/helper/internal/platform"
 )
+
+// coverExtensions bounds handleLibraryCover to known image extensions, so it
+// cannot be used to serve arbitrary files (e.g. the video files themselves)
+// from the library.
+var coverExtensions = map[string]bool{
+	".jpg":  true,
+	".jpeg": true,
+	".png":  true,
+	".webp": true,
+}
 
 // pickFolderTimeout bounds POST /api/v1/library/pick (HELPER_CONCEPT.md §5:
 // "Timeout 120s").
@@ -117,4 +130,38 @@ func (s *Server) handleBrowseLibrary(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// handleLibraryCover implements GET /api/v1/library/cover?path=... — serves a
+// cover.jpg/poster image referenced by the "cover" field of SeriesEntry or
+// MovieEntry (HELPER_CONCEPT.md §5). path is relative to the library root and
+// resolved via library.SafeJoin, so it cannot escape the root; it is also
+// restricted to known image extensions so this endpoint can't be used to
+// serve arbitrary library files (e.g. the videos themselves).
+func (s *Server) handleLibraryCover(w http.ResponseWriter, r *http.Request) {
+	root := s.cfg.LibraryPath()
+	if root == "" {
+		writeError(w, http.StatusNotFound, CodeNotFound, "library not configured")
+		return
+	}
+
+	rel := r.URL.Query().Get("path")
+	if rel == "" || !coverExtensions[strings.ToLower(filepath.Ext(rel))] {
+		writeError(w, http.StatusBadRequest, CodeInvalidRequest, "path must reference an image file")
+		return
+	}
+
+	abs, err := library.SafeJoin(root, rel)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, CodeInvalidRequest, "invalid path")
+		return
+	}
+
+	info, err := os.Stat(abs)
+	if err != nil || info.IsDir() {
+		writeError(w, http.StatusNotFound, CodeNotFound, "cover not found")
+		return
+	}
+
+	http.ServeFile(w, r, abs)
 }
