@@ -16,9 +16,8 @@ func isLibraryPath(path string) bool {
 }
 
 // corsMiddleware implements the CORS policy from HELPER_CONCEPT.md §5:
-//   - GET /api/v1/info: Access-Control-Allow-Origin: * (no credentials, no
-//     sensitive data), plus Access-Control-Allow-Private-Network for Chrome's
-//     Private Network Access preflight (§6).
+//   - GET /api/v1/info: Access-Control-Allow-Origin: *  (no credentials, no
+//     sensitive data).
 //   - POST /api/v1/pair: reflects the request Origin if it is a valid pairing
 //     origin (https://... or http://localhost|127.0.0.1) — this is the
 //     bootstrap request before any token exists.
@@ -27,6 +26,17 @@ func isLibraryPath(path string) bool {
 //     before the first pairing).
 //   - All other endpoints: reflects the request Origin only if it matches the
 //     origin stored for the presented bearer token at pairing time.
+//
+// Access-Control-Allow-Private-Network is set on *every* response (§6):
+// Chrome's Private Network Access gates any cross-origin request whose
+// target is "more private" than the page's own address space — which is
+// every request here, since the Helper only ever binds to 127.0.0.1. If the
+// AnyLoader page is served from a non-loopback origin (LAN IP or public
+// domain — the normal Server Mode case), every preflighted request
+// (including the POST /api/v1/pair used for pairing, not just GET
+// /api/v1/info) carries a PNA preflight that fails without this header,
+// surfacing to the page as an opaque "Failed to fetch" with nothing reaching
+// application-level request logging.
 func (s *Server) corsMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
@@ -34,7 +44,6 @@ func (s *Server) corsMiddleware(next http.Handler) http.Handler {
 		switch {
 		case r.URL.Path == "/api/v1/info":
 			w.Header().Set("Access-Control-Allow-Origin", "*")
-			w.Header().Set("Access-Control-Allow-Private-Network", "true")
 		case r.URL.Path == "/api/v1/pair", isLibraryPath(r.URL.Path) && !s.tokens.Any():
 			if origin != "" && auth.ValidOrigin(origin) {
 				w.Header().Set("Access-Control-Allow-Origin", origin)
@@ -49,6 +58,7 @@ func (s *Server) corsMiddleware(next http.Handler) http.Handler {
 			}
 		}
 
+		w.Header().Set("Access-Control-Allow-Private-Network", "true")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
 		w.Header().Set("Access-Control-Allow-Credentials", "false")

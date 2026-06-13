@@ -193,6 +193,44 @@ func TestPairingFlow_Rejected(t *testing.T) {
 	}
 }
 
+// TestPrivateNetworkAccessHeader verifies HELPER_CONCEPT.md §6: every
+// response — not just GET /api/v1/info — carries
+// Access-Control-Allow-Private-Network: true. The Helper only ever binds to
+// 127.0.0.1, so any cross-origin request from a non-loopback page (the
+// normal Server Mode case) triggers Chrome's Private Network Access
+// preflight for *every* request, including the POST /api/v1/pair preflight
+// used for pairing. Missing this header on that preflight surfaces to the
+// page as an opaque "Failed to fetch" with nothing reaching the application.
+func TestPrivateNetworkAccessHeader(t *testing.T) {
+	srv, _, _, _ := newTestServer(t, true)
+
+	for _, tc := range []struct {
+		method, path string
+	}{
+		{http.MethodGet, "/api/v1/info"},
+		{http.MethodOptions, "/api/v1/pair"},
+	} {
+		req, err := http.NewRequest(tc.method, srv.URL+tc.path, nil)
+		if err != nil {
+			t.Fatalf("new request %s %s: %v", tc.method, tc.path, err)
+		}
+		req.Header.Set("Origin", "https://anyloader.example")
+		if tc.method == http.MethodOptions {
+			req.Header.Set("Access-Control-Request-Method", "POST")
+			req.Header.Set("Access-Control-Request-Private-Network", "true")
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", tc.method, tc.path, err)
+		}
+		resp.Body.Close()
+
+		if got := resp.Header.Get("Access-Control-Allow-Private-Network"); got != "true" {
+			t.Errorf("%s %s: Access-Control-Allow-Private-Network = %q, want %q", tc.method, tc.path, got, "true")
+		}
+	}
+}
+
 // TestLibraryAccessBeforePairing verifies HELPER_CONCEPT.md §15b: GET/POST
 // /api/v1/library* must be reachable without a token while no client has
 // paired yet (so the user can pick a library folder before pairing), and

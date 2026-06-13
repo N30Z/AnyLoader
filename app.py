@@ -19,7 +19,7 @@ from flask import Flask, g, request
 # register custom levels before any module-level loggers are created
 import core.log_levels as _ll  # noqa: F401 — side-effect import
 from core.download_manager import cleanup_orphaned_temp_files
-from core.log_levels import TMDB, COVER, SEARCH, EXTRACT
+from core.log_levels import TMDB, COVER, SEARCH, EXTRACT, HELPER
 from core.routes import register_routes, start_subscription_checker
 
 # ── logging setup ─────────────────────────────────────────────────────────────
@@ -33,6 +33,7 @@ class _ColourFormatter(logging.Formatter):
         COVER:            "\033[35m",    # magenta
         SEARCH:           "\033[34m",    # blue
         EXTRACT:          "\033[93m",    # bright yellow
+        HELPER:           "\033[96m",    # bright cyan
         logging.INFO:     "\033[32m",    # green
         logging.WARNING:  "\033[33m",    # yellow
         logging.ERROR:    "\033[31m",    # red

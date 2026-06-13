@@ -27,26 +27,36 @@ type pairResponse struct {
 func (s *Server) handlePair(w http.ResponseWriter, r *http.Request) {
 	var req pairRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		s.logger.Info("pairing request: invalid JSON body", "remote", r.RemoteAddr)
 		writeError(w, http.StatusBadRequest, CodeInvalidRequest, "invalid JSON body")
 		return
 	}
+
+	s.logger.Info("pairing request received", "origin", req.Origin, "client_name", req.ClientName)
 
 	token, clientID, err := s.pairing.Pair(r.Context(), req.Origin, req.ClientName)
 	if err != nil {
 		switch {
 		case errors.Is(err, auth.ErrInvalidOrigin):
+			s.logger.Info("pairing request rejected: invalid origin", "origin", req.Origin)
 			writeError(w, http.StatusBadRequest, CodeInvalidRequest, err.Error())
 		case errors.Is(err, auth.ErrRateLimited):
+			s.logger.Info("pairing request rejected: rate limited", "origin", req.Origin)
 			writeError(w, http.StatusBadRequest, CodeInvalidRequest, err.Error())
 		case errors.Is(err, auth.ErrPairingRejected):
+			s.logger.Info("pairing request denied by user", "origin", req.Origin)
 			writeError(w, http.StatusForbidden, CodePairingRejected, "Pairing request was rejected")
 		case errors.Is(err, auth.ErrPairingTimeout):
+			s.logger.Info("pairing request timed out waiting for tray response", "origin", req.Origin)
 			writeError(w, http.StatusRequestTimeout, CodePairingTimeout, "No response to pairing request")
 		default:
+			s.logger.Error("pairing request failed", "origin", req.Origin, "error", err)
 			writeError(w, http.StatusInternalServerError, CodeInternalError, err.Error())
 		}
 		return
 	}
+
+	s.logger.Info("pairing request approved", "origin", req.Origin, "client_id", clientID)
 
 	if err := s.cfg.SetUpdateSourceOrigin(req.Origin); err != nil {
 		s.logger.Warn("persist update_source_origin", "error", err)

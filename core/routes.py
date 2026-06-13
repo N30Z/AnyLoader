@@ -25,6 +25,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 from core import download_manager, search_manager
 from core.cover_downloader import download_cover, get_cover_url
+from core.log_levels import HELPER
 from core.module_loader import get_all_site_modules, get_extractor_for_url, get_site_module_for_url, reload_modules
 import sites.aniworld as _site_aniworld
 import sites.s_to as _site_sto
@@ -1463,6 +1464,8 @@ def register_routes(app) -> None:
         if not episode_url:
             return jsonify({"success": False, "error": "Missing url"}), 400
         language = _LANG_LABEL_TO_CODE.get(language_label, language_label) or None
+        logger.log(HELPER, "helper/resolve: request for %s (lang=%s, %d alt url(s))",
+                   episode_url, language_label or "any", len(all_url_entries))
 
         source_urls = [episode_url]
         for entry in all_url_entries:
@@ -1484,9 +1487,10 @@ def register_routes(app) -> None:
                         link["_episode_url"] = src_url
                         links.append(link)
             except Exception as exc:
-                logger.debug("helper/resolve: get_links failed for %s: %s", src_url, exc)
+                logger.log(HELPER, "helper/resolve: get_links failed for %s: %s", src_url, exc)
 
         if not links:
+            logger.log(HELPER, "helper/resolve: no hoster links found for %s", episode_url)
             return jsonify({"success": False, "error": "No hoster links found"}), 404
 
         if language:
@@ -1510,7 +1514,7 @@ def register_routes(app) -> None:
                         episode_url=link.get("_episode_url") or episode_url,
                     )
                 except Exception as exc:
-                    logger.debug("helper/resolve: s.to resolve_link failed: %s", exc)
+                    logger.log(HELPER, "helper/resolve: s.to resolve_link failed: %s", exc)
                     continue
             extractor = get_extractor_for_url(hoster_url)
             if not extractor:
@@ -1518,14 +1522,16 @@ def register_routes(app) -> None:
             try:
                 direct_url = extractor.extract(hoster_url)
             except Exception as exc:
-                logger.debug("helper/resolve: extractor failed for %s: %s", hoster_url, exc)
+                logger.log(HELPER, "helper/resolve: extractor failed for %s: %s", hoster_url, exc)
                 continue
             if direct_url:
                 candidates.append({"url": direct_url, "headers": _HEADERS})
 
         if not candidates:
+            logger.log(HELPER, "helper/resolve: could not resolve a direct media URL for %s", episode_url)
             return jsonify({"success": False, "error": "Could not resolve a direct media URL"}), 404
 
+        logger.log(HELPER, "helper/resolve: resolved %d candidate(s) for %s", len(candidates), episode_url)
         return jsonify({"success": True, "candidates": candidates})
 
     # ── API: preferences ──────────────────────────────────────────────────────

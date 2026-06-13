@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"strings"
@@ -96,8 +97,17 @@ func (m *Manager) Pair(ctx context.Context, origin, clientName string) (token st
 }
 
 // ValidOrigin reports whether origin is an acceptable pairing/CORS origin:
-// any https:// origin, or http(s)://localhost|127.0.0.1 with any port
-// (Local-Mode support per HELPER_CONCEPT.md §5).
+//   - any https:// origin, or
+//   - http://localhost|127.0.0.1 with any port (Local-Mode support), or
+//   - http:// with a host that is a loopback/private/link-local IP, or a
+//     ".local" mDNS name — the common self-hosted-on-LAN case where
+//     AnyLoader is reachable at e.g. http://192.168.1.50:5000 without a
+//     reverse proxy/TLS in front of it.
+//
+// The tray Allow/Deny popup remains the actual security gate for pairing
+// (HELPER_CONCEPT.md §5/§10); this check only bounds *which* origins can
+// trigger that popup at all, ruling out public internet origins reached over
+// plain HTTP.
 func ValidOrigin(origin string) bool {
 	u, err := url.Parse(origin)
 	if err != nil {
@@ -108,7 +118,13 @@ func ValidOrigin(origin string) bool {
 	}
 	if u.Scheme == "http" {
 		host := u.Hostname()
-		return host == "localhost" || host == "127.0.0.1"
+		if host == "localhost" || strings.HasSuffix(host, ".local") {
+			return true
+		}
+		if ip := net.ParseIP(host); ip != nil {
+			return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()
+		}
+		return false
 	}
 	return false
 }

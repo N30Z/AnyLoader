@@ -159,7 +159,7 @@ Response (Allow): `{ "token": "alh_<64hex>", "expires_at": null, "client_id": "c
   - **Erlauben** → `200` mit Token; `origin` wird im Token-Eintrag persistiert → CORS-/Origin-Allowlist pro Token. Persistiert wird nur `sha256(token)` in `tokens.json`.
   - **Ablehnen** → `403 { "error": { "code": "pairing_rejected", ... } }`.
   - **Timeout** (60s ohne Reaktion) → `408 { "error": { "code": "pairing_timeout", ... } }` — SPA zeigt "Keine Reaktion — Tray-Icon prüfen und erneut versuchen".
-- `origin` muss `https://...` sein **oder** `http://localhost:*`/`http://127.0.0.1:*` (Local-Mode-Unterstützung); andere Schemes → `400 invalid_request`, ohne Tray-Popup.
+- `origin` muss `https://...` sein **oder** `http://` mit einem Loopback-/Private-/Link-Local-Host (`localhost`, `127.0.0.1`, `::1`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `fe80::/10`) oder einem `.local`-mDNS-Namen (Local-Mode + self-hosted-im-LAN-ohne-TLS); andere Origins (insb. öffentliche Hosts über `http://`) → `400 invalid_request`, ohne Tray-Popup. Das Tray-Allow/Deny bleibt das eigentliche Sicherheitsgate — diese Prüfung grenzt nur ein, welche Origins das Popup überhaupt auslösen dürfen.
 - Rate-Limit (10/Min) verhindert Popup-Flooding durch wiederholte Requests.
 
 ### `GET /api/v1/library` (Auth)

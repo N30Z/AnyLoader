@@ -9,10 +9,11 @@ focus bands.  Set the LOG_LEVEL env var (or handler level) to control verbosity:
     COVER   = 14  cover resolution decisions + download_cover steps
     SEARCH  = 16  search orchestration (hits, merge, enrich)
     EXTRACT = 18  provider extraction steps
+    HELPER  = 19  AnyLoader Helper companion API (resolve/manifest/releases)
     INFO    = 20  normal operational messages
 
 Example:
-    LOG_LEVEL=COVER  →  shows COVER + SEARCH + EXTRACT + INFO + WARNING + ERROR
+    LOG_LEVEL=COVER  →  shows COVER + SEARCH + EXTRACT + HELPER + INFO + WARNING + ERROR
 """
 
 import logging
@@ -21,8 +22,10 @@ TMDB    = 12
 COVER   = 14
 SEARCH  = 16
 EXTRACT = 18
+HELPER  = 19
 
 logging.addLevelName(TMDB,    "TMDB")
 logging.addLevelName(COVER,   "COVER")
 logging.addLevelName(SEARCH,  "SEARCH")
 logging.addLevelName(EXTRACT, "EXTRACT")
+logging.addLevelName(HELPER,  "HELPER")

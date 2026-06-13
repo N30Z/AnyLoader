@@ -17,6 +17,7 @@ A self-hosted download manager and streaming aggregator for anime, series, and m
 - [Adding an Extractor](#adding-an-extractor)
 - [Configuration](#configuration)
 - [Logging](#logging)
+- [AnyLoader Helper](docs/HELPER.md)
 
 ---
 
@@ -37,6 +38,7 @@ A self-hosted download manager and streaming aggregator for anime, series, and m
 - **V3 UI** — React + Babel SPA served at `/` (responsive, desktop and mobile)
 - **Legacy layout** — original vanilla-JS desktop UI at `/legacy` (single-user mode only)
 - **Server mode** — `--serv` flag enables multi-user login, per-user libraries, admin user management, server-side staged direct downloads, and proxied in-browser streaming
+- **AnyLoader Helper** — optional companion app (Windows/macOS) that pairs with your browser to build a real, structured library with resumable downloads on your own device, even in Server Mode (see [docs/HELPER.md](docs/HELPER.md))
 
 ---
 
@@ -364,4 +366,4 @@ LOG_LEVEL=INFO python app.py
 
 `LOG_LEVEL` takes priority; if unset, the level falls back to `data/log_levels.json` (`{"level": "..."}`), then defaults to `DEBUG`.
 
-Available levels beyond the standard ones: `TMDB`, `COVER`, `SEARCH`, `EXTRACT`.
+Available levels beyond the standard ones: `TMDB`, `COVER`, `SEARCH`, `EXTRACT`, `HELPER` (AnyLoader Helper companion API — `/api/helper/resolve` etc.).
