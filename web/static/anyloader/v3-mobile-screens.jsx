@@ -568,7 +568,8 @@ function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
 
         <MobilePrefGroup label="Changelog">
           {[
-            { version: "1.7.2", label: "current", entries: ["Fixed Helper self-update on Windows/macOS"] },
+            { version: "1.7.3", label: "current", entries: ["Helper HLS downloads: server-side ffmpeg remux fallback for stubborn CDNs"] },
+            { version: "1.7.2", entries: ["Fixed Helper self-update on Windows/macOS"] },
             { version: "1.7.1", entries: ["Helper HLS downloads fall back to a server-side proxy if a CDN rejects the direct request"] },
             { version: "1.7.0", entries: ["Library highlights already-downloaded episodes/movies", "Play now plays them locally instead of streaming"] },
             { version: "1.6.0", entries: ["Open uncached series/movies now fall back to live search", "Mobile search now has type, provider & sort filters", "Fixed disabled providers still being used in search", "aether.mom now disabled by default", "Subs, favourites & downloads cached in the background", "Stale/failed caches auto-refresh; manual re-cache button"] },

@@ -1559,8 +1559,14 @@ function V3PrefAppearance() {
 
 const CHANGELOG = [
   {
-    version: "1.7.2",
+    version: "1.7.3",
     label: "current",
+    entries: [
+      "Added a server-side ffmpeg remux fallback for Helper HLS downloads when CDNs reject proxied variant playlists",
+    ],
+  },
+  {
+    version: "1.7.2",
     entries: [
       "Fixed Helper self-update on Windows/macOS (was installing the release zip in place of the executable, breaking the app)",
     ],
