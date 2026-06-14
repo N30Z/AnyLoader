@@ -356,6 +356,7 @@ function V3HomePage({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQueu
   const [queue, setQueue]   = React.useState(window.SAMPLE_QUEUE || []);
   const [subs, setSubs]     = React.useState(window.SUBSCRIPTIONS || []);
   const [viewAll, setViewAll] = React.useState(null);
+  const [playItem, setPlayItem] = React.useState(null);
   const [version, setVersion] = React.useState(null);
   React.useEffect(() => {
     const id = setInterval(() => {
@@ -469,7 +470,10 @@ function V3HomePage({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQueu
         )}
 
         {/* Continue watching — single horizontal row */}
-        <V3ContinueRow items={SAMPLE_TITLES.continueWatching} />
+        <V3ContinueRow
+          items={SAMPLE_TITLES.continueWatching}
+          onOpen={it => setPlayItem({ title: it.title, ep: it.epLabel, file_path: it.file_path })}
+        />
 
         {/* Rows */}
         <V3Row title="Anime · trending"   kind="anime"  items={SAMPLE_TITLES.anime}  onOpen={onOpenSeries} onViewAll={() => setViewAll({ title: "Anime · trending",  kind: "anime",  items: SAMPLE_TITLES.anime  })} />
@@ -487,11 +491,12 @@ function V3HomePage({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQueu
           onClose={() => setViewAll(null)}
         />
       )}
+      {playItem && <V3VideoPlayer item={playItem} onClose={() => setPlayItem(null)} />}
     </div>
   );
 }
 
-function V3ContinueRow({ items }) {
+function V3ContinueRow({ items, onOpen = () => {} }) {
   if (!items || items.length === 0) return null;
   return (
     <div style={{ marginBottom: 36 }}>
@@ -506,7 +511,7 @@ function V3ContinueRow({ items }) {
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 14 }}>
         {items.map(it => (
-          <div key={it.id} style={{
+          <div key={it.id} onClick={() => onOpen(it)} style={{
             background: v3.bgRaised, border: `1px solid ${v3.borderSoft}`, borderRadius: 8,
             padding: 12, display: "flex", gap: 12, cursor: "pointer",
           }}>

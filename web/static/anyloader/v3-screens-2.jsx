@@ -1559,8 +1559,15 @@ function V3PrefAppearance() {
 
 const CHANGELOG = [
   {
-    version: "1.7.3",
+    version: "1.8.0",
     label: "current",
+    entries: [
+      "Fixed Continue Watching for server mode: per-user progress, one card per series, and resumable from the homepage",
+      "Last minute of an episode/movie now counts as credits and is treated as fully watched",
+    ],
+  },
+  {
+    version: "1.7.3",
     entries: [
       "Added a server-side ffmpeg remux fallback for Helper HLS downloads when CDNs reject proxied variant playlists",
     ],
