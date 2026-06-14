@@ -363,6 +363,7 @@ function V2MobileHomePage() {
 /* ======================================================== */
 function V3MobileHomePage({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQueue = () => {} }) {
   const featured = SAMPLE_TITLES.anime[0] || null;
+  const [playItem, setPlayItem] = React.useState(null);
 
   return (
     <div style={{
@@ -473,6 +474,7 @@ function V3MobileHomePage({ onNavigate = () => {}, onOpenSeries = () => {}, onOp
         </div>
 
         {/* Pick back up — 1-col list */}
+        {SAMPLE_TITLES.continueWatching.length > 0 && (
         <div style={{ padding: "0 24px 24px" }}>
           <div style={{ display: "flex", alignItems: "baseline", marginBottom: 12, gap: 10 }}>
             <h3 style={{ fontFamily: "Geist, sans-serif", fontSize: 16, fontWeight: 600, margin: 0, letterSpacing: "-0.02em" }}>
@@ -481,7 +483,7 @@ function V3MobileHomePage({ onNavigate = () => {}, onOpenSeries = () => {}, onOp
             <div style={{ flex: 1, height: 1, background: v3.borderSoft, marginLeft: 4 }}></div>
           </div>
           {SAMPLE_TITLES.continueWatching.slice(0, 3).map(it => (
-            <div key={it.id} onClick={() => onOpenSeries(it)} style={{
+            <div key={it.id} onClick={() => setPlayItem({ title: it.title, ep: it.epLabel, file_path: it.file_path })} style={{
               display: "flex", gap: 12, padding: "10px 0", borderBottom: `1px solid ${v3.borderSoft}`, cursor: "pointer",
             }}>
               <MediaCover title={it.title} hue={it.hue} kind={it.kind} width={48} aspect="16/9" />
@@ -505,6 +507,7 @@ function V3MobileHomePage({ onNavigate = () => {}, onOpenSeries = () => {}, onOp
             </div>
           ))}
         </div>
+        )}
 
         {/* Carousel rows */}
         {[
@@ -539,6 +542,8 @@ function V3MobileHomePage({ onNavigate = () => {}, onOpenSeries = () => {}, onOp
 
       {/* Bottom nav */}
       <MobileBottomNav active="home" onNavigate={onNavigate} />
+
+      {playItem && <V3VideoPlayer item={playItem} onClose={() => setPlayItem(null)} />}
     </div>
   );
 }

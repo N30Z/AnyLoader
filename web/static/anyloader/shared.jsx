@@ -384,6 +384,11 @@ async function _loadHelperMatch(client, seriesUrl, title) {
 /*   { file_path, title, ep }          — local downloaded file        */
 /*   { episode_url, lang, title, ep }  — online stream via proxy      */
 /* ------------------------------------------------------------------ */
+// The last minute of an episode/movie is treated as credits — don't resume
+// into that window, just start from the beginning again.
+function _shouldResumeProgress(p) {
+  return !!p && p.percentage > 1 && !(p.duration && (p.duration - p.current_time) <= 60);
+}
 function _fmtCastTime(s) {
   if (!s || s < 0) return "0:00";
   const m = Math.floor(s / 60), sec = Math.floor(s % 60);
@@ -501,7 +506,7 @@ function V3VideoPlayer({ item, onClose }) {
           const v = videoRef.current;
           if (!v) return;
           v.src = url;
-          if (p && p.percentage > 1 && p.percentage < 95) {
+          if (_shouldResumeProgress(p)) {
             v.addEventListener("loadedmetadata", () => { v.currentTime = p.current_time; }, { once: true });
           }
           v.play().catch(() => {});
@@ -518,7 +523,7 @@ function V3VideoPlayer({ item, onClose }) {
           const v = videoRef.current;
           if (!v) return;
           v.src = url;
-          if (p && p.percentage > 1 && p.percentage < 95) {
+          if (_shouldResumeProgress(p)) {
             v.addEventListener("loadedmetadata", () => { v.currentTime = p.current_time; }, { once: true });
           }
           v.play().catch(() => {});

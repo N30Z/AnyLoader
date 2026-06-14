@@ -61,25 +61,62 @@ function _toItem(raw, kind) {
   };
 }
 
+// Last minute of an episode/movie counts as the credits — treat it as fully
+// watched so it drops out of "Continue watching" instead of lingering at ~99%.
+function _isInCredits(p) {
+  return !!(p.duration && (p.duration - p.current_time) <= 60);
+}
+
+function _isInProgress(p) {
+  return !!p && p.percentage > 1 && !_isInCredits(p);
+}
+
+// Group key for "one entry per series": the folder name right after
+// ".../Series/" in the stored path. Anything else (movies, loose files)
+// gets its own entry keyed by its file path.
+function _continueWatchingGroup(file) {
+  const parts = file.split(/[\\/]/);
+  const idx = parts.findIndex(p => p.toLowerCase() === "series");
+  if (idx >= 0 && idx + 1 < parts.length) {
+    return { key: `series:${parts[idx + 1]}`, title: parts[idx + 1], kind: "series" };
+  }
+  return { key: `file:${file}`, title: null, kind: "movie" };
+}
+
 function _toContinueWatching(progressMap) {
-  // progressMap: { "/abs/path/file.mp4": { current_time, duration, percentage } }
+  // progressMap: { "/abs/path/file.mp4": { current_time, duration, percentage, last_watched } }
   if (!progressMap) return null;
-  return Object.entries(progressMap)
-    .filter(([, p]) => p.percentage > 1 && p.percentage < 95)
+
+  // Keep only the most recently watched entry per series (movies are their own group).
+  const groups = new Map();
+  for (const [file, p] of Object.entries(progressMap)) {
+    if (!_isInProgress(p)) continue;
+    const { key, title, kind } = _continueWatchingGroup(file);
+    const existing = groups.get(key);
+    if (!existing || (p.last_watched || 0) > (existing.p.last_watched || 0)) {
+      groups.set(key, { file, p, title, kind });
+    }
+  }
+
+  return [...groups.values()]
+    .sort((a, b) => (b.p.last_watched || 0) - (a.p.last_watched || 0))
     .slice(0, 4)
-    .map(([file, p]) => {
+    .map(({ file, p, title, kind }) => {
       const name = file.split(/[\\/]/).pop().replace(/\.[a-z0-9]+$/i, "");
       // Try to extract SxxExx
       const m = name.match(/S(\d+)E(\d+)/i);
       const left = Math.max(0, Math.round((p.duration - p.current_time) / 60));
       const sub = m ? `S${+m[1]} · E${+m[2]} · ${left} min left` : `${left} min left`;
+      const displayTitle = title || name.replace(/[._]/g, " ").trim();
       return {
         id: file,
-        title: name.replace(/[._]/g, " ").trim(),
+        title: displayTitle,
         sub,
+        epLabel: m ? `S${String(+m[1]).padStart(2, "0")}E${String(+m[2]).padStart(2, "0")}` : "",
         progress: p.percentage / 100,
-        kind: "series",
-        hue: _hueFromTitle(name),
+        kind,
+        hue: _hueFromTitle(displayTitle),
+        file_path: file,
       };
     });
 }

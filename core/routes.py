@@ -64,7 +64,7 @@ except Exception as e:
 
 # ── constants ─────────────────────────────────────────────────────────────────
 
-VERSION = "1.7.3"
+VERSION = "1.7.4"
 
 # Cache-busting token for static assets (?v=...). Computed once at import so the
 # browser can cache the ~330 KB of JSX between page loads within a server run;
@@ -2316,6 +2316,7 @@ def register_routes(app) -> None:
                 "current_time": current_time,
                 "duration": duration,
                 "percentage": percentage,
+                "last_watched": time.time(),
             }
             _save_progress(progress, username)
         return jsonify({"success": True})
