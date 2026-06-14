@@ -1559,7 +1559,7 @@ function V3PrefAppearance() {
 
 const CHANGELOG = [
   {
-    version: "1.8.0",
+    version: "1.7.4",
     label: "current",
     entries: [
       "Fixed Continue Watching for server mode: per-user progress, one card per series, and resumable from the homepage",

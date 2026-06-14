@@ -568,7 +568,7 @@ function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
 
         <MobilePrefGroup label="Changelog">
           {[
-            { version: "1.8.0", label: "current", entries: ["Continue Watching fixed for server mode: per-user, one card per series, resumable", "Last minute of an episode/movie counts as credits = fully watched"] },
+            { version: "1.7.4", label: "current", entries: ["Continue Watching fixed for server mode: per-user, one card per series, resumable", "Last minute of an episode/movie counts as credits = fully watched"] },
             { version: "1.7.3", entries: ["Helper HLS downloads: server-side ffmpeg remux fallback for stubborn CDNs"] },
             { version: "1.7.2", entries: ["Fixed Helper self-update on Windows/macOS"] },
             { version: "1.7.1", entries: ["Helper HLS downloads fall back to a server-side proxy if a CDN rejects the direct request"] },
