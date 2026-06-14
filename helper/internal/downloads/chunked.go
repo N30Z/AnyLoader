@@ -384,16 +384,17 @@ func (q *Queue) downloadHLS(ctx context.Context, item *Item, cand Candidate, des
 
 	// -headers forwards all candidate headers (User-Agent, and Referer where
 	// the server sets one for anti-leech hosters) — some HLS CDNs return 403
-	// without it. -allowed_extensions ALL matches _run_ffmpeg_remux in
-	// core/download_manager.py, for playlists referencing non-standard
-	// segment extensions.
+	// without it. ffmpegHLSExtensionArgs matches _ffmpeg_hls_extension_args in
+	// core/download_manager.py, for playlists/segments referencing
+	// non-standard or query-string-bearing URLs.
 	// -f mp4 is required because tempPath ends in ".part", not ".mp4" — without
 	// an explicit format, ffmpeg can't guess a muxer from that extension and
 	// fails with "Error initializing the muxer ...: Invalid argument".
 	// -progress pipe:1 -nostats redirects ffmpeg's machine-readable progress
 	// to stdout (see ffmpeg_progress.go) instead of the default human-readable
 	// stats lines on stderr.
-	args := []string{"-headers", ffmpegHeaders(cand.Headers), "-allowed_extensions", "ALL"}
+	args := []string{"-headers", ffmpegHeaders(cand.Headers)}
+	args = append(args, ffmpegHLSExtensionArgs(ffmpegPath)...)
 	args = append(args, "-y", "-i", cand.URL, "-c", "copy", "-f", "mp4", "-progress", "pipe:1", "-nostats", tempPath)
 
 	var stderr safeStderr

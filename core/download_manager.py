@@ -359,12 +359,45 @@ def remux_hls_to_mp4(download_id: str, url: str, user_agent: str, dest: Path) ->
     return False, detail
 
 
+_FFMPEG_HLS_EXT_ARGS: list[str] | None = None
+
+
+def ffmpeg_hls_extension_args() -> list[str]:
+    """-allowed_extensions ALL, plus -allowed_segment_extensions ALL and
+    -extension_picky 0 on ffmpeg builds that support them (added in FFmpeg 8),
+    so the hls demuxer doesn't reject playlists/segments whose URLs don't end
+    in a recognized extension — e.g. the query-string-bearing URLs from
+    /api/stream-proxy. FFmpeg 8's test_segment() returns immediately if
+    extension_picky is 0, which alone disables both the
+    "not in allowed_segment_extensions" and "detected format ... mismatches
+    allowed extensions" errors; allowed_segment_extensions ALL is kept too for
+    defense in depth. Probed once and cached, since older ffmpeg errors out
+    entirely on these unrecognized options.
+    """
+    global _FFMPEG_HLS_EXT_ARGS
+    if _FFMPEG_HLS_EXT_ARGS is None:
+        args = ["-allowed_extensions", "ALL"]
+        try:
+            out = subprocess.run(
+                ["ffmpeg", "-hide_banner", "-h", "demuxer=hls"],
+                capture_output=True, text=True, timeout=10,
+            ).stdout
+            if "allowed_segment_extensions" in out:
+                args += ["-allowed_segment_extensions", "ALL"]
+            if "extension_picky" in out:
+                args += ["-extension_picky", "0"]
+        except Exception:
+            pass
+        _FFMPEG_HLS_EXT_ARGS = args
+    return _FFMPEG_HLS_EXT_ARGS
+
+
 def _run_ffmpeg_remux(download_id: str, url: str, user_agent: str, dest: Path,
                        extra_args: list[str]) -> tuple[bool, str]:
     cmd = [
         "ffmpeg", "-y",
         "-headers", f"User-Agent: {user_agent}\r\n",
-        "-allowed_extensions", "ALL",
+        *ffmpeg_hls_extension_args(),
         "-fflags", "+genpts",
         "-i", url,
         "-c", "copy",
@@ -1075,7 +1108,7 @@ def _download_m3u8_ffmpeg(download_id: str, url: str, dest: Path) -> None:
     cmd = [
         "ffmpeg", "-y",
         "-headers", "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64)\r\nReferer: https://aniworld.to/\r\n",
-        "-allowed_extensions", "ALL",
+        *ffmpeg_hls_extension_args(),
         "-i", url,
         "-c", "copy",
         "-f", "mp4",

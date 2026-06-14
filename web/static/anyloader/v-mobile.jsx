@@ -483,10 +483,10 @@ function V3MobileHomePage({ onNavigate = () => {}, onOpenSeries = () => {}, onOp
             <div style={{ flex: 1, height: 1, background: v3.borderSoft, marginLeft: 4 }}></div>
           </div>
           {SAMPLE_TITLES.continueWatching.slice(0, 3).map(it => (
-            <div key={it.id} onClick={() => setPlayItem({ title: it.title, ep: it.epLabel, file_path: it.file_path })} style={{
+            <div key={it.id} onClick={() => setPlayItem({ title: it.title, ep: it.epLabel, file_path: it.file_path, episode_url: it.episode_url })} style={{
               display: "flex", gap: 12, padding: "10px 0", borderBottom: `1px solid ${v3.borderSoft}`, cursor: "pointer",
             }}>
-              <MediaCover title={it.title} hue={it.hue} kind={it.kind} width={48} aspect="16/9" />
+              <MediaCover title={it.title} cover={it.cover} hue={it.hue} kind={it.kind} width={48} aspect="16/9" />
               <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
                 <div style={{ fontFamily: "Geist, sans-serif", fontWeight: 600, fontSize: 13, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                   {it.title}

@@ -64,7 +64,7 @@ except Exception as e:
 
 # ── constants ─────────────────────────────────────────────────────────────────
 
-VERSION = "1.7.6"
+VERSION = "1.7.7"
 
 # Cache-busting token for static assets (?v=...). Computed once at import so the
 # browser can cache the ~330 KB of JSX between page loads within a server run;
@@ -722,6 +722,199 @@ def _find_local_movie(download_dir: str, title: str) -> str | None:
             if needle in hay or hay in needle:
                 return str(f)
     return None
+
+
+# ── helpers: continue-watching ────────────────────────────────────────────────
+
+# Matches the season/episode segments used by aniworld.to and s.to URLs,
+# e.g. ".../staffel-3/episode-8".
+_STREAM_SE_RE = re.compile(r"staffel-(\d+)/episode-(\d+)", re.I)
+_HEX_HASH_RE = re.compile(r"^[0-9a-f]{16,}$", re.I)
+
+# Cache of resolved TMDB covers for continue-watching titles (process lifetime).
+_cw_cover_cache: dict[tuple[str, str], str | None] = {}
+_cw_cover_lock = threading.Lock()
+
+
+def _progress_in_credits(p: dict) -> bool:
+    duration = p.get("duration") or 0
+    current_time = p.get("current_time") or 0
+    return bool(duration) and (duration - current_time) <= 60
+
+
+def _progress_in_progress(p: dict) -> bool:
+    return (p.get("percentage") or 0) > 1 and not _progress_in_credits(p)
+
+
+def _humanize_slug(slug: str) -> str:
+    return re.sub(r"[._-]+", " ", slug).strip().title()
+
+
+_TRAILING_YEAR_RE = re.compile(r"-((?:19|20)\d{2})$")
+
+
+def _movie_slug_from_parts(parts: list[str]) -> tuple[str, str | None]:
+    """Best-effort title slug (and release year, if present) from the last path
+    segment(s) of a hoster URL, e.g. "10993-rush-alles-fur-den-sieg-stream.html"
+    -> ("rush-alles-fur-den-sieg", None), "wonka-2023.html" -> ("wonka", "2023")."""
+    if not parts:
+        return "", None
+    cand = re.sub(r"\.\w+$", "", parts[-1])
+    if _HEX_HASH_RE.match(cand) and len(parts) >= 2:
+        cand = re.sub(r"\.\w+$", "", parts[-2])
+    cand = re.sub(r"^\d+-", "", cand)
+    cand = re.sub(r"-stream$", "", cand, flags=re.I)
+    year = None
+    m = _TRAILING_YEAR_RE.search(cand)
+    if m:
+        year = m.group(1)
+        cand = cand[:m.start()]
+    return cand, year
+
+
+def _continue_watching_group(file_key: str) -> dict:
+    """Classify a watch-progress key as either a streamed episode URL or a
+    locally downloaded file, returning grouping/display info so episodes of
+    the same series collapse into a single "pick back up" entry."""
+    if file_key.startswith(("http://", "https://")):
+        parsed = urlparse(file_key)
+        parts = [p for p in parsed.path.split("/") if p]
+        season = episode = None
+        m = _STREAM_SE_RE.search(parsed.path)
+        if m:
+            season, episode = int(m.group(1)), int(m.group(2))
+
+        # Series URLs look like ".../<slug>/staffel-N/episode-M" or
+        # ".../<slug>/filme/film-N" — the slug is the segment right before that.
+        slug = None
+        for i, part in enumerate(parts):
+            if part.lower().startswith("staffel-") or part.lower() == "filme":
+                slug = parts[i - 1] if i > 0 else None
+                break
+
+        if slug:
+            return {
+                "group_key": f"stream:{parsed.netloc}:{slug}",
+                "title": _humanize_slug(slug),
+                "kind": "series",
+                "season": season, "episode": episode, "year": None,
+                "is_stream": True,
+            }
+
+        slug, year = _movie_slug_from_parts(parts)
+        return {
+            "group_key": f"file:{file_key}",
+            "title": _humanize_slug(slug) if slug else parsed.netloc,
+            "kind": "movie",
+            "season": None, "episode": None, "year": year,
+            "is_stream": True,
+        }
+
+    parts = re.split(r"[\\/]", file_key)
+    lower = [p.lower() for p in parts]
+    if "series" in lower:
+        idx = lower.index("series")
+        if idx + 1 < len(parts):
+            return {
+                "group_key": f"series:{parts[idx + 1]}",
+                "title": parts[idx + 1],
+                "kind": "series",
+                "season": None, "episode": None, "year": None,
+                "is_stream": False,
+            }
+    return {
+        "group_key": f"file:{file_key}",
+        "title": None,
+        "kind": "movie",
+        "season": None, "episode": None, "year": None,
+        "is_stream": False,
+    }
+
+
+def _cw_cover(title: str, kind: str, year: str | None = None) -> str | None:
+    media_type = "series" if kind == "series" else "movie"
+    cache_key = (title.lower(), media_type, year)
+    with _cw_cover_lock:
+        if cache_key in _cw_cover_cache:
+            return _cw_cover_cache[cache_key]
+    cover = get_cover_url(title, year=year, media_type=media_type)
+    with _cw_cover_lock:
+        _cw_cover_cache[cache_key] = cover
+    return cover
+
+
+def _build_continue_watching_item(file_key: str, p: dict, info: dict, download_dir: str) -> dict:
+    title, season, episode = info["title"], info["season"], info["episode"]
+
+    if info["is_stream"]:
+        cover = _cw_cover(title, info["kind"], info.get("year"))
+        file_path, episode_url = None, file_key
+    else:
+        name = Path(file_key).stem
+        if season is None:
+            m = re.search(r"S(\d+)E(\d+)", name, re.I)
+            if m:
+                season, episode = int(m.group(1)), int(m.group(2))
+        if not title:
+            title = re.sub(r"[._]", " ", name).strip()
+
+        cover = None
+        if info["kind"] == "series":
+            cover = _find_cover(Path(download_dir) / "Series" / title)
+        if not cover:
+            sidecar = Path(file_key).with_suffix(".jpg")
+            if sidecar.exists():
+                cover = f"/api/files/stream?path={quote(str(sidecar), safe='')}"
+        if not cover:
+            cover = _cw_cover(title, info["kind"])
+        file_path, episode_url = file_key, None
+
+    left = max(0, round(((p.get("duration") or 0) - (p.get("current_time") or 0)) / 60))
+    if season is not None and episode is not None:
+        ep_label = f"S{season:02d}E{episode:02d}"
+        sub = f"S{season} · E{episode} · {left} min left"
+    else:
+        ep_label = ""
+        sub = f"{left} min left"
+
+    return {
+        "id": file_key,
+        "title": title,
+        "sub": sub,
+        "epLabel": ep_label,
+        "progress": (p.get("percentage") or 0) / 100,
+        "kind": info["kind"],
+        "cover": cover,
+        "file_path": file_path,
+        "episode_url": episode_url,
+    }
+
+
+def _build_continue_watching(progress: dict, download_dir: str) -> list[dict]:
+    """Collapse the raw watch-progress map (keyed by file path or episode URL)
+    into up to 4 "pick back up" entries, one per series/movie."""
+    groups: dict[str, dict] = {}
+    for file_key, p in progress.items():
+        if not _progress_in_progress(p):
+            continue
+        info = _continue_watching_group(file_key)
+        last_watched = p.get("last_watched") or 0
+        existing = groups.get(info["group_key"])
+        if not existing or last_watched > (existing["p"].get("last_watched") or 0):
+            groups[info["group_key"]] = {"file_key": file_key, "p": p, "info": info}
+
+    selected = sorted(
+        groups.values(), key=lambda g: g["p"].get("last_watched") or 0, reverse=True
+    )[:4]
+    if not selected:
+        return []
+
+    import concurrent.futures
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(selected)) as ex:
+        return list(ex.map(
+            lambda g: _build_continue_watching_item(g["file_key"], g["p"], g["info"], download_dir),
+            selected,
+        ))
 
 
 def _search_fallback_sources(title: str) -> list[dict]:
@@ -1582,7 +1775,7 @@ def register_routes(app) -> None:
             return "Missing url", 400
         _ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
         try:
-            upstream_headers = {"User-Agent": _ua}
+            upstream_headers = {"User-Agent": _ua, "Accept-Encoding": "identity"}
             if urlparse(target_url).path.endswith(".m3u8"):
                 upstream = requests.get(target_url, timeout=30, headers=upstream_headers)
                 if not upstream.ok:
@@ -1846,6 +2039,11 @@ def register_routes(app) -> None:
                 )
 
             upstream_headers = dict(_HEADERS)
+            # requests advertises gzip/deflate by default and transparently
+            # decompresses in iter_content(), but the upstream Content-Length
+            # below would still reflect the compressed size — a mismatch that
+            # makes ffmpeg truncate segments mid-read. identity avoids that.
+            upstream_headers["Accept-Encoding"] = "identity"
             range_header = request.headers.get("Range")
             if range_header:
                 upstream_headers["Range"] = range_header
@@ -1900,7 +2098,7 @@ def register_routes(app) -> None:
         cmd = [
             "ffmpeg", "-loglevel", "error",
             "-headers", f"User-Agent: {_HEADERS['User-Agent']}\r\n",
-            "-allowed_extensions", "ALL",
+            *download_manager.ffmpeg_hls_extension_args(),
             "-fflags", "+genpts",
             "-i", target_url,
             "-c", "copy",
@@ -2378,6 +2576,16 @@ def register_routes(app) -> None:
             }
             _save_progress(progress, username)
         return jsonify({"success": True})
+
+    @app.route("/api/continue-watching")
+    @login_required
+    def api_continue_watching():
+        username = session.get("username") if server_mode else None
+        with _progress_lock:
+            progress = _load_progress(username)
+        prefs = _load_prefs()
+        items = _build_continue_watching(progress, prefs.get("download_dir", "downloads"))
+        return jsonify({"success": True, "items": items})
 
     # ── API: popular & new (homepage grids) ───────────────────────────────────
 

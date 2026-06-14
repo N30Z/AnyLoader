@@ -83,6 +83,7 @@ const api = {
   async saveProgress(file, current_time, duration) {
     return _fetch("POST", "/api/watch-progress", { file, current_time, duration });
   },
+  async continueWatching()        { return (await _fetch("GET", "/api/continue-watching")).items; },
 
   /* ── Popular / new (per-provider) ───────────────────────────────── */
   async popularAniworld(force)    { return _fetch("GET", `/api/popular-new${force ? "?force=true" : ""}`); },

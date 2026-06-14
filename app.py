@@ -246,7 +246,7 @@ if __name__ == "__main__":
                         help="TLS certificate file (enables HTTPS, required for PWA on Android)")
     parser.add_argument("--key",   default=os.environ.get("SSL_KEY"),  metavar="key.pem",
                         help="TLS private key file")
-    parser.add_argument("--debug", action="store_true", default=True)
+    parser.add_argument("--debug", action="store_true", default=False)
     parser.add_argument("--serv", action="store_true", default=False,
                         help="Enable Server Mode (multi-user login, per-user data, direct downloads)")
     args = parser.parse_args()

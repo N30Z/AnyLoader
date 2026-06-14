@@ -534,25 +534,30 @@ function V3VideoPlayer({ item, onClose }) {
     } else if (item.episode_url) {
       const body = { url: item.episode_url, lang: item.lang || "" };
       if (item.all_urls && item.all_urls.length > 1) body.all_urls = item.all_urls;
-      fetch("/api/stream-play", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      })
-        .then(r => r.json())
-        .then(data => {
+      Promise.all([
+        fetch("/api/stream-play", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }).then(r => r.json()),
+        fetch("/api/watch-progress").then(r => r.json()).catch(() => ({})),
+      ])
+        .then(([data, progressData]) => {
           if (!data.success) { setResolveError(data.error || "Failed to resolve stream"); setResolving(false); return; }
           setResolving(false);
           const v = videoRef.current;
           if (!v) return;
+          const p = progressData.progress && progressData.progress[progressKey];
+          const resume = () => { if (_shouldResumeProgress(p)) v.currentTime = p.current_time; };
           if (data.is_hls && window.Hls && window.Hls.isSupported()) {
             const hls = new window.Hls();
             hlsRef.current = hls;
             hls.loadSource(data.url);
             hls.attachMedia(v);
-            hls.on(window.Hls.Events.MANIFEST_PARSED, () => v.play().catch(() => {}));
+            hls.on(window.Hls.Events.MANIFEST_PARSED, () => { resume(); v.play().catch(() => {}); });
           } else {
             v.src = data.url;
+            v.addEventListener("loadedmetadata", resume, { once: true });
             v.play().catch(() => {});
           }
         })

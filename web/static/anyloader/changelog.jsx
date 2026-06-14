@@ -2,8 +2,15 @@
 // (desktop: v3-screens-2.jsx, mobile: v3-mobile-screens.jsx).
 const CHANGELOG = [
   {
-    version: "1.7.6",
+    version: "1.7.7",
     label: "current",
+    entries: [
+      "Fixed Continue Watching opening online-stream entries via the local file browser (404) instead of resolving the stream",
+      "Continue Watching now shows the proper series/movie title, episode, and cover art for online streams, and resumes playback position",
+    ],
+  },
+  {
+    version: "1.7.6",
     entries: [
       "Fixed AnyLoader Helper HLS downloads sometimes saving a ~4KB stub file when the server-side remux fallback failed",
       "Merged the desktop and mobile in-app changelogs into a single shared source",

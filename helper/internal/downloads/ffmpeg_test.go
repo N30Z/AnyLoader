@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 )
 
@@ -75,6 +76,40 @@ func TestFindFFmpeg_PathFallback(t *testing.T) {
 	if got == "" {
 		t.Error("FindFFmpeg returned empty path")
 	}
+}
+
+func TestFFmpegHLSExtensionArgs(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake ffmpeg is a shell script, not runnable on windows")
+	}
+
+	writeFakeFFmpeg := func(t *testing.T, helpOutput string) string {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "ffmpeg")
+		script := "#!/bin/sh\ncat <<'EOF'\n" + helpOutput + "\nEOF\n"
+		if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+			t.Fatalf("write fake ffmpeg: %v", err)
+		}
+		return path
+	}
+
+	t.Run("supported", func(t *testing.T) {
+		path := writeFakeFFmpeg(t, "  -allowed_segment_extensions <string>  ...\n  -extension_picky <boolean>  ...")
+		got := ffmpegHLSExtensionArgs(path)
+		want := []string{"-allowed_extensions", "ALL", "-allowed_segment_extensions", "ALL", "-extension_picky", "0"}
+		if !slices.Equal(got, want) {
+			t.Errorf("ffmpegHLSExtensionArgs() = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("unsupported", func(t *testing.T) {
+		path := writeFakeFFmpeg(t, "  -allowed_extensions <string>  ...")
+		got := ffmpegHLSExtensionArgs(path)
+		want := []string{"-allowed_extensions", "ALL"}
+		if !slices.Equal(got, want) {
+			t.Errorf("ffmpegHLSExtensionArgs() = %v, want %v", got, want)
+		}
+	})
 }
 
 func TestFFmpegBinaryName(t *testing.T) {

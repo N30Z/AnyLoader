@@ -61,64 +61,14 @@ function _toItem(raw, kind) {
   };
 }
 
-// Last minute of an episode/movie counts as the credits — treat it as fully
-// watched so it drops out of "Continue watching" instead of lingering at ~99%.
-function _isInCredits(p) {
-  return !!(p.duration && (p.duration - p.current_time) <= 60);
-}
-
-function _isInProgress(p) {
-  return !!p && p.percentage > 1 && !_isInCredits(p);
-}
-
-// Group key for "one entry per series": the folder name right after
-// ".../Series/" in the stored path. Anything else (movies, loose files)
-// gets its own entry keyed by its file path.
-function _continueWatchingGroup(file) {
-  const parts = file.split(/[\\/]/);
-  const idx = parts.findIndex(p => p.toLowerCase() === "series");
-  if (idx >= 0 && idx + 1 < parts.length) {
-    return { key: `series:${parts[idx + 1]}`, title: parts[idx + 1], kind: "series" };
+// Normalise a /api/continue-watching item to the screen's mock-data shape
+// (adds the colour hue, upgrades low-res TMDB cover thumbnails).
+function _toContinueWatchingItem(item) {
+  let cover = item.cover || "";
+  if (cover && cover.includes("image.tmdb.org")) {
+    cover = cover.replace(/\/w\d+\//, "/w500/");
   }
-  return { key: `file:${file}`, title: null, kind: "movie" };
-}
-
-function _toContinueWatching(progressMap) {
-  // progressMap: { "/abs/path/file.mp4": { current_time, duration, percentage, last_watched } }
-  if (!progressMap) return null;
-
-  // Keep only the most recently watched entry per series (movies are their own group).
-  const groups = new Map();
-  for (const [file, p] of Object.entries(progressMap)) {
-    if (!_isInProgress(p)) continue;
-    const { key, title, kind } = _continueWatchingGroup(file);
-    const existing = groups.get(key);
-    if (!existing || (p.last_watched || 0) > (existing.p.last_watched || 0)) {
-      groups.set(key, { file, p, title, kind });
-    }
-  }
-
-  return [...groups.values()]
-    .sort((a, b) => (b.p.last_watched || 0) - (a.p.last_watched || 0))
-    .slice(0, 4)
-    .map(({ file, p, title, kind }) => {
-      const name = file.split(/[\\/]/).pop().replace(/\.[a-z0-9]+$/i, "");
-      // Try to extract SxxExx
-      const m = name.match(/S(\d+)E(\d+)/i);
-      const left = Math.max(0, Math.round((p.duration - p.current_time) / 60));
-      const sub = m ? `S${+m[1]} · E${+m[2]} · ${left} min left` : `${left} min left`;
-      const displayTitle = title || name.replace(/[._]/g, " ").trim();
-      return {
-        id: file,
-        title: displayTitle,
-        sub,
-        epLabel: m ? `S${String(+m[1]).padStart(2, "0")}E${String(+m[2]).padStart(2, "0")}` : "",
-        progress: p.percentage / 100,
-        kind,
-        hue: _hueFromTitle(displayTitle),
-        file_path: file,
-      };
-    });
+  return { ...item, cover, hue: _hueFromTitle(item.title) };
 }
 
 /* ── shared loader hook ──────────────────────────────────────────── */
@@ -157,10 +107,10 @@ function LiveV3HomePage({ mobile = false, ...props }) {
       api.popularSto().catch(() => ({ popular: [], new: [] })),
       api.popularMovie4k().catch(() => ({ popular: [], new: [] })),
       api.mediaStats().catch(() => null),
-      api.watchProgress().catch(() => ({})),
+      api.continueWatching().catch(() => []),
       api.subscriptions().catch(() => ({ subscriptions: [] })),
     ]),
-    ([aw, sto, m4k, stats, wp, subsData]) => {
+    ([aw, sto, m4k, stats, cw, subsData]) => {
       if (aw.popular?.length)  window.SAMPLE_TITLES.anime  = aw.popular.slice(0, 30).map(x => _toItem(x, "anime"));
       if (sto.popular?.length) window.SAMPLE_TITLES.series = sto.popular.slice(0, 30).map(x => _toItem(x, "series"));
       if (m4k.popular?.length) window.SAMPLE_TITLES.movies = m4k.popular.slice(0, 30).map(x => _toItem(x, "movie"));
@@ -170,8 +120,7 @@ function LiveV3HomePage({ mobile = false, ...props }) {
         window.STATS.size     = stats.size     ?? window.STATS.size;
       }
       window.STATS.subscriptions = (subsData?.subscriptions || []).length;
-      const cw = _toContinueWatching(wp);
-      if (cw && cw.length) window.SAMPLE_TITLES.continueWatching = cw;
+      window.SAMPLE_TITLES.continueWatching = (cw || []).map(_toContinueWatchingItem);
     }
   );
   const Screen = mobile ? V3MobileHomePage : V3HomePage;

@@ -472,7 +472,7 @@ function V3HomePage({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQueu
         {/* Continue watching — single horizontal row */}
         <V3ContinueRow
           items={SAMPLE_TITLES.continueWatching}
-          onOpen={it => setPlayItem({ title: it.title, ep: it.epLabel, file_path: it.file_path })}
+          onOpen={it => setPlayItem({ title: it.title, ep: it.epLabel, file_path: it.file_path, episode_url: it.episode_url })}
         />
 
         {/* Rows */}
@@ -515,7 +515,7 @@ function V3ContinueRow({ items, onOpen = () => {} }) {
             background: v3.bgRaised, border: `1px solid ${v3.borderSoft}`, borderRadius: 8,
             padding: 12, display: "flex", gap: 12, cursor: "pointer",
           }}>
-            <MediaCover title={it.title} hue={it.hue} kind={it.kind} width={56} />
+            <MediaCover title={it.title} cover={it.cover} hue={it.hue} kind={it.kind} width={56} />
             <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
               <div style={{ fontFamily: "Geist, sans-serif", fontWeight: 600, fontSize: 12.5, color: v3.text, lineHeight: 1.2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                 {it.title}
