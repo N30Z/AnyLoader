@@ -2486,7 +2486,8 @@ def register_routes(app) -> None:
     @app.route("/api/queue-status")
     @login_required
     def api_queue_status():
-        status = download_manager.get_queue_status()
+        username = session.get("username") if server_mode else None
+        status = download_manager.get_queue_status(username)
         return jsonify({"success": True, "queue": status})
 
     @app.route("/api/queue/cancel/<download_id>", methods=["POST"])
@@ -2499,8 +2500,9 @@ def register_routes(app) -> None:
     @app.route("/api/queue/restart/<download_id>", methods=["POST"])
     @login_required
     def api_queue_restart(download_id):
+        username = session.get("username") if server_mode else None
         prefs = _load_prefs()
-        ok = download_manager.restart(download_id, prefs)
+        ok = download_manager.restart(download_id, prefs, username)
         return jsonify({"success": ok})
 
     # ── API: download-path ────────────────────────────────────────────────────

@@ -25,6 +25,12 @@ type hlsStageStatus struct {
 	Error  string `json:"error,omitempty"`
 }
 
+// stagedHLSDownloadRetries is the number of attempts for downloading the
+// staged .ts file from the AnyLoader server. Transient TLS errors (e.g.
+// "tls: bad record MAC") are common over long-lived connections; retrying
+// with a fresh connection usually succeeds.
+const stagedHLSDownloadRetries = 3
+
 // downloadStagedHLS handles a "remux" candidate produced by
 // /api/helper/resolve: the AnyLoader server concatenates an HLS stream's
 // segments into one raw .ts file server-side (no ffmpeg involved, so it
@@ -40,17 +46,33 @@ func (q *Queue) downloadStagedHLS(ctx context.Context, item *Item, cand Candidat
 	tsPath := dest + ".ts"
 	defer os.Remove(tsPath)
 
-	headers := mergeHeaders(cand.Headers)
-	total, acceptsRanges, etag, lastModified, err := probeURL(ctx, q.client, cand.URL, headers)
-	if err == nil && total > 0 && acceptsRanges {
-		if err := q.downloadRanged(ctx, item, cand.URL, headers, tsPath, total, 1, etag, lastModified); err != nil {
-			return err
+	var lastErr error
+	for attempt := 0; attempt < stagedHLSDownloadRetries; attempt++ {
+		if attempt > 0 {
+			q.logger.Warn("retrying staged HLS download", "id", item.ID, "attempt", attempt+1, "error", lastErr)
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(time.Duration(attempt) * 2 * time.Second):
+			}
 		}
-	} else if err := q.downloadStream(ctx, item, cand.URL, headers, tsPath); err != nil {
-		return err
-	}
 
-	return q.remuxLocalFile(ctx, item, tsPath, dest, ffmpegPath)
+		headers := mergeHeaders(cand.Headers)
+		total, acceptsRanges, etag, lastModified, err := probeURL(ctx, q.client, cand.URL, headers)
+		if err == nil && total > 0 && acceptsRanges {
+			err = q.downloadRanged(ctx, item, cand.URL, headers, tsPath, total, 1, etag, lastModified)
+		} else {
+			err = q.downloadStream(ctx, item, cand.URL, headers, tsPath)
+		}
+		if err == nil {
+			return q.remuxLocalFile(ctx, item, tsPath, dest, ffmpegPath)
+		}
+		lastErr = err
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+	}
+	return lastErr
 }
 
 // waitForHLSStage polls cand.StatusURL until the server reports the staged
