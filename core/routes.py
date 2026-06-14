@@ -236,7 +236,13 @@ def _emulate_range_response(upstream: "requests.Response", range_header: str | N
     Returns (body_iterable, status_code); mutates resp_headers in place.
     """
     if not range_header or upstream.status_code != 200:
-        return upstream.iter_content(65536), upstream.status_code
+        def body1():
+            try:
+                yield from upstream.iter_content(65536)
+            finally:
+                upstream.close()
+
+        return body1(), upstream.status_code
 
     m = re.match(r"bytes=(\d+)-(\d*)", range_header)
     if not m or (m.group(1) == "0" and not m.group(2)):
@@ -249,22 +255,34 @@ def _emulate_range_response(upstream: "requests.Response", range_header: str | N
     length = (end - start + 1) if end is not None else (total - start if total is not None else None)
 
     def body():
-        skip = start
-        remaining = length
-        for chunk in upstream.iter_content(65536):
-            if skip:
-                if len(chunk) <= skip:
-                    skip -= len(chunk)
-                    continue
-                chunk = chunk[skip:]
-                skip = 0
-            if remaining is not None:
-                if remaining <= 0:
-                    break
-                if len(chunk) > remaining:
-                    chunk = chunk[:remaining]
-                remaining -= len(chunk)
-            yield chunk
+        try:
+            skip = start
+            remaining = length
+
+            for chunk in upstream.iter_content(
+                chunk_size=65536,
+                decode_unicode=False,
+                    ):
+                if skip:
+                    if len(chunk) <= skip:
+                        skip -= len(chunk)
+                        continue
+                    chunk = chunk[skip:]
+                    skip = 0
+
+                if remaining is not None:
+                    if remaining <= 0:
+                        break
+
+                    if len(chunk) > remaining:
+                        chunk = chunk[:remaining]
+
+                    remaining -= len(chunk)
+
+                yield chunk
+
+        finally:
+            upstream.close()
 
     if total is not None:
         range_end = end if end is not None else total - 1
@@ -1869,7 +1887,11 @@ def register_routes(app) -> None:
             return "Missing url", 400
         _ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
         try:
-            upstream_headers = {"User-Agent": _ua, "Accept-Encoding": "identity"}
+            upstream_headers = {
+                "User-Agent": _ua,
+                "Accept-Encoding": "identity",
+                "Connection": "close",
+             }
             if urlparse(target_url).path.endswith(".m3u8"):
                 upstream = requests.get(target_url, timeout=30, headers=upstream_headers)
                 if not upstream.ok:
