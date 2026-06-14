@@ -4,11 +4,12 @@ set -e
 REPO="N30Z/AnyLoader"
 TMP_DIR=$(mktemp -d)
 
-# Neuestes Release herunterladen
-gh release download \
+# Neuestes Release herunterladen (ALLE Assets)
+gh release download latest \
     --repo "$REPO" \
     --dir "$TMP_DIR" \
-    --clobber
+    --clobber \
+    --pattern "*"
 
 # Manifest ersetzen
 install -D -m 644 \
