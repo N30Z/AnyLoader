@@ -106,14 +106,19 @@ def enqueue(
     return ids
 
 
-def get_queue_status() -> dict:
+def get_queue_status(username: str | None = None) -> dict:
     """
     Return the queue split into active and completed lists.
     Matches the shape the frontend expects from /api/queue-status.
+
+    When `username` is given (server mode), only entries owned by that user
+    are returned.
     """
     active, completed = [], []
     with _lock:
         for entry in _queue.values():
+            if username is not None and entry.get("username") != username:
+                continue
             if entry["status"] in ("completed", "error", "cancelled"):
                 completed.append(dict(entry))
             else:
@@ -121,11 +126,13 @@ def get_queue_status() -> dict:
     return {"active": active, "completed": completed}
 
 
-def restart(download_id: str, preferences: dict) -> bool:
+def restart(download_id: str, preferences: dict, username: str | None = None) -> bool:
     """Re-queue a failed or cancelled download using the same URL and language."""
     with _lock:
         entry = _queue.get(download_id)
         if not entry or entry["status"] not in ("error", "cancelled"):
+            return False
+        if username is not None and entry.get("username") != username:
             return False
         entry.update({
             "status": "pending",
@@ -619,27 +626,52 @@ def convert_to_mp4(download_id: str, src: Path, dest: Path) -> tuple[bool, str]:
 
 
 def _run_ffmpeg_progress(download_id: str, cmd: list[str], dest: Path) -> tuple[bool, str]:
-    proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     stderr_tail: list[str] = []
     duration_s: float | None = None
-    for line in proc.stderr:
-        if _is_cancelled(download_id):
-            proc.kill()
+    buf = b""
+    while True:
+        chunk = proc.stderr.read(4096)
+        if not chunk:
             break
-        stderr_tail.append(line.rstrip())
-        if len(stderr_tail) > 20:
-            stderr_tail.pop(0)
-        if duration_s is None:
-            m = re.search(r"Duration:\s*(\d+):(\d+):(\d+\.?\d*)", line)
-            if m:
+        buf += chunk
+        while b"\r" in buf or b"\n" in buf:
+            idx_r = buf.find(b"\r")
+            idx_n = buf.find(b"\n")
+            if idx_r == -1:
+                idx = idx_n
+            elif idx_n == -1:
+                idx = idx_r
+            else:
+                idx = min(idx_r, idx_n)
+            line = buf[:idx].decode("utf-8", errors="replace")
+            buf = buf[idx + 1:]
+            if not line.strip():
+                continue
+            if _is_cancelled(download_id):
+                proc.kill()
+                proc.wait()
+                return False, "cancelled"
+            stderr_tail.append(line.rstrip())
+            if len(stderr_tail) > 20:
+                stderr_tail.pop(0)
+            if duration_s is None:
+                m = re.search(r"Duration:\s*(\d+):(\d+):(\d+\.?\d*)", line)
+                if m:
+                    h, mn, s = int(m.group(1)), int(m.group(2)), float(m.group(3))
+                    duration_s = h * 3600 + mn * 60 + s
+            m = re.search(r"time=(\d+):(\d+):(\d+\.?\d*)", line)
+            if m and duration_s:
                 h, mn, s = int(m.group(1)), int(m.group(2)), float(m.group(3))
-                duration_s = h * 3600 + mn * 60 + s
-        m = re.search(r"time=(\d+):(\d+):(\d+\.?\d*)", line)
-        if m and duration_s:
-            h, mn, s = int(m.group(1)), int(m.group(2)), float(m.group(3))
-            elapsed = h * 3600 + mn * 60 + s
-            pct = round(min(elapsed / duration_s * 100, 99.9), 1)
-            _set(download_id, progress=pct, current_episode_progress=pct)
+                elapsed = h * 3600 + mn * 60 + s
+                pct = round(min(elapsed / duration_s * 100, 99.9), 1)
+                _set(download_id, progress=pct, current_episode_progress=pct)
+    if buf:
+        line = buf.decode("utf-8", errors="replace").strip()
+        if line:
+            stderr_tail.append(line)
+            if len(stderr_tail) > 20:
+                stderr_tail.pop(0)
     proc.wait()
     if _is_cancelled(download_id):
         return False, "cancelled"

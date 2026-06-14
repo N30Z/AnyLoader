@@ -593,6 +593,27 @@ function _normalizeStatus(s) {
 }
 
 function _normalizeQueueItem(item) {
+  let speed = "—";
+  if (item.speed) {
+    speed = `${item.speed} MB/s`;
+  } else if (item.speed_bps) {
+    speed = `${(item.speed_bps / 1e6).toFixed(1)} MB/s`;
+  }
+
+  let eta = "—";
+  if (item.eta) {
+    eta = item.eta;
+  } else if (item.eta_s != null && item.eta_s > 0) {
+    eta = item.eta_s < 60 ? `${item.eta_s}s` : `${Math.floor(item.eta_s / 60)}m ${item.eta_s % 60}s`;
+  }
+
+  let size = "—";
+  if (item.size) {
+    size = item.size;
+  } else if (item.total_bytes) {
+    size = `${(item.total_bytes / 1e9).toFixed(1)} GB`;
+  }
+
   return {
     id:        item.id || item.task_id || String(Date.now() + Math.random()),
     title:     item.title || item.anime_title || "Unknown",
@@ -601,9 +622,9 @@ function _normalizeQueueItem(item) {
     status:    _normalizeStatus(item.status),
     stage:     item.status,
     pct:       item.progress || item.pct || 0,
-    speed:     item.speed ? `${item.speed} MB/s` : "—",
-    eta:       item.eta || "—",
-    size:      item.size || "—",
+    speed,
+    eta,
+    size,
     error:     item.error || "",
     hue:       _hueFromTitle(item.title || item.anime_title || ""),
     file_path: item.file_path || null,
