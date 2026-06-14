@@ -2,8 +2,14 @@
 // (desktop: v3-screens-2.jsx, mobile: v3-mobile-screens.jsx).
 const CHANGELOG = [
   {
-    version: "1.8.0",
+    version: "1.8.1",
     label: "current",
+    entries: [
+      "HLS segments fetched through stream-proxy/helper stream-proxy are now relayed byte-for-byte (no Range-emulation/byte-splicing), and ffmpeg's HLS input is hardened against TLS/connection hiccups (-seekable 0 with reconnect flags) — fixes corrupted/aborted HLS downloads (\"tls: bad record MAC\", \"Packet corrupt\", AAC ADTS frame errors)",
+    ],
+  },
+  {
+    version: "1.8.0",
     entries: [
       "AnyLoader Helper HLS downloads now stage the stream server-side (segments concatenated into one file) and remux it locally, avoiding intermittent connection/TLS corruption with some CDNs",
     ],

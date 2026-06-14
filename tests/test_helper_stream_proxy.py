@@ -115,14 +115,29 @@ class RewriteM3U8Tests(unittest.TestCase):
 
         rewritten = routes._rewrite_m3u8(
             playlist, "https://cdn.example.com/path/master.m3u8",
-            lambda u: "/wrapped?u=" + u,
+            lambda u, is_seg: "/wrapped?u=" + u + ("&_seg=1" if is_seg else ""),
         )
         lines = rewritten.splitlines()
 
         self.assertEqual(lines[0], "#EXTM3U")
-        self.assertIn("/wrapped?u=https://cdn.example.com/path/key.bin", lines[1])
-        self.assertEqual(lines[3], "/wrapped?u=https://cdn.example.com/path/segment0.ts")
-        self.assertEqual(lines[4], "/wrapped?u=https://cdn.example.com/path/segment1.ts")
+        self.assertIn("/wrapped?u=https://cdn.example.com/path/key.bin&_seg=1", lines[1])
+        self.assertEqual(lines[3], "/wrapped?u=https://cdn.example.com/path/segment0.ts&_seg=1")
+        self.assertEqual(lines[4], "/wrapped?u=https://cdn.example.com/path/segment1.ts&_seg=1")
+
+    def test_nested_playlist_is_not_marked_as_segment(self):
+        master = (
+            "#EXTM3U\n"
+            '#EXT-X-STREAM-INF:BANDWIDTH=1000000\n'
+            "variant.m3u8\n"
+        )
+
+        rewritten = routes._rewrite_m3u8(
+            master, "https://cdn.example.com/path/master.m3u8",
+            lambda u, is_seg: "/wrapped?u=" + u + ("&_seg=1" if is_seg else ""),
+        )
+        lines = rewritten.splitlines()
+
+        self.assertEqual(lines[2], "/wrapped?u=https://cdn.example.com/path/variant.m3u8")
 
 
 if __name__ == "__main__":

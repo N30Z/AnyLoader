@@ -64,7 +64,7 @@ except Exception as e:
 
 # ── constants ─────────────────────────────────────────────────────────────────
 
-VERSION = "1.8.0"
+VERSION = "1.8.1"
 
 # Cache-busting token for static assets (?v=...). Computed once at import so the
 # browser can cache the ~330 KB of JSX between page loads within a server run;
@@ -128,11 +128,17 @@ def _sign_helper_proxy(url: str, exp: int) -> str:
     return hmac.new(_helper_proxy_secret(), f"{url}|{exp}".encode(), hashlib.sha256).hexdigest()
 
 
-def _helper_proxy_url(url: str, exp: int) -> str:
+def _helper_proxy_url(url: str, exp: int, is_segment: bool = False) -> str:
     """Build a signed, unauthenticated /api/helper/stream-proxy URL for url,
-    valid until exp (epoch seconds)."""
+    valid until exp (epoch seconds). is_segment marks HLS media
+    segments/keys/init-sections (see _rewrite_m3u8) so
+    /api/helper/stream-proxy relays them byte-for-byte (_proxy_segment)
+    instead of treating them as a seekable direct-media stream
+    (_emulate_range_response) — it's only a routing hint, not part of the
+    HMAC signature."""
     sig = _sign_helper_proxy(url, exp)
-    return f"/api/helper/stream-proxy?url={quote(url, safe='')}&exp={exp}&sig={sig}"
+    suffix = "&_seg=1" if is_segment else ""
+    return f"/api/helper/stream-proxy?url={quote(url, safe='')}&exp={exp}&sig={sig}{suffix}"
 
 
 def _helper_remux_url(url: str, exp: int) -> str:
@@ -202,9 +208,12 @@ def _probe_remux_stdout(proc: subprocess.Popen, probe_bytes: int) -> tuple[bytes
 
 def _rewrite_m3u8(text: str, base_url: str, wrap_url) -> str:
     """Rewrite all playlist/segment/key URIs in an HLS playlist by passing each
-    resolved absolute URL through wrap_url(url), so the client only ever talks
-    to our own origin (used by both /api/stream-proxy and
-    /api/helper/stream-proxy)."""
+    resolved absolute URL through wrap_url(url, is_segment), so the client only
+    ever talks to our own origin (used by both /api/stream-proxy and
+    /api/helper/stream-proxy). is_segment is True for everything that isn't
+    itself a nested .m3u8 playlist (media segments, encryption keys, init
+    sections) — proxy routes use it to relay those byte-for-byte without Range
+    emulation (see _proxy_segment)."""
     out_lines = []
     for line in text.splitlines():
         stripped = line.strip()
@@ -213,25 +222,89 @@ def _rewrite_m3u8(text: str, base_url: str, wrap_url) -> str:
         elif stripped.startswith("#"):
             if "URI=" in stripped:
                 stripped = _M3U8_URI_ATTR_RE.sub(
-                    lambda m: 'URI="%s"' % wrap_url(urljoin(base_url, m.group(1))),
+                    lambda m: 'URI="%s"' % wrap_url(urljoin(base_url, m.group(1)), True),
                     stripped,
                 )
             out_lines.append(stripped)
         else:
-            out_lines.append(wrap_url(urljoin(base_url, stripped)))
+            abs_url = urljoin(base_url, stripped)
+            is_segment = not urlparse(abs_url).path.endswith(".m3u8")
+            out_lines.append(wrap_url(abs_url, is_segment))
     return "\n".join(out_lines)
 
 
-def _emulate_range_response(upstream: "requests.Response", range_header: str | None, resp_headers: dict) -> tuple:
-    """Emulate a 206 Partial Content response if range_header was requested but
-    the upstream ignored it and returned a plain 200 with the full body.
+# Shared connection-pooled session for relaying HLS media segments/keys/init
+# sections to upstream CDNs (the _seg=1 branch of api_stream_proxy /
+# api_helper_stream_proxy, via _proxy_segment). Reusing pooled keep-alive
+# connections instead of opening a fresh TLS connection per segment cuts down
+# on the handshake churn that otherwise surfaces to ffmpeg/clients as
+# "tls: bad record MAC" / SChannel 0x80090330.
+_proxy_session = requests.Session()
 
-    Some CDNs (e.g. cloudwindow-route.com) don't honor Range on signed segment
-    URLs. When ffmpeg retries a partially-read segment with "Range: bytes=N-",
-    passing through the CDN's 200-with-full-body response makes ffmpeg append
-    those bytes at its current (non-zero) read offset, corrupting the mpegts
-    stream it's reconstructing. Skipping to the requested offset ourselves and
-    returning 206 keeps the byte stream ffmpeg sees contiguous.
+
+def _proxy_segment(target_url: str, base_headers: dict) -> Response:
+    """Relay an HLS media segment/key/init-section request byte-for-byte.
+
+    Unlike _emulate_range_response (used for direct MP4/seek playback),
+    segment responses are never sliced, reconstructed, or recombined from a
+    fresh upstream fetch — that byte manipulation is what corrupts the mpegts/
+    AAC stream ffmpeg is assembling. ffmpeg's HLS input is configured with
+    -seekable 0 (see ffmpeg_hls_stability_args in core/download_manager.py),
+    so it never sends a Range request for a segment in the first place and
+    instead reopens the segment from scratch on error. Whatever the upstream
+    returns — status, headers (including a genuine Content-Range if it does
+    honor a client Range), and body — is passed straight through unchanged,
+    so signed-URL query strings and CDN-specific framing survive untouched.
+    """
+    headers = dict(base_headers)
+    range_header = request.headers.get("Range")
+    if range_header:
+        headers["Range"] = range_header
+    upstream = _proxy_session.get(target_url, stream=True, timeout=(10, 30), headers=headers)
+    if upstream.status_code >= 400:
+        upstream.close()
+        return jsonify({"error": f"Upstream returned {upstream.status_code}"}), upstream.status_code
+
+    resp_headers = {"Content-Type": upstream.headers.get("Content-Type", "application/octet-stream")}
+    for h in ("Content-Length", "Content-Range", "Accept-Ranges"):
+        if h in upstream.headers:
+            resp_headers[h] = upstream.headers[h]
+
+    def body():
+        try:
+            for chunk in upstream.iter_content(65536):
+                yield chunk
+        except Exception as exc:
+            # A read error here (e.g. a dropped TLS connection mid-segment)
+            # simply ends this response early. ffmpeg sees a short read /
+            # closed connection, not a recombined byte stream, and — with
+            # -seekable 0 -reconnect_streamed 1 -reconnect_on_network_error 1
+            # — reopens the same segment URL from byte 0 on its own.
+            logger.debug("stream-proxy segment read interrupted: %s", exc)
+        finally:
+            upstream.close()
+
+    return Response(stream_with_context(body()), headers=resp_headers, status=upstream.status_code)
+
+
+def _emulate_range_response(upstream: "requests.Response", range_header: str | None, resp_headers: dict) -> tuple:
+    """Emulate a 206 Partial Content response for direct MP4/seek playback if
+    range_header was requested but the upstream ignored it and returned a
+    plain 200 with the full body.
+
+    This is ONLY used for the direct-media (non-HLS-segment) branch of
+    api_stream_proxy / api_helper_stream_proxy — i.e. real Range/seek requests
+    against a plain MP4 file. HLS segments (the _seg=1 branch, _proxy_segment)
+    must never go through this: slicing a segment from a freshly refetched
+    upstream response is exactly what corrupts the mpegts/AAC stream ffmpeg is
+    assembling from a sequence of segments.
+
+    Some CDNs (e.g. cloudwindow-route.com) don't honor Range on signed media
+    URLs. When a player retries a partially-read file with "Range: bytes=N-",
+    passing through the CDN's 200-with-full-body response makes it append
+    those bytes at its current (non-zero) read offset, corrupting the file
+    it's reconstructing. Skipping to the requested offset ourselves and
+    returning 206 keeps the byte stream the player sees contiguous.
 
     Returns (body_iterable, status_code); mutates resp_headers in place.
     """
@@ -1873,12 +1946,17 @@ def register_routes(app) -> None:
     @app.route("/api/stream-proxy")
     @login_required
     def api_stream_proxy():
-        """Proxy a CDN media URL for inline playback with Range request support.
+        """Proxy a CDN media URL for inline playback.
 
         HLS playlists (.m3u8) are fetched, parsed, and rewritten so that every
         referenced playlist/segment/key URL also routes back through this proxy —
         otherwise the browser would hit the CDN cross-origin directly and most
         CDNs either reject it (no CORS headers) or return 403 for foreign referrers.
+
+        Segment/key/init-section URLs (marked with _seg=1 by _rewrite_m3u8) are
+        relayed byte-for-byte via _proxy_segment — no Range emulation, no body
+        manipulation. Range request support (_emulate_range_response) is only
+        used for direct MP4 playback/seeking.
         """
         if not server_mode:
             abort(404)
@@ -1887,24 +1965,32 @@ def register_routes(app) -> None:
             return "Missing url", 400
         _ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
         try:
-            upstream_headers = {
-                "User-Agent": _ua,
-                "Accept-Encoding": "identity",
-                "Connection": "close",
-             }
             if urlparse(target_url).path.endswith(".m3u8"):
-                upstream = requests.get(target_url, timeout=30, headers=upstream_headers)
+                upstream = requests.get(target_url, timeout=30, headers={
+                    "User-Agent": _ua,
+                    "Accept-Encoding": "identity",
+                    "Connection": "close",
+                })
                 if not upstream.ok:
                     return jsonify({"error": f"Upstream returned {upstream.status_code}"}), upstream.status_code
                 body = _rewrite_m3u8(
                     upstream.text, target_url,
-                    lambda u: "/api/stream-proxy?url=" + quote(u, safe=""),
+                    lambda u, is_seg: "/api/stream-proxy?url=" + quote(u, safe="") + ("&_seg=1" if is_seg else ""),
                 )
                 return Response(
                     body,
                     headers={"Content-Type": "application/vnd.apple.mpegurl"},
                     status=200,
                 )
+
+            if request.args.get("_seg") == "1":
+                return _proxy_segment(target_url, {"User-Agent": _ua, "Accept-Encoding": "identity"})
+
+            upstream_headers = {
+                "User-Agent": _ua,
+                "Accept-Encoding": "identity",
+                "Connection": "close",
+            }
             range_header = request.headers.get("Range")
             if range_header:
                 upstream_headers["Range"] = range_header
@@ -2163,12 +2249,24 @@ def register_routes(app) -> None:
                 upstream = requests.get(target_url, timeout=30, headers=_HEADERS)
                 if not upstream.ok:
                     return jsonify({"error": f"Upstream returned {upstream.status_code}"}), upstream.status_code
-                body = _rewrite_m3u8(upstream.text, target_url, lambda u: _helper_proxy_url(u, exp))
+                body = _rewrite_m3u8(
+                    upstream.text, target_url,
+                    lambda u, is_seg: _helper_proxy_url(u, exp, is_seg),
+                )
                 return Response(
                     body,
                     headers={"Content-Type": "application/vnd.apple.mpegurl"},
                     status=200,
                 )
+
+            if request.args.get("_seg") == "1":
+                seg_headers = dict(_HEADERS)
+                # requests advertises gzip/deflate by default and transparently
+                # decompresses in iter_content(), but the upstream Content-Length
+                # would still reflect the compressed size — a mismatch that
+                # makes ffmpeg truncate segments mid-read. identity avoids that.
+                seg_headers["Accept-Encoding"] = "identity"
+                return _proxy_segment(target_url, seg_headers)
 
             upstream_headers = dict(_HEADERS)
             # requests advertises gzip/deflate by default and transparently
@@ -2232,6 +2330,7 @@ def register_routes(app) -> None:
             "ffmpeg", "-loglevel", "error",
             "-headers", f"User-Agent: {_HEADERS['User-Agent']}\r\n",
             *download_manager.ffmpeg_hls_extension_args(),
+            *download_manager.ffmpeg_hls_stability_args(),
             "-fflags", "+genpts",
             "-i", target_url,
             "-c", "copy",

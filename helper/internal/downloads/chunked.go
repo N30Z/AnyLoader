@@ -398,6 +398,7 @@ func (q *Queue) downloadHLS(ctx context.Context, item *Item, cand Candidate, des
 	// stats lines on stderr.
 	args := []string{"-headers", ffmpegHeaders(cand.Headers)}
 	args = append(args, ffmpegHLSExtensionArgs(ffmpegPath)...)
+	args = append(args, ffmpegHLSStabilityArgs()...)
 	args = append(args, "-y", "-i", cand.URL, "-c", "copy", "-f", "mp4", "-progress", "pipe:1", "-nostats", tempPath)
 
 	var stderr safeStderr

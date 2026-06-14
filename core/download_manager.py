@@ -590,12 +590,41 @@ def ffmpeg_hls_extension_args() -> list[str]:
     return _FFMPEG_HLS_EXT_ARGS
 
 
+def ffmpeg_hls_stability_args() -> list[str]:
+    """Input-side ffmpeg options that stabilize HLS segment fetches over
+    flaky/proxied connections.
+
+    -seekable 0 tells ffmpeg's http protocol the input isn't seekable, so it
+    never issues a Range request for a segment in the first place — segments
+    are always fetched as a plain full GET, matching the proxy's verbatim
+    passthrough (_proxy_segment in core/routes.py) and avoiding the
+    byte-splicing that corrupts the mpegts/AAC stream ffmpeg is assembling.
+    On a network error mid-segment, -reconnect/-reconnect_streamed/
+    -reconnect_on_network_error/-reconnect_on_http_error make ffmpeg reopen
+    the same segment URL from scratch instead of aborting — this is what
+    turns a transient "tls: bad record MAC" / SChannel 0x80090330 / "Packet
+    corrupt" / AAC ADTS error into a transparent retry instead of a failed
+    download. -rw_timeout bounds how long ffmpeg waits on a stalled read
+    before treating it as an error worth reconnecting over.
+    """
+    return [
+        "-seekable", "0",
+        "-reconnect", "1",
+        "-reconnect_streamed", "1",
+        "-reconnect_on_network_error", "1",
+        "-reconnect_on_http_error", "4xx,5xx",
+        "-reconnect_delay_max", "2",
+        "-rw_timeout", "15000000",
+    ]
+
+
 def _run_ffmpeg_remux(download_id: str, url: str, user_agent: str, dest: Path,
                        extra_args: list[str]) -> tuple[bool, str]:
     cmd = [
         "ffmpeg", "-y",
         "-headers", f"User-Agent: {user_agent}\r\n",
         *ffmpeg_hls_extension_args(),
+        *ffmpeg_hls_stability_args(),
         "-fflags", "+genpts",
         "-i", url,
         "-c", "copy",
@@ -1332,6 +1361,8 @@ def _download_m3u8_ffmpeg(download_id: str, url: str, dest: Path) -> None:
         "ffmpeg", "-y",
         "-headers", "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64)\r\nReferer: https://aniworld.to/\r\n",
         *ffmpeg_hls_extension_args(),
+        *ffmpeg_hls_stability_args(),
+        "-fflags", "+genpts",
         "-i", url,
         "-c", "copy",
         "-f", "mp4",
