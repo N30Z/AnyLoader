@@ -35,9 +35,10 @@ web/
 │   └── anyloader/             # V3 React SPA modules (JSX, transpiled in-browser via Babel)
 │       ├── api.jsx                # Fetch wrapper around the Flask API
 │       ├── shared.jsx             # Shared components and utilities
+│       ├── changelog.jsx          # Shared CHANGELOG data (desktop + mobile About sections)
 │       ├── v3-editorial-hero.jsx  # Hero / editorial content component
 │       ├── v3-screens.jsx         # Main screen views
-│       ├── v3-screens-2.jsx       # Additional screens — Preferences, About, CHANGELOG
+│       ├── v3-screens-2.jsx       # Additional screens — Preferences, About
 │       ├── v3-live.jsx            # Polling wrapper for queue + notifications
 │       ├── v3-queue.jsx           # Download queue panel
 │       ├── v3-notifications.jsx   # Notification center
@@ -148,8 +149,7 @@ The version string lives in one place: `core/routes.py` at the top-level constan
 
 **To bump the version:**
 1. Edit `core/routes.py`: change `VERSION = "x.y.z"` to the new semver string.
-2. Add a new entry to the `CHANGELOG` constant in `web/static/anyloader/v3-screens-2.jsx` (desktop About section).
-3. Add the same entry to the inline changelog array in `web/static/anyloader/v3-mobile-screens.jsx` (mobile About section) — keep entries short (~50 chars) to fit the narrow layout.
+2. Add a new entry to the `CHANGELOG` constant in `web/static/anyloader/changelog.jsx` — shared by both the desktop and mobile About sections.
 
 Versioning convention:
 - **patch** (x.y.**z**) — bug fixes, minor tweaks, extractor updates
@@ -158,13 +158,9 @@ Versioning convention:
 
 ## Changelog
 
-The in-app changelog is maintained in two files:
+The in-app changelog lives in a single shared file: `web/static/anyloader/changelog.jsx` — the `CHANGELOG` constant (array of `{ version, label?, entries[] }` objects), loaded early in `anyloader.html` so both `v3-screens-2.jsx` (desktop `V3PrefAbout`) and `v3-mobile-screens.jsx` (`V3MobilePrefs`) can render it as an accordion in Preferences → About.
 
-**Desktop:** `web/static/anyloader/v3-screens-2.jsx` — the `CHANGELOG` constant (array of `{ version, label?, entries[] }` objects) just above `function V3PrefAbout()`. Rendered as an accordion in Preferences → About.
-
-**Mobile:** `web/static/anyloader/v3-mobile-screens.jsx` — inline array inside `V3MobilePrefs`, inside the `MobilePrefGroup label="Changelog"` block. Same shape, but keep entry text shorter.
-
-**Adding a new version entry** (do both files):
+**Adding a new version entry:**
 ```js
 {
   version: "1.0.4",

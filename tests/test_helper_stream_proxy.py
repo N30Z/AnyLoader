@@ -1,7 +1,9 @@
 import base64
 import tempfile
 import unittest
+from io import BytesIO
 from pathlib import Path
+from unittest.mock import MagicMock
 from urllib.parse import unquote
 
 from core import routes
@@ -62,6 +64,43 @@ class HelperStreamProxySigningTests(unittest.TestCase):
 
         sig = remux_url.split("sig=")[1]
         self.assertEqual(sig, routes._sign_helper_proxy(url, exp))
+
+
+class ProbeRemuxStdoutTests(unittest.TestCase):
+    @staticmethod
+    def _fake_proc(stdout_bytes: bytes, returncode: int) -> MagicMock:
+        proc = MagicMock()
+        proc.stdout = BytesIO(stdout_bytes)
+        proc.returncode = returncode
+        proc.wait.side_effect = lambda: setattr(proc, "_waited", True)
+        return proc
+
+    def test_failed_ffmpeg_with_only_header_is_reported_as_failure(self):
+        # empty_moov header written, then ffmpeg exits non-zero after a failed -i fetch.
+        proc = self._fake_proc(b"\x00\x00\x00\x18ftypisom" + b"\x00" * 100, returncode=1)
+
+        buf, failed = routes._probe_remux_stdout(proc, probe_bytes=65536)
+
+        self.assertTrue(failed)
+        self.assertEqual(len(buf), 112)
+        proc.wait.assert_called_once()
+
+    def test_successful_short_stream_under_probe_size_is_not_a_failure(self):
+        proc = self._fake_proc(b"\x00" * 1000, returncode=0)
+
+        buf, failed = routes._probe_remux_stdout(proc, probe_bytes=65536)
+
+        self.assertFalse(failed)
+        self.assertEqual(len(buf), 1000)
+
+    def test_long_running_stream_reaching_probe_size_is_not_a_failure(self):
+        proc = self._fake_proc(b"\x00" * 200, returncode=None)
+
+        buf, failed = routes._probe_remux_stdout(proc, probe_bytes=100)
+
+        self.assertFalse(failed)
+        self.assertEqual(len(buf), 200)
+        proc.wait.assert_not_called()
 
 
 class RewriteM3U8Tests(unittest.TestCase):
