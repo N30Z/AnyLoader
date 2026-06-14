@@ -64,7 +64,7 @@ except Exception as e:
 
 # ── constants ─────────────────────────────────────────────────────────────────
 
-VERSION = "1.7.4"
+VERSION = "1.7.5"
 
 # Cache-busting token for static assets (?v=...). Computed once at import so the
 # browser can cache the ~330 KB of JSX between page loads within a server run;
@@ -196,6 +196,13 @@ _subs_lock = threading.Lock()
 _favs_lock = threading.Lock()
 _users_lock = threading.Lock()
 _notifications_lock = threading.Lock()
+
+# Guards against overlapping _check_subscriptions_once() runs for the same
+# user (or the global scope in single-user mode) — without this, a manual
+# "check now" overlapping with the background checker (or a double-click)
+# can race and create duplicate notifications for the same new episode.
+_subs_check_lock = threading.Lock()
+_subs_checking: set = set()
 
 # Updated by the subscription checker loop — epoch seconds of the next
 # scheduled check. Exposed via /api/subscriptions for the UI countdown.
@@ -438,6 +445,18 @@ def _key_to_episode_info(data: dict, key: str) -> dict | None:
 
 
 def _check_subscriptions_once(username: str | None = None) -> None:
+    with _subs_check_lock:
+        if username in _subs_checking:
+            return
+        _subs_checking.add(username)
+    try:
+        _check_subscriptions_once_inner(username)
+    finally:
+        with _subs_check_lock:
+            _subs_checking.discard(username)
+
+
+def _check_subscriptions_once_inner(username: str | None = None) -> None:
     with _subs_lock:
         subs = _load_subs(username)
     changed = False

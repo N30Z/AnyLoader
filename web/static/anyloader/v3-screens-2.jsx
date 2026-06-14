@@ -1559,8 +1559,14 @@ function V3PrefAppearance() {
 
 const CHANGELOG = [
   {
-    version: "1.7.4",
+    version: "1.7.5",
     label: "current",
+    entries: [
+      "Fixed duplicate subscription notifications when a manual check overlapped with the background checker",
+    ],
+  },
+  {
+    version: "1.7.4",
     entries: [
       "Fixed Continue Watching for server mode: per-user progress, one card per series, and resumable from the homepage",
       "Last minute of an episode/movie now counts as credits and is treated as fully watched",
