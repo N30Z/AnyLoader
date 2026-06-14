@@ -140,6 +140,8 @@ jobs:
         working-directory: helper
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-go@v5
         with:
           go-version: ${{ env.GO_VERSION }}
@@ -161,6 +163,30 @@ jobs:
             -asset windows-amd64="dist/AnyLoaderHelper-$VERSION-windows-amd64.zip" \
             -asset windows-arm64="dist/AnyLoaderHelper-$VERSION-windows-arm64.zip" \
             -asset darwin-universal="dist/AnyLoaderHelper-$VERSION-darwin-universal.zip"
+      - name: Generate release notes
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          git fetch --tags --force
+          current_tag="helper-v$VERSION"
+          prev_tag=$(git tag --list 'helper-v*' --sort=-v:refname | grep -vFx "$current_tag" | head -n1)
+          {
+            echo "AnyLoader Helper v$VERSION"
+            echo
+            if [ -n "$prev_tag" ]; then
+              echo "## Changes since $prev_tag"
+              echo
+              git log --pretty=format:"- %s" "$prev_tag"..HEAD -- .
+              echo
+            else
+              echo "## Changes"
+              echo
+              echo "Initial release."
+            fi
+            echo
+            echo "See docs/HELPER_CONCEPT.md for installation/update details."
+          } > dist/release-notes.md
+          cat dist/release-notes.md
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -168,7 +194,7 @@ jobs:
         run: |
           gh release create "helper-v$VERSION" \
             --title "AnyLoader Helper v$VERSION" \
-            --notes "AnyLoader Helper v$VERSION. See docs/HELPER_CONCEPT.md for installation/update details." \
+            --notes-file dist/release-notes.md \
             dist/AnyLoaderHelper-$VERSION-windows-amd64.zip \
             dist/AnyLoaderHelper-$VERSION-windows-arm64.zip \
             dist/AnyLoaderHelper-$VERSION-darwin-universal.zip \

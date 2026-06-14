@@ -64,7 +64,7 @@ except Exception as e:
 
 # ── constants ─────────────────────────────────────────────────────────────────
 
-VERSION = "1.7.5"
+VERSION = "1.7.6"
 
 # Cache-busting token for static assets (?v=...). Computed once at import so the
 # browser can cache the ~330 KB of JSX between page loads within a server run;
@@ -95,6 +95,11 @@ _M3U8_URI_ATTR_RE = re.compile(r'URI="([^"]+)"')
 # How long a signed /api/helper/stream-proxy URL stays valid, in seconds —
 # long enough to cover a full-episode HLS remux.
 _HELPER_PROXY_TTL = 6 * 3600
+
+# Bytes to buffer from /api/helper/stream-remux's ffmpeg before committing to
+# a 200 response — large enough that an empty_moov-only header (a few KB)
+# from a failed input fetch is distinguished from real stream data.
+_HELPER_REMUX_PROBE_BYTES = 65536
 
 HELPER_PROXY_KEY_FILE = DATA_DIR / ".helper_proxy_key"
 _helper_proxy_key: bytes | None = None
@@ -140,6 +145,24 @@ def _helper_remux_url(url: str, exp: int) -> str:
     sig = _sign_helper_proxy(url, exp)
     token = base64.urlsafe_b64encode(url.encode()).decode()
     return f"/api/helper/stream-remux?url={quote(token, safe='')}&exp={exp}&sig={sig}"
+
+
+def _probe_remux_stdout(proc: subprocess.Popen, probe_bytes: int) -> tuple[bytes, bool]:
+    """Read up to *probe_bytes* from *proc*'s stdout, or until it hits EOF.
+
+    Returns ``(buffered, failed)``. ``failed`` is True only if EOF was reached
+    (the process finished) with a non-zero exit code before *probe_bytes* was
+    reached — i.e. ffmpeg wrote nothing but its empty-moov header before
+    failing to read its input.
+    """
+    buf = b""
+    while len(buf) < probe_bytes:
+        chunk = proc.stdout.read(65536)
+        if not chunk:
+            proc.wait()
+            return buf, proc.returncode != 0
+        buf += chunk
+    return buf, False
 
 
 def _rewrite_m3u8(text: str, base_url: str, wrap_url) -> str:
@@ -1891,8 +1914,24 @@ def register_routes(app) -> None:
             logger.error("helper/stream-remux: ffmpeg launch failed: %s", exc)
             return jsonify({"error": "ffmpeg unavailable"}), 502
 
+        # With -movflags empty_moov, ffmpeg writes the mp4 header (a few KB)
+        # before it ever reads from -i, so a failed input fetch (e.g. the same
+        # 403s stream-proxy can hit) still produces a small but non-empty
+        # stdout. Buffer the first chunk(s) here, before committing to a 200
+        # response, so that an early ffmpeg exit with a non-zero status is
+        # reported as a failure instead of being saved by the Helper as a
+        # "completed" multi-KB stub file.
+        buf, ffmpeg_failed = _probe_remux_stdout(proc, _HELPER_REMUX_PROBE_BYTES)
+
+        if ffmpeg_failed:
+            proc.stdout.close()
+            logger.error("helper/stream-remux: ffmpeg exited %s for %s", proc.returncode, target_url)
+            return jsonify({"error": "remux failed"}), 502
+
         def generate():
             try:
+                if buf:
+                    yield buf
                 while True:
                     chunk = proc.stdout.read(65536)
                     if not chunk:

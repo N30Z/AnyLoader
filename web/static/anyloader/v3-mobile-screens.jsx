@@ -567,32 +567,7 @@ function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
         </MobilePrefGroup>
 
         <MobilePrefGroup label="Changelog">
-          {[
-            { version: "1.7.5", label: "current", entries: ["Fixed duplicate subscription notifications from overlapping checks"] },
-            { version: "1.7.4", entries: ["Continue Watching fixed for server mode: per-user, one card per series, resumable", "Last minute of an episode/movie counts as credits = fully watched"] },
-            { version: "1.7.3", entries: ["Helper HLS downloads: server-side ffmpeg remux fallback for stubborn CDNs"] },
-            { version: "1.7.2", entries: ["Fixed Helper self-update on Windows/macOS"] },
-            { version: "1.7.1", entries: ["Helper HLS downloads fall back to a server-side proxy if a CDN rejects the direct request"] },
-            { version: "1.7.0", entries: ["Library highlights already-downloaded episodes/movies", "Play now plays them locally instead of streaming"] },
-            { version: "1.6.0", entries: ["Open uncached series/movies now fall back to live search", "Mobile search now has type, provider & sort filters", "Fixed disabled providers still being used in search", "aether.mom now disabled by default", "Subs, favourites & downloads cached in the background", "Stale/failed caches auto-refresh; manual re-cache button"] },
-            { version: "1.5.0", entries: ["AnyLoader Helper: pair a local device for a real, structured library with resumable downloads", "Helper status badge + library banner in Library tab", "\"In Library herunterladen (Helper)\" button in detail view", "Library tab now available in Server Mode (Helper library)", "Download queue shows live Helper transfer progress", "Fixed stray console window during Helper HLS downloads"] },
-            { version: "1.4.0", entries: ["Episode lists cached for downloads & subs — modal opens instantly", "Favourites cache their episode list too", "Favourites now sync to the server across restarts/devices"] },
-            { version: "1.3.1", entries: ["Downloads now save the cover next to the file for the library"] },
-            { version: "1.3.0", entries: ["Direct downloads now staged on server (download + convert)", "Fetch finished MP4 to device from the queue when ready", "Max 10 staged files/user, auto-expire after 30 min"] },
-            { version: "1.2.4", entries: ["HLS direct downloads now show remux progress in queue"] },
-            { version: "1.2.3", entries: ["HLS direct downloads fully remuxed to MP4 before sending"] },
-            { version: "1.2.2", entries: ["Fixed s.to streaming/downloads (asyncio crash)", "In-app HLS playback now proxied to fix CORS/403 errors", "Fixed direct download truncated to a few seconds (server mode)", "Hardened HLS-to-MP4 remux against muxing errors"] },
-            { version: "1.2.0", entries: ["Notification center: unread dot, auto-open, check/delete", "New: episode, language-added & auto-download alerts", "Tap a notification to jump to its download, pre-selected", "Subscriptions show a working next-check countdown"] },
-            { version: "1.1.2", entries: ["hdfilme: meinecloud.click mirrors unwrapped to real hosters", "VidHide now covers dr0pstream.com & supervideo.cc", "Fixed MixDrop packer regex variant"] },
-            { version: "1.1.1", entries: ["DoodStream: browser-based Turnstile fallback for playmogo.com"] },
-            { version: "1.1.0", entries: ["New site: einschalten.in (German movies)", "New site: hdfilme.win (German movies & series)"] },
-            { version: "1.0.5", entries: ["New extractor: MixDrop (+ 10 mirror domains)", "New extractor: StreamRuby incl. moflix-stream.fans", "VidHide extractor now covers filelions, dhtpre & more"] },
-            { version: "1.0.4", entries: ["Mobile server mode: Library hidden, downloads to device", "Multi-source fallback for all download paths", "Preferred site: kinoger/s.to/aniworld by kind", "Watch uses preferred site URL"] },
-            { version: "1.0.3", entries: ["Search-result filters functional", "Pre-select preferred language", "Preferred site defaults per content kind", "Site picker for merged providers"] },
-            { version: "1.0.2", entries: ["Push notifications (VAPID)", "Per-episode language detection", "Quick-select language buttons", "Cross-site deduplication via TMDB", "Queue refactor & display fixes", "Configurable episode stagger delay"] },
-            { version: "1.0.1", entries: ["s.to Cloudflare DDoS-Guard workaround", "Turnstile CAPTCHA improvements", "Play/Stream button fixes", "Kinoger, Megakino, Moflix extractors"] },
-            { version: "1.0.0", label: "public release", entries: ["Server mode (--serv) with multi-user auth", "Per-user data isolation", "Proxy downloads & HLS stream support"] },
-          ].map(({ version: v, label, entries }) => {
+          {CHANGELOG.map(({ version: v, label, entries }) => {
             const isOpen = clExpanded === v;
             return (
               <div key={v} style={{ borderTop: `1px solid ${v3.borderSoft}` }}>
