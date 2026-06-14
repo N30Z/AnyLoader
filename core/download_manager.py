@@ -35,7 +35,7 @@ import traceback
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import requests
 
@@ -340,6 +340,197 @@ def start_direct_download_cleanup() -> None:
             except Exception:
                 logger.exception("direct-download cleanup failed")
     threading.Thread(target=_loop, daemon=True).start()
+
+
+# ── helper HLS staging (server-side segment download for the Helper) ───────
+#
+# Flow: /api/helper/resolve registers a "pending" stage for an .m3u8
+# candidate (cheap — no network yet). The Helper only starts the underlying
+# download (get_or_start_hls_stage) once it actually polls the stage's
+# status/file endpoints — i.e. when it has fallen through to this candidate.
+# The background worker resolves the playlist (master → variant) and
+# concatenates every segment into one raw .ts file, a plain sequential
+# download/write like download_to_temp. The Helper polls /status until
+# "ready", then downloads /file with its normal resumable ranged GET and
+# remuxes the local .ts to MP4 with its own ffmpeg — no network I/O during
+# that remux, so it can't hit the Cloudflare/SChannel TLS issues that affect
+# a live ffmpeg fetch through /api/helper/stream-proxy or stream-remux.
+
+HLS_STAGE_TTL_S = 30 * 60
+HLS_STAGE_SEGMENT_RETRIES = 3
+
+_hls_stage_lock = threading.Lock()
+_hls_stages: dict[str, dict] = {}
+
+
+def register_hls_stage(m3u8_url: str, headers: dict, dest_dir: Path) -> str:
+    """Register a pending HLS stage for `m3u8_url`. Returns a stage id used to
+    build the /api/helper/hls-stage/<id>/{status,file} URLs. The download
+    doesn't start until get_or_start_hls_stage() is first called, so a
+    candidate the Helper never tries costs nothing."""
+    stage_id = uuid.uuid4().hex
+    with _hls_stage_lock:
+        _hls_stages[stage_id] = {
+            "status": "pending",
+            "m3u8_url": m3u8_url,
+            "headers": headers,
+            "path": dest_dir / f"hls_stage_{stage_id}.ts",
+            "bytes": 0,
+            "error": None,
+            "created_at": time.time(),
+            "ready_at": None,
+        }
+    return stage_id
+
+
+def get_or_start_hls_stage(stage_id: str) -> dict | None:
+    """Return the stage's current state, starting its background download on
+    first call. Returns None if stage_id is unknown (expired/never existed)."""
+    start = False
+    with _hls_stage_lock:
+        entry = _hls_stages.get(stage_id)
+        if not entry:
+            return None
+        if entry["status"] == "pending":
+            entry["status"] = "downloading"
+            start = True
+        result = dict(entry)
+    if start:
+        threading.Thread(target=_run_hls_stage, args=(stage_id,), daemon=True).start()
+    return result
+
+
+def get_hls_stage(stage_id: str) -> dict | None:
+    with _hls_stage_lock:
+        entry = _hls_stages.get(stage_id)
+        return dict(entry) if entry else None
+
+
+def _set_hls_stage(stage_id: str, **kwargs) -> None:
+    with _hls_stage_lock:
+        if stage_id in _hls_stages:
+            _hls_stages[stage_id].update(kwargs)
+
+
+def delete_hls_stage(stage_id: str) -> bool:
+    with _hls_stage_lock:
+        entry = _hls_stages.pop(stage_id, None)
+    if not entry:
+        return False
+    _safe_unlink(entry["path"])
+    return True
+
+
+def cleanup_expired_hls_stages() -> None:
+    """Remove finished (ready/error) stages past the TTL, and abandoned
+    pending/downloading stages that have been sitting around too long."""
+    now = time.time()
+    expired = []
+    with _hls_stage_lock:
+        for sid, e in _hls_stages.items():
+            ts = e.get("ready_at") or e["created_at"]
+            if now - ts > HLS_STAGE_TTL_S:
+                expired.append(sid)
+    for sid in expired:
+        delete_hls_stage(sid)
+
+
+def start_hls_stage_cleanup() -> None:
+    """Start a background thread that periodically expires stale HLS stages."""
+    def _loop():
+        while True:
+            time.sleep(60)
+            try:
+                cleanup_expired_hls_stages()
+            except Exception:
+                logger.exception("hls-stage cleanup failed")
+    threading.Thread(target=_loop, daemon=True).start()
+
+
+def _resolve_hls_segments(m3u8_url: str, headers: dict) -> tuple[list[str] | None, bool]:
+    """Fetch m3u8_url (master or variant) and return (segment_urls, encrypted).
+
+    Resolves a master playlist to its highest-bandwidth variant. encrypted is
+    True if the variant has an #EXT-X-KEY with METHOD other than NONE — the
+    raw-concatenation staging path can't handle AES-128 segments (no key is
+    delivered to the Helper's local ffmpeg), so callers should skip staging in
+    that case. Returns (None, False) if the playlist has no segments.
+    """
+    resp = requests.get(m3u8_url, headers=headers, timeout=30)
+    resp.raise_for_status()
+    text = resp.text
+    base = m3u8_url
+    lines = [l.strip() for l in text.splitlines() if l.strip()]
+
+    if any(l.startswith("#EXT-X-STREAM-INF") for l in lines):
+        best_url, best_bw = None, -1
+        for i, l in enumerate(lines):
+            if l.startswith("#EXT-X-STREAM-INF") and i + 1 < len(lines) and not lines[i + 1].startswith("#"):
+                m = re.search(r"BANDWIDTH=(\d+)", l)
+                bw = int(m.group(1)) if m else 0
+                if bw > best_bw:
+                    best_bw, best_url = bw, urljoin(base, lines[i + 1])
+        if not best_url:
+            return None, False
+        resp = requests.get(best_url, headers=headers, timeout=30)
+        resp.raise_for_status()
+        text = resp.text
+        base = best_url
+        lines = [l.strip() for l in text.splitlines() if l.strip()]
+
+    encrypted = any(
+        l.startswith("#EXT-X-KEY") and "METHOD=NONE" not in l.upper()
+        for l in lines
+    )
+    segments = [urljoin(base, l) for l in lines if l and not l.startswith("#")]
+    return (segments or None), encrypted
+
+
+def _run_hls_stage(stage_id: str) -> None:
+    entry = get_hls_stage(stage_id)
+    if not entry:
+        return
+    path: Path = entry["path"]
+    headers = entry["headers"]
+    try:
+        segments, encrypted = _resolve_hls_segments(entry["m3u8_url"], headers)
+        if not segments or encrypted:
+            _set_hls_stage(stage_id, status="error", ready_at=time.time(),
+                            error="encrypted playlist" if encrypted else "no segments found")
+            return
+
+        seg_headers = dict(headers)
+        seg_headers["Accept-Encoding"] = "identity"
+        total = 0
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "wb") as f:
+            for seg_url in segments:
+                if get_hls_stage(stage_id) is None:
+                    _safe_unlink(path)
+                    return
+                data = b""
+                last_exc: Exception | None = None
+                for attempt in range(HLS_STAGE_SEGMENT_RETRIES):
+                    try:
+                        resp = requests.get(seg_url, headers=seg_headers, timeout=30)
+                        resp.raise_for_status()
+                        data = resp.content
+                        last_exc = None
+                        break
+                    except Exception as exc:
+                        last_exc = exc
+                        time.sleep(0.5 * (attempt + 1))
+                if last_exc is not None:
+                    raise last_exc
+                f.write(data)
+                total += len(data)
+                _set_hls_stage(stage_id, bytes=total)
+
+        _set_hls_stage(stage_id, status="ready", bytes=total, ready_at=time.time())
+    except Exception as exc:
+        _safe_unlink(path)
+        _set_hls_stage(stage_id, status="error", error=str(exc), ready_at=time.time())
+        logger.error("hls-stage: failed for %s: %s", entry["m3u8_url"], exc)
 
 
 def remux_hls_to_mp4(download_id: str, url: str, user_agent: str, dest: Path) -> tuple[bool, str]:

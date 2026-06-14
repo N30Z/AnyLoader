@@ -264,6 +264,8 @@ if __name__ == "__main__":
         parser.error("--cert and --key must both be provided to enable HTTPS")
 
     start_subscription_checker()
+    from core.download_manager import start_hls_stage_cleanup
+    start_hls_stage_cleanup()
     if _SERVER_MODE:
         from core.download_manager import start_direct_download_cleanup
         start_direct_download_cleanup()

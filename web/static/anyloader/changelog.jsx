@@ -2,8 +2,14 @@
 // (desktop: v3-screens-2.jsx, mobile: v3-mobile-screens.jsx).
 const CHANGELOG = [
   {
-    version: "1.7.7",
+    version: "1.8.0",
     label: "current",
+    entries: [
+      "AnyLoader Helper HLS downloads now stage the stream server-side (segments concatenated into one file) and remux it locally, avoiding intermittent connection/TLS corruption with some CDNs",
+    ],
+  },
+  {
+    version: "1.7.7",
     entries: [
       "Fixed Continue Watching opening online-stream entries via the local file browser (404) instead of resolving the stream",
       "Continue Watching now shows the proper series/movie title, episode, and cover art for online streams, and resumes playback position",

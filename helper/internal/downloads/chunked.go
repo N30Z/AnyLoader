@@ -112,7 +112,7 @@ func probeURL(ctx context.Context, client *http.Client, url string, headers map[
 // callers move on to the next candidate on any non-nil, non-cancellation
 // error (HELPER_CONCEPT.md §8 hoster failover).
 func (q *Queue) downloadCandidate(ctx context.Context, item *Item, cand Candidate, dest string) error {
-	if strings.Contains(strings.ToLower(cand.URL), ".m3u8") {
+	if cand.Remux || strings.Contains(strings.ToLower(cand.URL), ".m3u8") {
 		ffmpegPath, err := FindFFmpeg()
 		if err != nil {
 			// Last resort: try installing ffmpeg via the platform package
@@ -122,6 +122,9 @@ func (q *Queue) downloadCandidate(ctx context.Context, item *Item, cand Candidat
 			if err != nil {
 				return fmt.Errorf("HLS candidate skipped: ffmpeg not found (bundled, PATH, or auto-install): %w", err)
 			}
+		}
+		if cand.Remux {
+			return q.downloadStagedHLS(ctx, item, cand, dest, ffmpegPath)
 		}
 		return q.downloadHLS(ctx, item, cand, dest, ffmpegPath)
 	}

@@ -64,7 +64,7 @@ except Exception as e:
 
 # ── constants ─────────────────────────────────────────────────────────────────
 
-VERSION = "1.7.7"
+VERSION = "1.8.0"
 
 # Cache-busting token for static assets (?v=...). Computed once at import so the
 # browser can cache the ~330 KB of JSX between page loads within a server run;
@@ -147,6 +147,41 @@ def _helper_remux_url(url: str, exp: int) -> str:
     return f"/api/helper/stream-remux?url={quote(token, safe='')}&exp={exp}&sig={sig}"
 
 
+def _hls_stage_dir(username: str | None) -> Path:
+    """Temp directory for server-side HLS staging (see
+    download_manager.register_hls_stage) — per-user in server mode, shared in
+    single-user mode."""
+    if _SERVER_MODE and username:
+        return _user_dir(username) / "tmp"
+    return DATA_DIR / "tmp"
+
+
+def _sign_hls_stage(stage_id: str, exp: int) -> str:
+    return _sign_helper_proxy(f"hls-stage:{stage_id}", exp)
+
+
+def _hls_stage_file_url(stage_id: str, exp: int) -> str:
+    sig = _sign_hls_stage(stage_id, exp)
+    return f"/api/helper/hls-stage/{stage_id}/file?exp={exp}&sig={sig}"
+
+
+def _hls_stage_status_url(stage_id: str, exp: int) -> str:
+    sig = _sign_hls_stage(stage_id, exp)
+    return f"/api/helper/hls-stage/{stage_id}/status?exp={exp}&sig={sig}"
+
+
+def _check_hls_stage_sig(stage_id: str) -> bool:
+    exp_raw = request.args.get("exp", "")
+    sig = request.args.get("sig", "")
+    if not exp_raw or not sig:
+        return False
+    try:
+        exp = int(exp_raw)
+    except ValueError:
+        return False
+    return time.time() <= exp and hmac.compare_digest(sig, _sign_hls_stage(stage_id, exp))
+
+
 def _probe_remux_stdout(proc: subprocess.Popen, probe_bytes: int) -> tuple[bytes, bool]:
     """Read up to *probe_bytes* from *proc*'s stdout, or until it hits EOF.
 
@@ -185,6 +220,65 @@ def _rewrite_m3u8(text: str, base_url: str, wrap_url) -> str:
         else:
             out_lines.append(wrap_url(urljoin(base_url, stripped)))
     return "\n".join(out_lines)
+
+
+def _emulate_range_response(upstream: "requests.Response", range_header: str | None, resp_headers: dict) -> tuple:
+    """Emulate a 206 Partial Content response if range_header was requested but
+    the upstream ignored it and returned a plain 200 with the full body.
+
+    Some CDNs (e.g. cloudwindow-route.com) don't honor Range on signed segment
+    URLs. When ffmpeg retries a partially-read segment with "Range: bytes=N-",
+    passing through the CDN's 200-with-full-body response makes ffmpeg append
+    those bytes at its current (non-zero) read offset, corrupting the mpegts
+    stream it's reconstructing. Skipping to the requested offset ourselves and
+    returning 206 keeps the byte stream ffmpeg sees contiguous.
+
+    Returns (body_iterable, status_code); mutates resp_headers in place.
+    """
+    if not range_header or upstream.status_code != 200:
+        return upstream.iter_content(65536), upstream.status_code
+
+    m = re.match(r"bytes=(\d+)-(\d*)", range_header)
+    if not m or (m.group(1) == "0" and not m.group(2)):
+        return upstream.iter_content(65536), upstream.status_code
+
+    start = int(m.group(1))
+    end = int(m.group(2)) if m.group(2) else None
+    total_header = upstream.headers.get("Content-Length")
+    total = int(total_header) if total_header is not None else None
+    length = (end - start + 1) if end is not None else (total - start if total is not None else None)
+
+    def body():
+        skip = start
+        remaining = length
+        for chunk in upstream.iter_content(65536):
+            if skip:
+                if len(chunk) <= skip:
+                    skip -= len(chunk)
+                    continue
+                chunk = chunk[skip:]
+                skip = 0
+            if remaining is not None:
+                if remaining <= 0:
+                    break
+                if len(chunk) > remaining:
+                    chunk = chunk[:remaining]
+                remaining -= len(chunk)
+            yield chunk
+
+    if total is not None:
+        range_end = end if end is not None else total - 1
+        resp_headers["Content-Range"] = f"bytes {start}-{range_end}/{total}"
+        if length is not None:
+            resp_headers["Content-Length"] = str(length)
+        else:
+            resp_headers.pop("Content-Length", None)
+    else:
+        resp_headers.pop("Content-Length", None)
+        resp_headers["Content-Range"] = f"bytes {start}-{end if end is not None else ''}/*"
+
+    return body(), 206
+
 
 DEFAULT_PREFS: dict = {
     "theme": "dark",
@@ -1800,10 +1894,11 @@ def register_routes(app) -> None:
             for h in ("Content-Length", "Content-Range"):
                 if h in upstream.headers:
                     resp_headers[h] = upstream.headers[h]
+            body_iter, status = _emulate_range_response(upstream, range_header, resp_headers)
             return Response(
-                stream_with_context(upstream.iter_content(65536)),
+                stream_with_context(body_iter),
                 headers=resp_headers,
-                status=upstream.status_code,
+                status=status,
             )
         except Exception as exc:
             logger.error("stream-proxy error: %s", exc)
@@ -1908,6 +2003,7 @@ def register_routes(app) -> None:
         episode_url = (body.get("url") or "").strip()
         language_label = (body.get("lang") or "").strip()
         all_url_entries = body.get("all_urls") or []
+        username = session.get("username")
         if not episode_url:
             return jsonify({"success": False, "error": "Missing url"}), 400
         language = _LANG_LABEL_TO_CODE.get(language_label, language_label) or None
@@ -1974,12 +2070,26 @@ def register_routes(app) -> None:
             if direct_url:
                 candidates.append({"url": direct_url, "headers": _HEADERS})
                 if ".m3u8" in direct_url:
+                    exp = int(time.time()) + _HELPER_PROXY_TTL
+
+                    # Server-side staged raw-segment download: concatenate the
+                    # HLS stream's segments into one .ts file server-side (no
+                    # ffmpeg, no live network fetch driven by the Helper's
+                    # ffmpeg — so it can't hit the Cloudflare/SChannel TLS
+                    # issues affecting the proxy/remux candidates below), then
+                    # let the Helper download that file with its normal
+                    # resumable GET and remux it locally with its own ffmpeg.
+                    stage_id = download_manager.register_hls_stage(
+                        direct_url, _HEADERS, _hls_stage_dir(username))
+                    stage_url = request.host_url.rstrip("/") + _hls_stage_file_url(stage_id, exp)
+                    status_url = request.host_url.rstrip("/") + _hls_stage_status_url(stage_id, exp)
+                    candidates.append({"url": stage_url, "status_url": status_url, "headers": _HEADERS, "remux": True})
+
                     # Some HLS CDNs (e.g. cloudwindow-route.com) sign playlist/
                     # segment URLs to the IP/ASN of the resolver — this server,
                     # not the Helper's machine — so a direct fetch 403s. Offer a
                     # same-server proxy as a fallback candidate; the Helper tries
                     # candidates in order and falls over to this on failure.
-                    exp = int(time.time()) + _HELPER_PROXY_TTL
                     proxy_url = request.host_url.rstrip("/") + _helper_proxy_url(direct_url, exp)
                     candidates.append({"url": proxy_url, "headers": _HEADERS})
                     # Some CDNs sign variant playlists separately from the
@@ -2054,10 +2164,11 @@ def register_routes(app) -> None:
             for h in ("Content-Length", "Content-Range"):
                 if h in upstream.headers:
                     resp_headers[h] = upstream.headers[h]
+            body_iter, status = _emulate_range_response(upstream, range_header, resp_headers)
             return Response(
-                stream_with_context(upstream.iter_content(65536)),
+                stream_with_context(body_iter),
                 headers=resp_headers,
-                status=upstream.status_code,
+                status=status,
             )
         except Exception as exc:
             logger.error("helper/stream-proxy error: %s", exc)
@@ -2142,6 +2253,37 @@ def register_routes(app) -> None:
                 proc.wait()
 
         return Response(stream_with_context(generate()), headers={"Content-Type": "video/mp4"}, status=200)
+
+    @app.route("/api/helper/hls-stage/<stage_id>/status")
+    def api_helper_hls_stage_status(stage_id):
+        """Unauthenticated, signature-scoped status check for a staged HLS
+        download — see the "remux" candidate added by /api/helper/resolve.
+        Lazily starts the background segment-concatenation job on first poll.
+        """
+        if not _check_hls_stage_sig(stage_id):
+            abort(403)
+        entry = download_manager.get_or_start_hls_stage(stage_id)
+        if not entry:
+            return jsonify({"status": "error", "error": "unknown or expired stage"}), 404
+        return jsonify({"status": entry["status"], "bytes": entry["bytes"], "error": entry.get("error")})
+
+    @app.route("/api/helper/hls-stage/<stage_id>/file")
+    def api_helper_hls_stage_file(stage_id):
+        """Unauthenticated, signature-scoped fetch of a staged HLS download's
+        concatenated .ts file — see the "remux" candidate added by
+        /api/helper/resolve. Serves the file with Range support once ready;
+        the Helper downloads it with its normal resumable GET and remuxes it
+        locally with its own ffmpeg."""
+        if not _check_hls_stage_sig(stage_id):
+            abort(403)
+        entry = download_manager.get_or_start_hls_stage(stage_id)
+        if not entry:
+            abort(404)
+        if entry["status"] == "error":
+            return jsonify({"error": entry.get("error") or "staging failed"}), 502
+        if entry["status"] != "ready":
+            return jsonify({"status": entry["status"], "bytes": entry["bytes"]}), 425
+        return send_file(entry["path"], mimetype="video/mp2t", conditional=True)
 
     # ── API: preferences ──────────────────────────────────────────────────────
 

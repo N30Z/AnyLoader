@@ -24,6 +24,14 @@ const (
 type Candidate struct {
 	URL     string            `json:"url"`
 	Headers map[string]string `json:"headers,omitempty"`
+
+	// Remux marks a "staged HLS" candidate: the AnyLoader server has (or
+	// will) concatenate an HLS stream's segments into one raw .ts file at
+	// URL, and StatusURL reports its staging progress. downloadCandidate
+	// downloads the staged file normally, then remuxes it to the
+	// destination with a local ffmpeg (no network during that step).
+	Remux     bool   `json:"remux,omitempty"`
+	StatusURL string `json:"status_url,omitempty"`
 }
 
 // EnqueueRequest is the body of POST /api/v1/downloads (HELPER_CONCEPT.md §5).
