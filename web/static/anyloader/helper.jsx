@@ -17,6 +17,10 @@ const HELPER_PORT_KEY = "al_helper_port";
 const HELPER_TOKEN_KEY = "al_helper_token";
 const HELPER_DETECT_INTERVAL_MS = 30000;
 
+// How often the SPA relays the paired Helper's helper.log to the AnyLoader
+// server (stored under the user's data directory) for support/debugging.
+const HELPER_LOG_UPLOAD_INTERVAL_MS = 10 * 60 * 1000;
+
 class HelperClient {
   constructor() {
     this.port = Number(localStorage.getItem(HELPER_PORT_KEY)) || null;
@@ -94,6 +98,19 @@ class HelperClient {
   async enqueueDownload(payload) { return this._fetch("/api/v1/downloads", { method: "POST", body: JSON.stringify(payload) }); }
   async listDownloads()          { return this._fetch("/api/v1/downloads"); }
   async cancelDownload(id)       { return this._fetch(`/api/v1/downloads/${encodeURIComponent(id)}/cancel`, { method: "POST" }); }
+
+  /** Plain-text fetch of the Helper's local helper.log, for periodic relay
+   *  to the AnyLoader server (POST /api/helper/log). Returns null if the
+   *  Helper isn't paired or has no log file yet. */
+  async getLog() {
+    if (!this.port || !this.token) return null;
+    const res = await fetch(`${this.baseUrl}/api/v1/log`, {
+      headers: { Authorization: `Bearer ${this.token}` },
+    });
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.text();
+  }
 
   /** Open a progress WebSocket. onMessage receives parsed {type, ...} frames.
    *  Returns a cleanup function. No-op (returns noop) if not paired. */
@@ -187,6 +204,25 @@ function useHelper() {
     const id = setInterval(tick, HELPER_DETECT_INTERVAL_MS);
     return () => { cancelled = true; clearInterval(id); };
   }, [refresh]);
+
+  // Periodically relay the paired Helper's helper.log to the AnyLoader
+  // server, which stores it under the user's data directory for support.
+  React.useEffect(() => {
+    if (!state.paired) return;
+    let cancelled = false;
+    const tick = async () => {
+      try {
+        const log = await helperClient.getLog();
+        if (cancelled || !log) return;
+        await window.api.uploadHelperLog(log);
+      } catch (err) {
+        if (!cancelled) console.warn("[helper] log upload:", err.message);
+      }
+    };
+    tick();
+    const id = setInterval(tick, HELPER_LOG_UPLOAD_INTERVAL_MS);
+    return () => { cancelled = true; clearInterval(id); };
+  }, [state.paired]);
 
   const pair = React.useCallback(async (origin, clientName) => {
     const data = await helperClient.pair(origin, clientName);

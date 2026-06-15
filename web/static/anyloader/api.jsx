@@ -129,6 +129,9 @@ const api = {
 
   /* ── Server mode download history ──────────────────────────────── */
   async userDownloads()           { return (await _fetch("GET", "/api/user/downloads")).downloads; },
+
+  /* ── Helper companion ─────────────────────────────────────────────── */
+  async uploadHelperLog(log)      { return _fetch("POST", "/api/helper/log", { log }); },
 };
 
 /* withFallback(promise, mock)

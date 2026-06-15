@@ -235,6 +235,9 @@ Push-Frames:
 ```
 Fallback bei WS-Fehler: Polling `GET /api/v1/downloads` alle 1-2s (analog `_startQueuePoll`).
 
+### `GET /api/v1/log` (Auth) — `helper.log`
+Liefert den aktuellen Inhalt von `helper.log` (`internal/logging/logfile.go`, größenbegrenzt auf `DefaultMaxBytes` = 5 MiB) als `text/plain`, oder `404 not_found` falls noch keine Datei existiert. Wird von der SPA periodisch (alle 10 Minuten, `HELPER_LOG_UPLOAD_INTERVAL_MS` in `helper.jsx`) abgerufen und per `POST /api/helper/log` an den AnyLoader-Server weitergeleitet, der die Datei unter dem Datenverzeichnis des eingeloggten Nutzers ablegt (`_helper_log_path` in `core/routes.py`, Server-Mode: `data/users/<username>/helper.log`, Single-User: `data/helper.log`) — für Support/Debugging, falls der Helper auf einem entfernten Gerät ohne direkten Zugriff läuft.
+
 ### CORS-Policy
 - `GET /api/v1/info`: `Access-Control-Allow-Origin: *`, keine Credentials, keine sensiblen Daten.
 - Alle anderen Endpunkte: `Access-Control-Allow-Origin` reflektiert Request-Origin **nur** wenn in der beim Pairing gespeicherten Allowlist des Tokens. `Access-Control-Allow-Credentials: false` (Bearer-Token, keine Cookies → kein CSRF-Cookie-Problem).

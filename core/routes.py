@@ -64,7 +64,7 @@ except Exception as e:
 
 # ── constants ─────────────────────────────────────────────────────────────────
 
-VERSION = "1.8.1"
+VERSION = "1.9.0"
 
 # Cache-busting token for static assets (?v=...). Computed once at import so the
 # browser can cache the ~330 KB of JSX between page loads within a server run;
@@ -100,6 +100,11 @@ _HELPER_PROXY_TTL = 6 * 3600
 # a 200 response — large enough that an empty_moov-only header (a few KB)
 # from a failed input fetch is distinguished from real stream data.
 _HELPER_REMUX_PROBE_BYTES = 65536
+
+# Cap on the helper.log uploaded by /api/helper/log — mirrors the Helper's
+# own per-file rotation size (helper/internal/logging/logfile.go's
+# DefaultMaxBytes), so a single upload can never exceed one log rotation.
+_HELPER_LOG_MAX_BYTES = 5 * 1024 * 1024
 
 HELPER_PROXY_KEY_FILE = DATA_DIR / ".helper_proxy_key"
 _helper_proxy_key: bytes | None = None
@@ -404,6 +409,7 @@ _subs_lock = threading.Lock()
 _favs_lock = threading.Lock()
 _users_lock = threading.Lock()
 _notifications_lock = threading.Lock()
+_helper_log_lock = threading.Lock()
 
 # Guards against overlapping _check_subscriptions_once() runs for the same
 # user (or the global scope in single-user mode) — without this, a manual
@@ -545,6 +551,12 @@ def _add_notification(notif: dict, username: str | None = None) -> dict:
 
 def _user_dir(username: str) -> Path:
     return USERS_DIR / username
+
+
+def _helper_log_path(username: str | None = None) -> Path:
+    """Where the AnyLoader Helper's relayed helper.log is stored — see
+    api_helper_log (POST /api/helper/log)."""
+    return _user_dir(username) / "helper.log" if (_SERVER_MODE and username) else DATA_DIR / "helper.log"
 
 
 def _load_users() -> list:
@@ -2405,6 +2417,26 @@ def register_routes(app) -> None:
         if entry["status"] != "ready":
             return jsonify({"status": entry["status"], "bytes": entry["bytes"]}), 425
         return send_file(entry["path"], mimetype="video/mp2t", conditional=True)
+
+    @app.route("/api/helper/log", methods=["POST"])
+    @login_required
+    def api_helper_log():
+        """Receive the AnyLoader Helper's local helper.log (relayed
+        periodically by the SPA via GET /api/v1/log on the paired Helper) and
+        persist it under the current user's data directory for support and
+        debugging. Unlike the other /api/helper/* routes above, this one is an
+        authenticated AnyLoader session endpoint, not a signature-scoped
+        Helper-facing one."""
+        body = request.get_json(force=True, silent=True) or {}
+        log_text = body.get("log") or ""
+        log_bytes = log_text.encode("utf-8")[:_HELPER_LOG_MAX_BYTES]
+
+        username = session.get("username") if server_mode else None
+        target = _helper_log_path(username)
+        with _helper_log_lock:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(log_bytes)
+        return jsonify({"success": True})
 
     # ── API: preferences ──────────────────────────────────────────────────────
 

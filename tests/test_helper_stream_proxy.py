@@ -9,6 +9,27 @@ from urllib.parse import unquote
 from core import routes
 
 
+class HelperLogPathTests(unittest.TestCase):
+    def setUp(self):
+        self._orig_server_mode = routes._SERVER_MODE
+
+    def tearDown(self):
+        routes._SERVER_MODE = self._orig_server_mode
+
+    def test_single_user_mode_uses_data_dir(self):
+        routes._SERVER_MODE = False
+        self.assertEqual(routes._helper_log_path("alice"), routes.DATA_DIR / "helper.log")
+        self.assertEqual(routes._helper_log_path(None), routes.DATA_DIR / "helper.log")
+
+    def test_server_mode_uses_user_dir(self):
+        routes._SERVER_MODE = True
+        self.assertEqual(routes._helper_log_path("alice"), routes._user_dir("alice") / "helper.log")
+
+    def test_server_mode_without_username_falls_back_to_data_dir(self):
+        routes._SERVER_MODE = True
+        self.assertEqual(routes._helper_log_path(None), routes.DATA_DIR / "helper.log")
+
+
 class HelperStreamProxySigningTests(unittest.TestCase):
     def setUp(self):
         self._tmpdir = tempfile.TemporaryDirectory()
