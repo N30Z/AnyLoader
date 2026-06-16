@@ -132,6 +132,15 @@ const api = {
 
   /* ── Helper companion ─────────────────────────────────────────────── */
   async uploadHelperLog(log)      { return _fetch("POST", "/api/helper/log", { log }); },
+
+  /* ── AniSkip ─────────────────────────────────────────────────────── */
+  /** Fetch OP/ED skip timestamps for an anime episode.  Returns
+   *  { op: {start, end}|null, ed: {start, end}|null }.
+   *  Both null for non-anime or if no data is available. */
+  async aniskip(title, episode) {
+    const params = new URLSearchParams({ title, episode });
+    return _fetch("GET", `/api/aniskip?${params}`);
+  },
 };
 
 /* withFallback(promise, mock)

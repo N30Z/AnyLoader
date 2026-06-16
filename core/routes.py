@@ -64,7 +64,7 @@ except Exception as e:
 
 # ── constants ─────────────────────────────────────────────────────────────────
 
-VERSION = "1.9.0"
+VERSION = "1.10.0"
 
 # Cache-busting token for static assets (?v=...). Computed once at import so the
 # browser can cache the ~330 KB of JSX between page loads within a server run;
@@ -105,6 +105,17 @@ _HELPER_REMUX_PROBE_BYTES = 65536
 # own per-file rotation size (helper/internal/logging/logfile.go's
 # DefaultMaxBytes), so a single upload can never exceed one log rotation.
 _HELPER_LOG_MAX_BYTES = 5 * 1024 * 1024
+
+# ── AniSkip — in-process caches for MAL-ID and skip-time lookups ──────────────
+# MAL IDs are looked up once via AniList GraphQL and cached for 24 h; skip-time
+# results from api.aniskip.com are cached per (malId, episode) for 6 h so that
+# replaying an episode doesn't hit the external API again.
+_ANISKIP_MAL_TTL    = 86400          # 24 h
+_ANISKIP_RESULT_TTL = 6 * 3600       # 6 h
+_aniskip_lock       = threading.Lock()
+_aniskip_mal_cache: dict[str, tuple[int | None, float]] = {}   # title  → (malId, exp)
+_aniskip_result_cache: dict[str, tuple[dict, float]]    = {}   # "id:ep" → (result, exp)
+_aniskip_session    = requests.Session()
 
 HELPER_PROXY_KEY_FILE = DATA_DIR / ".helper_proxy_key"
 _helper_proxy_key: bytes | None = None
@@ -1531,6 +1542,39 @@ def _merge_episode_trees(source_data: list[dict]) -> dict:
         "description": best_description,
         "available_languages": sorted(languages),
     }
+
+
+# ── AniSkip helper ───────────────────────────────────────────────────────────
+
+def _lookup_aniskip_mal_id(title: str) -> int | None:
+    """Return the MyAnimeList ID for an anime title, via AniList GraphQL.
+
+    Results are cached in-process for _ANISKIP_MAL_TTL seconds. Returns None
+    if the title can't be resolved (non-anime content, network error, etc.).
+    """
+    now = time.time()
+    with _aniskip_lock:
+        if title in _aniskip_mal_cache:
+            mal_id, exp = _aniskip_mal_cache[title]
+            if now < exp:
+                return mal_id
+
+    query = "query ($t: String) { Media(search: $t, type: ANIME) { idMal } }"
+    try:
+        r = _aniskip_session.post(
+            "https://graphql.anilist.co",
+            json={"query": query, "variables": {"t": title}},
+            timeout=5,
+        )
+        r.raise_for_status()
+        media = (r.json().get("data") or {}).get("Media")
+        mal_id = media.get("idMal") if media else None
+    except Exception:
+        mal_id = None
+
+    with _aniskip_lock:
+        _aniskip_mal_cache[title] = (mal_id, now + _ANISKIP_MAL_TTL)
+    return mal_id
 
 
 # ── route registration ────────────────────────────────────────────────────────
@@ -3215,3 +3259,61 @@ def register_routes(app) -> None:
         if not sub:
             return jsonify({"success": False, "error": "Not found"}), 404
         return jsonify({"success": True, "subscription": sub})
+
+    # ── API: AniSkip ──────────────────────────────────────────────────────────
+
+    @app.route("/api/aniskip")
+    @login_required
+    def api_aniskip():
+        """Resolve anime OP/ED skip-timestamps for a given title + episode via
+        AniList (MAL-ID lookup) and api.aniskip.com.  Returns
+          { "success": true, "op": {"start": N, "end": N} | null,
+                             "ed": {"start": N, "end": N} | null }
+        On any lookup failure (non-anime, no data, network error) both fields
+        are null — the caller shows no button.
+        """
+        title   = (request.args.get("title") or "").strip()
+        episode = request.args.get("episode", type=int)
+
+        empty = jsonify({"success": True, "op": None, "ed": None})
+        if not title or episode is None or episode < 1:
+            return empty
+
+        cache_key = f"{title}\x00{episode}"
+        now = time.time()
+        with _aniskip_lock:
+            if cache_key in _aniskip_result_cache:
+                result, exp = _aniskip_result_cache[cache_key]
+                if now < exp:
+                    return jsonify({"success": True, **result})
+
+        mal_id = _lookup_aniskip_mal_id(title)
+        if not mal_id:
+            return empty
+
+        try:
+            r = _aniskip_session.get(
+                f"https://api.aniskip.com/v2/skip-times/{mal_id}/{episode}",
+                params=[("types[]", "op"), ("types[]", "ed"), ("episodeLength", 0)],
+                timeout=5,
+            )
+            r.raise_for_status()
+            data = r.json()
+        except Exception:
+            return empty
+
+        op = ed = None
+        if data.get("found"):
+            for item in data.get("results", []):
+                iv  = item.get("interval", {})
+                st  = item.get("skipType", "")
+                seg = {"start": iv.get("startTime", 0), "end": iv.get("endTime", 0)}
+                if st in ("op", "mixed-op") and op is None:
+                    op = seg
+                elif st in ("ed", "mixed-ed") and ed is None:
+                    ed = seg
+
+        result = {"op": op, "ed": ed}
+        with _aniskip_lock:
+            _aniskip_result_cache[cache_key] = (result, now + _ANISKIP_RESULT_TTL)
+        return jsonify({"success": True, **result})

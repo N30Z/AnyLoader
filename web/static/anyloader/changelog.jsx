@@ -2,8 +2,14 @@
 // (desktop: v3-screens-2.jsx, mobile: v3-mobile-screens.jsx).
 const CHANGELOG = [
   {
-    version: "1.9.0",
+    version: "1.10.0",
     label: "current",
+    entries: [
+      "AniSkip integration: the in-app video player now shows a \"Skip Intro\" and \"Skip Credits\" button at the right moment for anime, powered by AniList (MAL-ID lookup) and api.aniskip.com",
+    ],
+  },
+  {
+    version: "1.9.0",
     entries: [
       "AnyLoader Helper now periodically relays its local helper.log to the AnyLoader server via a new GET /api/v1/log endpoint, stored under the user's data directory for support/debugging",
     ],
