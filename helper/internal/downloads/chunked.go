@@ -19,7 +19,7 @@ import (
 // core/download_manager.py:_download_direct.
 const defaultUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
 
-const chunkBufferSize = 64 * 1024
+const chunkBufferSize = 512 * 1024
 
 // ffmpegErrTailBytes bounds how much of ffmpeg's stderr is appended to the
 // error surfaced to the API/UI (item.Error) — enough to show the actual
