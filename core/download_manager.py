@@ -365,8 +365,16 @@ def start_direct_download_cleanup() -> None:
 
 HLS_STAGE_TTL_S = 30 * 60
 HLS_STAGE_SEGMENT_RETRIES = 3
+HLS_STAGE_PARALLEL_SEGS = 4   # segments fetched concurrently per batch
 
 _hls_stage_lock = threading.Lock()
+
+# Extraction cache: direct media URLs returned by extractors are valid for at
+# least 30 minutes, so caching them avoids re-running the same extractor when
+# a download retries or multiple workers race on the same episode.
+_EXTRACTION_CACHE_TTL = 1800  # 30 min
+_extraction_cache: dict[str, tuple[str, float]] = {}   # hoster_url → (direct_url, expires_at)
+_extraction_cache_lock = threading.Lock()
 _hls_stages: dict[str, dict] = {}
 
 
@@ -493,6 +501,75 @@ def _resolve_hls_segments(m3u8_url: str, headers: dict) -> tuple[list[str] | Non
     return (segments or None), encrypted
 
 
+def _fetch_hls_segment(seg_url: str, headers: dict) -> bytes:
+    """Fetch one HLS segment with retry; raises on all failures."""
+    last_exc: Exception | None = None
+    for attempt in range(HLS_STAGE_SEGMENT_RETRIES):
+        try:
+            resp = requests.get(seg_url, headers=headers, timeout=30)
+            resp.raise_for_status()
+            return resp.content
+        except Exception as exc:
+            last_exc = exc
+            time.sleep(0.5 * (attempt + 1))
+    raise last_exc  # type: ignore[misc]
+
+
+def _extract_one(
+    link: dict, download_id: str, base_url: str
+) -> tuple[str | None, str, bool]:
+    """Attempt to resolve one hoster link to a direct media URL.
+
+    Returns (direct_url | None, resolved_hoster_url, is_unknown_hoster).
+    is_unknown_hoster=True means no extractor exists; the caller should add
+    the link to the yt-dlp fallback list.
+    """
+    hoster_url = link.get("url", "")
+    if not hoster_url:
+        return None, hoster_url, False
+
+    # Check extraction cache before hitting the network.
+    with _extraction_cache_lock:
+        if hoster_url in _extraction_cache:
+            cached_url, exp = _extraction_cache[hoster_url]
+            if time.time() < exp:
+                return cached_url, hoster_url, False
+
+    # Resolve s.to /r?t=... redirect tokens (Camoufox-based, may be slow).
+    resolved_url = hoster_url
+    if "s.to/r" in hoster_url and "?t=" in hoster_url:
+        from sites.sto_resolve import resolve_link as _sto_resolve
+        from sites import s_to as _s_to_module
+        episode_url = link.get("_episode_url") or base_url
+        _set(download_id, status="resolving")
+        try:
+            resolved_url = _sto_resolve(
+                hoster_url,
+                session=_s_to_module._session,
+                episode_url=episode_url,
+            )
+        except Exception as exc:
+            logger.warning("s.to resolve_link failed for %s: %s", hoster_url[:60], exc)
+            return None, hoster_url, False
+
+    extractor = get_extractor_for_url(resolved_url)
+    if not extractor:
+        log_unknown_provider(resolved_url)
+        return None, resolved_url, True  # is_unknown — caller adds to unknown_links
+
+    _set(download_id, status="extracting")
+    try:
+        direct_url = extractor.extract(resolved_url)
+    except Exception as exc:
+        logger.warning("Extractor failed for %s: %s", resolved_url[:60], exc)
+        return None, resolved_url, False
+
+    if direct_url:
+        with _extraction_cache_lock:
+            _extraction_cache[resolved_url] = (direct_url, time.time() + _EXTRACTION_CACHE_TTL)
+    return direct_url, resolved_url, False
+
+
 def _run_hls_stage(stage_id: str) -> None:
     entry = get_hls_stage(stage_id)
     if not entry:
@@ -511,26 +588,18 @@ def _run_hls_stage(stage_id: str) -> None:
         total = 0
         path.parent.mkdir(parents=True, exist_ok=True)
         with open(path, "wb") as f:
-            for seg_url in segments:
+            for batch_start in range(0, len(segments), HLS_STAGE_PARALLEL_SEGS):
                 if get_hls_stage(stage_id) is None:
                     _safe_unlink(path)
                     return
-                data = b""
-                last_exc: Exception | None = None
-                for attempt in range(HLS_STAGE_SEGMENT_RETRIES):
-                    try:
-                        resp = requests.get(seg_url, headers=seg_headers, timeout=30)
-                        resp.raise_for_status()
-                        data = resp.content
-                        last_exc = None
-                        break
-                    except Exception as exc:
-                        last_exc = exc
-                        time.sleep(0.5 * (attempt + 1))
-                if last_exc is not None:
-                    raise last_exc
-                f.write(data)
-                total += len(data)
+                batch = segments[batch_start : batch_start + HLS_STAGE_PARALLEL_SEGS]
+                # Fetch up to HLS_STAGE_PARALLEL_SEGS segments concurrently; write in order.
+                with ThreadPoolExecutor(max_workers=len(batch)) as pool:
+                    futures = [pool.submit(_fetch_hls_segment, u, seg_headers) for u in batch]
+                    seg_data = [f.result() for f in futures]  # raises on any failure
+                for data in seg_data:
+                    f.write(data)
+                    total += len(data)
                 _set_hls_stage(stage_id, bytes=total)
 
         _set_hls_stage(stage_id, status="ready", bytes=total, ready_at=time.time())
@@ -590,12 +659,41 @@ def ffmpeg_hls_extension_args() -> list[str]:
     return _FFMPEG_HLS_EXT_ARGS
 
 
+def ffmpeg_hls_stability_args() -> list[str]:
+    """Input-side ffmpeg options that stabilize HLS segment fetches over
+    flaky/proxied connections.
+
+    -seekable 0 tells ffmpeg's http protocol the input isn't seekable, so it
+    never issues a Range request for a segment in the first place — segments
+    are always fetched as a plain full GET, matching the proxy's verbatim
+    passthrough (_proxy_segment in core/routes.py) and avoiding the
+    byte-splicing that corrupts the mpegts/AAC stream ffmpeg is assembling.
+    On a network error mid-segment, -reconnect/-reconnect_streamed/
+    -reconnect_on_network_error/-reconnect_on_http_error make ffmpeg reopen
+    the same segment URL from scratch instead of aborting — this is what
+    turns a transient "tls: bad record MAC" / SChannel 0x80090330 / "Packet
+    corrupt" / AAC ADTS error into a transparent retry instead of a failed
+    download. -rw_timeout bounds how long ffmpeg waits on a stalled read
+    before treating it as an error worth reconnecting over.
+    """
+    return [
+        "-seekable", "0",
+        "-reconnect", "1",
+        "-reconnect_streamed", "1",
+        "-reconnect_on_network_error", "1",
+        "-reconnect_on_http_error", "4xx,5xx",
+        "-reconnect_delay_max", "2",
+        "-rw_timeout", "15000000",
+    ]
+
+
 def _run_ffmpeg_remux(download_id: str, url: str, user_agent: str, dest: Path,
                        extra_args: list[str]) -> tuple[bool, str]:
     cmd = [
         "ffmpeg", "-y",
         "-headers", f"User-Agent: {user_agent}\r\n",
         *ffmpeg_hls_extension_args(),
+        *ffmpeg_hls_stability_args(),
         "-fflags", "+genpts",
         "-i", url,
         "-c", "copy",
@@ -899,55 +997,40 @@ def _worker(download_id: str, url: str, language: str | None, preferences: dict,
         if preferred_hoster:
             links.sort(key=lambda l: (0 if preferred_hoster in l.get("hoster", "") else 1))
 
-        # 4 — try each hoster link in turn (preferred first, across all merged
-        #     sites): known extractor → download. Fail over to the next hoster on
-        #     ANY failure, so a dead link or a transient CDN error (e.g. HTTP 502)
-        #     doesn't abort the whole download. Unknown hosters are collected and
-        #     handed to yt-dlp afterwards (extractors are more reliable).
+        # 4 — extract all hosters in parallel, then try downloads in preferred order.
+        #     Unknown hosters are collected and handed to yt-dlp afterwards.
         unknown_links: list[dict] = []
         last_error = "No extractor could resolve a media URL"
 
-        for link in links:
+        extracted_results: dict[int, tuple[str | None, str, bool]] = {}
+        with ThreadPoolExecutor(max_workers=min(4, len(links) or 1)) as pool:
+            futures = {pool.submit(_extract_one, link, download_id, url): i
+                       for i, link in enumerate(links)}
+            for future in as_completed(futures):
+                idx = futures[future]
+                try:
+                    extracted_results[idx] = future.result()
+                except Exception as exc:
+                    extracted_results[idx] = (None, links[idx].get("url", ""), False)
+                    logger.debug("Extraction future failed: %s", exc)
+
+        if _is_cancelled(download_id):
+            return
+
+        _set(download_id, status="downloading")
+        for i, link in enumerate(links):
             if _is_cancelled(download_id):
                 return
-            hoster_url = link.get("url", "")
-            if not hoster_url:
-                continue
-
-            # Resolve s.to /r?t=... redirect tokens on-demand (only for this link)
-            if "s.to/r" in hoster_url and "?t=" in hoster_url:
-                from sites.sto_resolve import resolve_link as _sto_resolve
-                from sites import s_to as _s_to_module
-                episode_url = link.get("_episode_url") or url
-                _set(download_id, status="resolving")
-                try:
-                    hoster_url = _sto_resolve(
-                        hoster_url,
-                        session=_s_to_module._session,
-                        episode_url=episode_url,
-                    )
-                except Exception as exc:
-                    logger.warning("s.to resolve_link failed for %s: %s", hoster_url[:60], exc)
-                    last_error = f"s.to resolve failed: {exc}"
-                    continue
-
-            extractor = get_extractor_for_url(hoster_url)
-            if not extractor:
+            direct_url, hoster_url, is_unknown = extracted_results.get(
+                i, (None, link.get("url", ""), False)
+            )
+            if is_unknown:
                 unknown_links.append({**link, "url": hoster_url})
-                log_unknown_provider(hoster_url)
-                continue
-
-            _set(download_id, status="extracting")
-            try:
-                direct_url = extractor.extract(hoster_url)
-            except Exception as exc:
-                logger.warning("Extractor failed for %s: %s", hoster_url[:60], exc)
-                last_error = f"Extractor error ({urlparse(hoster_url).netloc})"
                 continue
             if not direct_url:
-                last_error = f"Extractor returned no URL ({urlparse(hoster_url).netloc})"
+                if hoster_url:
+                    last_error = f"Extractor returned no URL ({urlparse(hoster_url).netloc})"
                 continue
-
             _set(download_id, status="downloading")
             if _attempt_download(download_id, direct_url, preferences):
                 return
@@ -1332,6 +1415,8 @@ def _download_m3u8_ffmpeg(download_id: str, url: str, dest: Path) -> None:
         "ffmpeg", "-y",
         "-headers", "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64)\r\nReferer: https://aniworld.to/\r\n",
         *ffmpeg_hls_extension_args(),
+        *ffmpeg_hls_stability_args(),
+        "-fflags", "+genpts",
         "-i", url,
         "-c", "copy",
         "-f", "mp4",

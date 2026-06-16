@@ -9,6 +9,27 @@ from urllib.parse import unquote
 from core import routes
 
 
+class HelperLogPathTests(unittest.TestCase):
+    def setUp(self):
+        self._orig_server_mode = routes._SERVER_MODE
+
+    def tearDown(self):
+        routes._SERVER_MODE = self._orig_server_mode
+
+    def test_single_user_mode_uses_data_dir(self):
+        routes._SERVER_MODE = False
+        self.assertEqual(routes._helper_log_path("alice"), routes.DATA_DIR / "helper.log")
+        self.assertEqual(routes._helper_log_path(None), routes.DATA_DIR / "helper.log")
+
+    def test_server_mode_uses_user_dir(self):
+        routes._SERVER_MODE = True
+        self.assertEqual(routes._helper_log_path("alice"), routes._user_dir("alice") / "helper.log")
+
+    def test_server_mode_without_username_falls_back_to_data_dir(self):
+        routes._SERVER_MODE = True
+        self.assertEqual(routes._helper_log_path(None), routes.DATA_DIR / "helper.log")
+
+
 class HelperStreamProxySigningTests(unittest.TestCase):
     def setUp(self):
         self._tmpdir = tempfile.TemporaryDirectory()
@@ -115,14 +136,29 @@ class RewriteM3U8Tests(unittest.TestCase):
 
         rewritten = routes._rewrite_m3u8(
             playlist, "https://cdn.example.com/path/master.m3u8",
-            lambda u: "/wrapped?u=" + u,
+            lambda u, is_seg: "/wrapped?u=" + u + ("&_seg=1" if is_seg else ""),
         )
         lines = rewritten.splitlines()
 
         self.assertEqual(lines[0], "#EXTM3U")
-        self.assertIn("/wrapped?u=https://cdn.example.com/path/key.bin", lines[1])
-        self.assertEqual(lines[3], "/wrapped?u=https://cdn.example.com/path/segment0.ts")
-        self.assertEqual(lines[4], "/wrapped?u=https://cdn.example.com/path/segment1.ts")
+        self.assertIn("/wrapped?u=https://cdn.example.com/path/key.bin&_seg=1", lines[1])
+        self.assertEqual(lines[3], "/wrapped?u=https://cdn.example.com/path/segment0.ts&_seg=1")
+        self.assertEqual(lines[4], "/wrapped?u=https://cdn.example.com/path/segment1.ts&_seg=1")
+
+    def test_nested_playlist_is_not_marked_as_segment(self):
+        master = (
+            "#EXTM3U\n"
+            '#EXT-X-STREAM-INF:BANDWIDTH=1000000\n'
+            "variant.m3u8\n"
+        )
+
+        rewritten = routes._rewrite_m3u8(
+            master, "https://cdn.example.com/path/master.m3u8",
+            lambda u, is_seg: "/wrapped?u=" + u + ("&_seg=1" if is_seg else ""),
+        )
+        lines = rewritten.splitlines()
+
+        self.assertEqual(lines[2], "/wrapped?u=https://cdn.example.com/path/variant.m3u8")
 
 
 if __name__ == "__main__":

@@ -398,10 +398,14 @@ function _castCtrlBtn() {
   return { background: "rgba(255,255,255,0.1)", border: "1px solid rgba(255,255,255,0.15)", color: "rgba(255,255,255,0.9)", width: 36, height: 36, borderRadius: 6, cursor: "pointer", fontSize: 14, display: "flex", alignItems: "center", justifyContent: "center" };
 }
 function V3VideoPlayer({ item, onClose }) {
-  const videoRef = React.useRef(null);
-  const hlsRef   = React.useRef(null);
-  const label    = item.title + (item.ep && item.ep !== "—" ? " · " + item.ep : "");
-  const progressKey = item.file_path || (item.helper_path ? "helper:" + item.helper_path : item.episode_url) || "";
+  const videoRef     = React.useRef(null);
+  const hlsRef       = React.useRef(null);
+  const skipTimesRef = React.useRef(null); // { op: {start,end}|null, ed: {start,end}|null }
+  const label        = item.title + (item.ep && item.ep !== "—" ? " · " + item.ep : "");
+  const progressKey  = item.file_path || (item.helper_path ? "helper:" + item.helper_path : item.episode_url) || "";
+
+  // "op" | "ed" | null — drives the skip-intro/credits button overlay
+  const [skipVisible, setSkipVisible] = React.useState(null);
 
   const [resolving, setResolving] = React.useState(!!item.episode_url && !item.file_path && !item.helper_path);
   const [resolveError, setResolveError] = React.useState(null);
@@ -564,8 +568,33 @@ function V3VideoPlayer({ item, onClose }) {
         .catch(err => { setResolveError(err.message); setResolving(false); });
     }
 
+    // Fetch AniSkip timestamps (fire-and-forget; gracefully absent for non-anime).
+    // Episode number is parsed from item.ep ("S01E02" → 2).
+    const epMatch = item.ep ? item.ep.match(/E(\d+)/i) : null;
+    const epNum   = epMatch ? parseInt(epMatch[1], 10) : null;
+    if (epNum && item.title) {
+      window.api && window.api.aniskip(item.title, epNum)
+        .then(data => {
+          if (data && (data.op || data.ed))
+            skipTimesRef.current = { op: data.op || null, ed: data.ed || null };
+        })
+        .catch(() => {});
+    }
+
+    // Poll every 500 ms to show/hide the skip button at the right moment.
+    const skipInterval = setInterval(() => {
+      const v     = videoRef.current;
+      const times = skipTimesRef.current;
+      if (!v || !times || v.paused) { setSkipVisible(null); return; }
+      const t = v.currentTime;
+      if (times.op && t >= times.op.start && t < times.op.end)       setSkipVisible("op");
+      else if (times.ed && t >= times.ed.start && t < times.ed.end)  setSkipVisible("ed");
+      else                                                             setSkipVisible(null);
+    }, 500);
+
     return () => {
       clearInterval(interval);
+      clearInterval(skipInterval);
       window.removeEventListener("keydown", onKey);
       saveProgress();
       if (hlsRef.current) { hlsRef.current.destroy(); hlsRef.current = null; }
@@ -727,6 +756,31 @@ function V3VideoPlayer({ item, onClose }) {
             </>
           )}
         </div>
+      )}
+
+      {/* AniSkip — Skip Intro / Skip Credits button */}
+      {skipVisible && (
+        <button
+          onClick={() => {
+            const v     = videoRef.current;
+            const times = skipTimesRef.current;
+            if (v && times && times[skipVisible]) v.currentTime = times[skipVisible].end;
+            setSkipVisible(null);
+          }}
+          style={{
+            position: "absolute", bottom: 76, right: 24, zIndex: 5,
+            background: "rgba(0,0,0,0.72)", backdropFilter: "blur(6px)",
+            border: "1.5px solid rgba(255,255,255,0.75)",
+            color: "#fff", fontFamily: "Geist, sans-serif",
+            fontSize: 14, fontWeight: 600, letterSpacing: "0.01em",
+            padding: "9px 20px", borderRadius: 6, cursor: "pointer",
+            transition: "background 0.15s",
+          }}
+          onMouseEnter={e => e.currentTarget.style.background = "rgba(255,255,255,0.18)"}
+          onMouseLeave={e => e.currentTarget.style.background = "rgba(0,0,0,0.72)"}
+        >
+          {skipVisible === "op" ? "Skip Intro" : "Skip Credits"}
+        </button>
       )}
 
       <video

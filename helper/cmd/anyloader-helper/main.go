@@ -176,6 +176,7 @@ func run(background bool, portOverride int, postUpdateCheck bool, logger *slog.L
 		Platform:      runtime.GOOS,
 		Capabilities:  capabilities,
 		Logger:        logger,
+		LogDir:        configDir,
 	})
 
 	listener, boundPort, err := listen(cfg.Port)

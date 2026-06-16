@@ -79,3 +79,31 @@ func ffmpegHLSExtensionArgs(ffmpegPath string) []string {
 	hlsExtArgsCache[ffmpegPath] = args
 	return args
 }
+
+// ffmpegHLSStabilityArgs returns input-side ffmpeg options that stabilize
+// HLS segment fetches over flaky/proxied connections. Mirrors
+// ffmpeg_hls_stability_args in core/download_manager.py:
+//
+// -seekable 0 tells ffmpeg's http protocol the input isn't seekable, so it
+// never issues a Range request for a segment in the first place — segments
+// are always fetched as a plain full GET, matching the AnyLoader server's
+// verbatim segment passthrough (_proxy_segment in core/routes.py) and
+// avoiding the byte-splicing that corrupts the mpegts/AAC stream ffmpeg is
+// assembling. On a network error mid-segment, -reconnect/-reconnect_streamed/
+// -reconnect_on_network_error/-reconnect_on_http_error make ffmpeg reopen the
+// same segment URL from scratch instead of aborting — turning a transient
+// "tls: bad record MAC" / SChannel 0x80090330 / "Packet corrupt" / AAC ADTS
+// error into a transparent retry instead of a failed download. -rw_timeout
+// bounds how long ffmpeg waits on a stalled read before treating it as an
+// error worth reconnecting over.
+func ffmpegHLSStabilityArgs() []string {
+	return []string{
+		"-seekable", "0",
+		"-reconnect", "1",
+		"-reconnect_streamed", "1",
+		"-reconnect_on_network_error", "1",
+		"-reconnect_on_http_error", "4xx,5xx",
+		"-reconnect_delay_max", "2",
+		"-rw_timeout", "15000000",
+	}
+}

@@ -64,7 +64,7 @@ except Exception as e:
 
 # ── constants ─────────────────────────────────────────────────────────────────
 
-VERSION = "1.8.0"
+VERSION = "1.10.0"
 
 # Cache-busting token for static assets (?v=...). Computed once at import so the
 # browser can cache the ~330 KB of JSX between page loads within a server run;
@@ -101,6 +101,22 @@ _HELPER_PROXY_TTL = 6 * 3600
 # from a failed input fetch is distinguished from real stream data.
 _HELPER_REMUX_PROBE_BYTES = 65536
 
+# Cap on the helper.log uploaded by /api/helper/log — mirrors the Helper's
+# own per-file rotation size (helper/internal/logging/logfile.go's
+# DefaultMaxBytes), so a single upload can never exceed one log rotation.
+_HELPER_LOG_MAX_BYTES = 5 * 1024 * 1024
+
+# ── AniSkip — in-process caches for MAL-ID and skip-time lookups ──────────────
+# MAL IDs are looked up once via AniList GraphQL and cached for 24 h; skip-time
+# results from api.aniskip.com are cached per (malId, episode) for 6 h so that
+# replaying an episode doesn't hit the external API again.
+_ANISKIP_MAL_TTL    = 86400          # 24 h
+_ANISKIP_RESULT_TTL = 6 * 3600       # 6 h
+_aniskip_lock       = threading.Lock()
+_aniskip_mal_cache: dict[str, tuple[int | None, float]] = {}   # title  → (malId, exp)
+_aniskip_result_cache: dict[str, tuple[dict, float]]    = {}   # "id:ep" → (result, exp)
+_aniskip_session    = requests.Session()
+
 HELPER_PROXY_KEY_FILE = DATA_DIR / ".helper_proxy_key"
 _helper_proxy_key: bytes | None = None
 
@@ -128,11 +144,17 @@ def _sign_helper_proxy(url: str, exp: int) -> str:
     return hmac.new(_helper_proxy_secret(), f"{url}|{exp}".encode(), hashlib.sha256).hexdigest()
 
 
-def _helper_proxy_url(url: str, exp: int) -> str:
+def _helper_proxy_url(url: str, exp: int, is_segment: bool = False) -> str:
     """Build a signed, unauthenticated /api/helper/stream-proxy URL for url,
-    valid until exp (epoch seconds)."""
+    valid until exp (epoch seconds). is_segment marks HLS media
+    segments/keys/init-sections (see _rewrite_m3u8) so
+    /api/helper/stream-proxy relays them byte-for-byte (_proxy_segment)
+    instead of treating them as a seekable direct-media stream
+    (_emulate_range_response) — it's only a routing hint, not part of the
+    HMAC signature."""
     sig = _sign_helper_proxy(url, exp)
-    return f"/api/helper/stream-proxy?url={quote(url, safe='')}&exp={exp}&sig={sig}"
+    suffix = "&_seg=1" if is_segment else ""
+    return f"/api/helper/stream-proxy?url={quote(url, safe='')}&exp={exp}&sig={sig}{suffix}"
 
 
 def _helper_remux_url(url: str, exp: int) -> str:
@@ -202,9 +224,12 @@ def _probe_remux_stdout(proc: subprocess.Popen, probe_bytes: int) -> tuple[bytes
 
 def _rewrite_m3u8(text: str, base_url: str, wrap_url) -> str:
     """Rewrite all playlist/segment/key URIs in an HLS playlist by passing each
-    resolved absolute URL through wrap_url(url), so the client only ever talks
-    to our own origin (used by both /api/stream-proxy and
-    /api/helper/stream-proxy)."""
+    resolved absolute URL through wrap_url(url, is_segment), so the client only
+    ever talks to our own origin (used by both /api/stream-proxy and
+    /api/helper/stream-proxy). is_segment is True for everything that isn't
+    itself a nested .m3u8 playlist (media segments, encryption keys, init
+    sections) — proxy routes use it to relay those byte-for-byte without Range
+    emulation (see _proxy_segment)."""
     out_lines = []
     for line in text.splitlines():
         stripped = line.strip()
@@ -213,25 +238,89 @@ def _rewrite_m3u8(text: str, base_url: str, wrap_url) -> str:
         elif stripped.startswith("#"):
             if "URI=" in stripped:
                 stripped = _M3U8_URI_ATTR_RE.sub(
-                    lambda m: 'URI="%s"' % wrap_url(urljoin(base_url, m.group(1))),
+                    lambda m: 'URI="%s"' % wrap_url(urljoin(base_url, m.group(1)), True),
                     stripped,
                 )
             out_lines.append(stripped)
         else:
-            out_lines.append(wrap_url(urljoin(base_url, stripped)))
+            abs_url = urljoin(base_url, stripped)
+            is_segment = not urlparse(abs_url).path.endswith(".m3u8")
+            out_lines.append(wrap_url(abs_url, is_segment))
     return "\n".join(out_lines)
 
 
-def _emulate_range_response(upstream: "requests.Response", range_header: str | None, resp_headers: dict) -> tuple:
-    """Emulate a 206 Partial Content response if range_header was requested but
-    the upstream ignored it and returned a plain 200 with the full body.
+# Shared connection-pooled session for relaying HLS media segments/keys/init
+# sections to upstream CDNs (the _seg=1 branch of api_stream_proxy /
+# api_helper_stream_proxy, via _proxy_segment). Reusing pooled keep-alive
+# connections instead of opening a fresh TLS connection per segment cuts down
+# on the handshake churn that otherwise surfaces to ffmpeg/clients as
+# "tls: bad record MAC" / SChannel 0x80090330.
+_proxy_session = requests.Session()
 
-    Some CDNs (e.g. cloudwindow-route.com) don't honor Range on signed segment
-    URLs. When ffmpeg retries a partially-read segment with "Range: bytes=N-",
-    passing through the CDN's 200-with-full-body response makes ffmpeg append
-    those bytes at its current (non-zero) read offset, corrupting the mpegts
-    stream it's reconstructing. Skipping to the requested offset ourselves and
-    returning 206 keeps the byte stream ffmpeg sees contiguous.
+
+def _proxy_segment(target_url: str, base_headers: dict) -> Response:
+    """Relay an HLS media segment/key/init-section request byte-for-byte.
+
+    Unlike _emulate_range_response (used for direct MP4/seek playback),
+    segment responses are never sliced, reconstructed, or recombined from a
+    fresh upstream fetch — that byte manipulation is what corrupts the mpegts/
+    AAC stream ffmpeg is assembling. ffmpeg's HLS input is configured with
+    -seekable 0 (see ffmpeg_hls_stability_args in core/download_manager.py),
+    so it never sends a Range request for a segment in the first place and
+    instead reopens the segment from scratch on error. Whatever the upstream
+    returns — status, headers (including a genuine Content-Range if it does
+    honor a client Range), and body — is passed straight through unchanged,
+    so signed-URL query strings and CDN-specific framing survive untouched.
+    """
+    headers = dict(base_headers)
+    range_header = request.headers.get("Range")
+    if range_header:
+        headers["Range"] = range_header
+    upstream = _proxy_session.get(target_url, stream=True, timeout=(10, 30), headers=headers)
+    if upstream.status_code >= 400:
+        upstream.close()
+        return jsonify({"error": f"Upstream returned {upstream.status_code}"}), upstream.status_code
+
+    resp_headers = {"Content-Type": upstream.headers.get("Content-Type", "application/octet-stream")}
+    for h in ("Content-Length", "Content-Range", "Accept-Ranges"):
+        if h in upstream.headers:
+            resp_headers[h] = upstream.headers[h]
+
+    def body():
+        try:
+            for chunk in upstream.iter_content(65536):
+                yield chunk
+        except Exception as exc:
+            # A read error here (e.g. a dropped TLS connection mid-segment)
+            # simply ends this response early. ffmpeg sees a short read /
+            # closed connection, not a recombined byte stream, and — with
+            # -seekable 0 -reconnect_streamed 1 -reconnect_on_network_error 1
+            # — reopens the same segment URL from byte 0 on its own.
+            logger.debug("stream-proxy segment read interrupted: %s", exc)
+        finally:
+            upstream.close()
+
+    return Response(stream_with_context(body()), headers=resp_headers, status=upstream.status_code)
+
+
+def _emulate_range_response(upstream: "requests.Response", range_header: str | None, resp_headers: dict) -> tuple:
+    """Emulate a 206 Partial Content response for direct MP4/seek playback if
+    range_header was requested but the upstream ignored it and returned a
+    plain 200 with the full body.
+
+    This is ONLY used for the direct-media (non-HLS-segment) branch of
+    api_stream_proxy / api_helper_stream_proxy — i.e. real Range/seek requests
+    against a plain MP4 file. HLS segments (the _seg=1 branch, _proxy_segment)
+    must never go through this: slicing a segment from a freshly refetched
+    upstream response is exactly what corrupts the mpegts/AAC stream ffmpeg is
+    assembling from a sequence of segments.
+
+    Some CDNs (e.g. cloudwindow-route.com) don't honor Range on signed media
+    URLs. When a player retries a partially-read file with "Range: bytes=N-",
+    passing through the CDN's 200-with-full-body response makes it append
+    those bytes at its current (non-zero) read offset, corrupting the file
+    it's reconstructing. Skipping to the requested offset ourselves and
+    returning 206 keeps the byte stream the player sees contiguous.
 
     Returns (body_iterable, status_code); mutates resp_headers in place.
     """
@@ -331,6 +420,7 @@ _subs_lock = threading.Lock()
 _favs_lock = threading.Lock()
 _users_lock = threading.Lock()
 _notifications_lock = threading.Lock()
+_helper_log_lock = threading.Lock()
 
 # Guards against overlapping _check_subscriptions_once() runs for the same
 # user (or the global scope in single-user mode) — without this, a manual
@@ -472,6 +562,12 @@ def _add_notification(notif: dict, username: str | None = None) -> dict:
 
 def _user_dir(username: str) -> Path:
     return USERS_DIR / username
+
+
+def _helper_log_path(username: str | None = None) -> Path:
+    """Where the AnyLoader Helper's relayed helper.log is stored — see
+    api_helper_log (POST /api/helper/log)."""
+    return _user_dir(username) / "helper.log" if (_SERVER_MODE and username) else DATA_DIR / "helper.log"
 
 
 def _load_users() -> list:
@@ -1448,6 +1544,39 @@ def _merge_episode_trees(source_data: list[dict]) -> dict:
     }
 
 
+# ── AniSkip helper ───────────────────────────────────────────────────────────
+
+def _lookup_aniskip_mal_id(title: str) -> int | None:
+    """Return the MyAnimeList ID for an anime title, via AniList GraphQL.
+
+    Results are cached in-process for _ANISKIP_MAL_TTL seconds. Returns None
+    if the title can't be resolved (non-anime content, network error, etc.).
+    """
+    now = time.time()
+    with _aniskip_lock:
+        if title in _aniskip_mal_cache:
+            mal_id, exp = _aniskip_mal_cache[title]
+            if now < exp:
+                return mal_id
+
+    query = "query ($t: String) { Media(search: $t, type: ANIME) { idMal } }"
+    try:
+        r = _aniskip_session.post(
+            "https://graphql.anilist.co",
+            json={"query": query, "variables": {"t": title}},
+            timeout=5,
+        )
+        r.raise_for_status()
+        media = (r.json().get("data") or {}).get("Media")
+        mal_id = media.get("idMal") if media else None
+    except Exception:
+        mal_id = None
+
+    with _aniskip_lock:
+        _aniskip_mal_cache[title] = (mal_id, now + _ANISKIP_MAL_TTL)
+    return mal_id
+
+
 # ── route registration ────────────────────────────────────────────────────────
 
 def register_routes(app) -> None:
@@ -1873,12 +2002,17 @@ def register_routes(app) -> None:
     @app.route("/api/stream-proxy")
     @login_required
     def api_stream_proxy():
-        """Proxy a CDN media URL for inline playback with Range request support.
+        """Proxy a CDN media URL for inline playback.
 
         HLS playlists (.m3u8) are fetched, parsed, and rewritten so that every
         referenced playlist/segment/key URL also routes back through this proxy —
         otherwise the browser would hit the CDN cross-origin directly and most
         CDNs either reject it (no CORS headers) or return 403 for foreign referrers.
+
+        Segment/key/init-section URLs (marked with _seg=1 by _rewrite_m3u8) are
+        relayed byte-for-byte via _proxy_segment — no Range emulation, no body
+        manipulation. Range request support (_emulate_range_response) is only
+        used for direct MP4 playback/seeking.
         """
         if not server_mode:
             abort(404)
@@ -1887,24 +2021,32 @@ def register_routes(app) -> None:
             return "Missing url", 400
         _ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
         try:
-            upstream_headers = {
-                "User-Agent": _ua,
-                "Accept-Encoding": "identity",
-                "Connection": "close",
-             }
             if urlparse(target_url).path.endswith(".m3u8"):
-                upstream = requests.get(target_url, timeout=30, headers=upstream_headers)
+                upstream = requests.get(target_url, timeout=30, headers={
+                    "User-Agent": _ua,
+                    "Accept-Encoding": "identity",
+                    "Connection": "close",
+                })
                 if not upstream.ok:
                     return jsonify({"error": f"Upstream returned {upstream.status_code}"}), upstream.status_code
                 body = _rewrite_m3u8(
                     upstream.text, target_url,
-                    lambda u: "/api/stream-proxy?url=" + quote(u, safe=""),
+                    lambda u, is_seg: "/api/stream-proxy?url=" + quote(u, safe="") + ("&_seg=1" if is_seg else ""),
                 )
                 return Response(
                     body,
                     headers={"Content-Type": "application/vnd.apple.mpegurl"},
                     status=200,
                 )
+
+            if request.args.get("_seg") == "1":
+                return _proxy_segment(target_url, {"User-Agent": _ua, "Accept-Encoding": "identity"})
+
+            upstream_headers = {
+                "User-Agent": _ua,
+                "Accept-Encoding": "identity",
+                "Connection": "close",
+            }
             range_header = request.headers.get("Range")
             if range_header:
                 upstream_headers["Range"] = range_header
@@ -2163,12 +2305,24 @@ def register_routes(app) -> None:
                 upstream = requests.get(target_url, timeout=30, headers=_HEADERS)
                 if not upstream.ok:
                     return jsonify({"error": f"Upstream returned {upstream.status_code}"}), upstream.status_code
-                body = _rewrite_m3u8(upstream.text, target_url, lambda u: _helper_proxy_url(u, exp))
+                body = _rewrite_m3u8(
+                    upstream.text, target_url,
+                    lambda u, is_seg: _helper_proxy_url(u, exp, is_seg),
+                )
                 return Response(
                     body,
                     headers={"Content-Type": "application/vnd.apple.mpegurl"},
                     status=200,
                 )
+
+            if request.args.get("_seg") == "1":
+                seg_headers = dict(_HEADERS)
+                # requests advertises gzip/deflate by default and transparently
+                # decompresses in iter_content(), but the upstream Content-Length
+                # would still reflect the compressed size — a mismatch that
+                # makes ffmpeg truncate segments mid-read. identity avoids that.
+                seg_headers["Accept-Encoding"] = "identity"
+                return _proxy_segment(target_url, seg_headers)
 
             upstream_headers = dict(_HEADERS)
             # requests advertises gzip/deflate by default and transparently
@@ -2232,6 +2386,7 @@ def register_routes(app) -> None:
             "ffmpeg", "-loglevel", "error",
             "-headers", f"User-Agent: {_HEADERS['User-Agent']}\r\n",
             *download_manager.ffmpeg_hls_extension_args(),
+            *download_manager.ffmpeg_hls_stability_args(),
             "-fflags", "+genpts",
             "-i", target_url,
             "-c", "copy",
@@ -2306,6 +2461,26 @@ def register_routes(app) -> None:
         if entry["status"] != "ready":
             return jsonify({"status": entry["status"], "bytes": entry["bytes"]}), 425
         return send_file(entry["path"], mimetype="video/mp2t", conditional=True)
+
+    @app.route("/api/helper/log", methods=["POST"])
+    @login_required
+    def api_helper_log():
+        """Receive the AnyLoader Helper's local helper.log (relayed
+        periodically by the SPA via GET /api/v1/log on the paired Helper) and
+        persist it under the current user's data directory for support and
+        debugging. Unlike the other /api/helper/* routes above, this one is an
+        authenticated AnyLoader session endpoint, not a signature-scoped
+        Helper-facing one."""
+        body = request.get_json(force=True, silent=True) or {}
+        log_text = body.get("log") or ""
+        log_bytes = log_text.encode("utf-8")[:_HELPER_LOG_MAX_BYTES]
+
+        username = session.get("username") if server_mode else None
+        target = _helper_log_path(username)
+        with _helper_log_lock:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(log_bytes)
+        return jsonify({"success": True})
 
     # ── API: preferences ──────────────────────────────────────────────────────
 
@@ -3084,3 +3259,61 @@ def register_routes(app) -> None:
         if not sub:
             return jsonify({"success": False, "error": "Not found"}), 404
         return jsonify({"success": True, "subscription": sub})
+
+    # ── API: AniSkip ──────────────────────────────────────────────────────────
+
+    @app.route("/api/aniskip")
+    @login_required
+    def api_aniskip():
+        """Resolve anime OP/ED skip-timestamps for a given title + episode via
+        AniList (MAL-ID lookup) and api.aniskip.com.  Returns
+          { "success": true, "op": {"start": N, "end": N} | null,
+                             "ed": {"start": N, "end": N} | null }
+        On any lookup failure (non-anime, no data, network error) both fields
+        are null — the caller shows no button.
+        """
+        title   = (request.args.get("title") or "").strip()
+        episode = request.args.get("episode", type=int)
+
+        empty = jsonify({"success": True, "op": None, "ed": None})
+        if not title or episode is None or episode < 1:
+            return empty
+
+        cache_key = f"{title}\x00{episode}"
+        now = time.time()
+        with _aniskip_lock:
+            if cache_key in _aniskip_result_cache:
+                result, exp = _aniskip_result_cache[cache_key]
+                if now < exp:
+                    return jsonify({"success": True, **result})
+
+        mal_id = _lookup_aniskip_mal_id(title)
+        if not mal_id:
+            return empty
+
+        try:
+            r = _aniskip_session.get(
+                f"https://api.aniskip.com/v2/skip-times/{mal_id}/{episode}",
+                params=[("types[]", "op"), ("types[]", "ed"), ("episodeLength", 0)],
+                timeout=5,
+            )
+            r.raise_for_status()
+            data = r.json()
+        except Exception:
+            return empty
+
+        op = ed = None
+        if data.get("found"):
+            for item in data.get("results", []):
+                iv  = item.get("interval", {})
+                st  = item.get("skipType", "")
+                seg = {"start": iv.get("startTime", 0), "end": iv.get("endTime", 0)}
+                if st in ("op", "mixed-op") and op is None:
+                    op = seg
+                elif st in ("ed", "mixed-ed") and ed is None:
+                    ed = seg
+
+        result = {"op": op, "ed": ed}
+        with _aniskip_lock:
+            _aniskip_result_cache[cache_key] = (result, now + _ANISKIP_RESULT_TTL)
+        return jsonify({"success": True, **result})

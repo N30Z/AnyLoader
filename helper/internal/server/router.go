@@ -29,6 +29,11 @@ type Options struct {
 	Platform      string
 	Capabilities  []string
 	Logger        *slog.Logger
+
+	// LogDir is the directory containing helper.log (see
+	// internal/logging/logfile.go), exposed read-only via GET
+	// /api/v1/log so the SPA can relay it to the AnyLoader server.
+	LogDir string
 }
 
 // Server holds the dependencies shared by all HTTP/WS handlers.
@@ -42,6 +47,7 @@ type Server struct {
 	platform      string
 	capabilities  []string
 	logger        *slog.Logger
+	logDir        string
 }
 
 // New builds the Helper's HTTP handler: chi router with global
@@ -65,6 +71,7 @@ func New(opts Options) http.Handler {
 		platform:      opts.Platform,
 		capabilities:  opts.Capabilities,
 		logger:        opts.Logger,
+		logDir:        opts.LogDir,
 	}
 
 	r := chi.NewRouter()
@@ -95,6 +102,7 @@ func New(opts Options) http.Handler {
 			r.Get("/downloads", s.handleListDownloads)
 			r.Post("/downloads/{id}/cancel", s.handleCancelDownload)
 			r.Get("/downloads/ws", s.handleDownloadsWS)
+			r.Get("/log", s.handleLog)
 		})
 	})
 

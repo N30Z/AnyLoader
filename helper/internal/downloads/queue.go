@@ -44,7 +44,7 @@ func (e *ConflictError) Error() string {
 }
 
 const (
-	defaultChunks = 4
+	defaultChunks = 8
 	maxChunks     = 16
 )
 
