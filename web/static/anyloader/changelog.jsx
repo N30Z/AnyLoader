@@ -2,8 +2,14 @@
 // (desktop: v3-screens-2.jsx, mobile: v3-mobile-screens.jsx).
 const CHANGELOG = [
   {
-    version: "1.10.0",
+    version: "1.10.1",
     label: "current",
+    entries: [
+      "Fixed Camoufox (s.to / playmogo.com Turnstile bypass) failing to launch on headless servers with no X server — a private Xvfb virtual display now starts automatically",
+    ],
+  },
+  {
+    version: "1.10.0",
     entries: [
       "AniSkip integration: the in-app video player now shows a \"Skip Intro\" and \"Skip Credits\" button at the right moment for anime, powered by AniList (MAL-ID lookup) and api.aniskip.com",
     ],
