@@ -25,7 +25,8 @@ extractors/doodstream.py already knows how to turn into a stream URL.
 
 camoufox + headless=False are required for the same reasons as s.to: the
 Turnstile checkbox only renders (and can be clicked) in a real browser
-context that passes Cloudflare's fingerprinting.
+context that passes Cloudflare's fingerprinting. On headless servers,
+core/virtual_display.py provides a real (non-1x1) Xvfb display for it.
 """
 
 from __future__ import annotations
@@ -61,6 +62,9 @@ def _ensure_browser() -> None:
         return
     from camoufox.sync_api import Camoufox
 
+    from core.virtual_display import ensure_virtual_display
+
+    ensure_virtual_display()
     logger.info("[playmogo_resolve] Starting camoufox (headless=False for Turnstile) ...")
     _camoufox_ctx = Camoufox(headless=False)
     _browser = _camoufox_ctx.__enter__()

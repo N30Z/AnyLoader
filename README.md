@@ -48,6 +48,7 @@ A self-hosted download manager and streaming aggregator for anime, series, and m
 - `ffmpeg` on `PATH` for HLS streams (optional but recommended)
 - All Python dependencies (including `yt-dlp`, `playwright`, `camoufox`) are installed via `requirements.txt`
 - Camoufox (patched Firefox) browser binaries — required for the s.to Cloudflare/DDoS-Guard workaround and the playmogo.com Turnstile fallback; fetched via `camoufox fetch` (see Installation)
+- On headless Linux servers (no X server): `Xvfb` on `PATH` (e.g. `apt install xvfb`) — Camoufox runs with `headless=False` to render the Turnstile checkbox, so `core/virtual_display.py` starts a private virtual display automatically when no `DISPLAY` is set
 
 ---
 

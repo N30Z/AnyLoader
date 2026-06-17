@@ -21,6 +21,7 @@ core/
 ├── download_manager.py # Download queue, workers, progress, staged direct downloads
 ├── cover_downloader.py # Enriches search results with cover art (TMDB)
 ├── push.py             # Web Push (VAPID) notification delivery
+├── virtual_display.py  # Starts a private Xvfb display for Camoufox on headless servers
 └── log_levels.py        # Custom log levels (TMDB, COVER, SEARCH, EXTRACT)
 
 sites/                  # One module per content provider: search() + get_links(), optional get_episodes()/get_popular()
@@ -79,7 +80,7 @@ The frontend has two UI generations that share the same backend API:
 
 **Extractor modules** (`extractors/*.py`) implement `DOMAINS` (list of hoster domains) and `extract(url) -> str | None`, returning a direct `mp4`/`m3u8` URL. `core/module_loader.get_extractor_for_url` dispatches by domain. Unknown hosters are logged to `data/unknown_providers.json` — check that file after real searches to find which extractors to add next. See `extractors/template.md`.
 
-**Cloudflare/Turnstile bypass:** `sites/sto_resolve.py` (s.to redirect resolution) and `extractors/playmogo_resolve.py` (playmogo.com) use Camoufox (a patched, fingerprint-resistant Firefox) via `camoufox.sync_api` for pages protected by DDoS-Guard/Turnstile. Camoufox browser binaries must be fetched once via `camoufox fetch`.
+**Cloudflare/Turnstile bypass:** `sites/sto_resolve.py` (s.to redirect resolution) and `extractors/playmogo_resolve.py` (playmogo.com) use Camoufox (a patched, fingerprint-resistant Firefox) via `camoufox.sync_api` for pages protected by DDoS-Guard/Turnstile. Camoufox browser binaries must be fetched once via `camoufox fetch`. Both launch with `headless=False` so the Turnstile checkbox renders; on headless servers `core/virtual_display.py` starts a private Xvfb display (requires `Xvfb` on `PATH`) so the launch doesn't fail for lack of a real X server.
 
 **Download manager** (`core/download_manager.py`) runs queued downloads as background workers (chunked HTTP range requests or HLS via yt-dlp/ffmpeg), tracks progress/ETA for `GET /api/queue-status`, and supports cancel/restart. In server mode it also handles **staged direct downloads**: `GET /api/download-direct` resolves a hoster link, downloads + remuxes to MP4 server-side (progress shown in the queue), and `GET /api/download-direct/fetch/<id>` streams the finished file to the client and deletes it. Staged entries are capped per user (`DIRECT_DOWNLOAD_LIMIT`) and auto-expire ~30 minutes after becoming ready if unfetched.
 

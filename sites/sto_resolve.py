@@ -15,6 +15,8 @@ Turnstile path (server challenges browser):
 
 camoufox (patched Firefox) passes DDoS-Guard's JS fingerprinting.
 headless=False is used so the Turnstile checkbox renders and can be clicked.
+On headless servers (no DISPLAY), core/virtual_display.py starts a private
+Xvfb instance so Camoufox still has a real X server to attach to.
 
 Concurrency model
 -----------------
@@ -83,7 +85,10 @@ def _ensure_browser() -> None:
         return
     from camoufox.sync_api import Camoufox
 
+    from core.virtual_display import ensure_virtual_display
+
     _clear_stray_running_loop()
+    ensure_virtual_display()
     logger.info("[sto_resolve] Starting camoufox (headless=False for Turnstile) ...")
     _camoufox_ctx = Camoufox(headless=False)
     _browser = _camoufox_ctx.__enter__()
