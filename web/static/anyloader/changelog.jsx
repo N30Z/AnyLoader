@@ -2,8 +2,16 @@
 // (desktop: v3-screens-2.jsx, mobile: v3-mobile-screens.jsx).
 const CHANGELOG = [
   {
-    version: "1.10.1",
+    version: "1.11.0",
     label: "current",
+    entries: [
+      "Episode trees are now cached globally (shared across subscriptions, favourites, downloaded series, and all server-mode users) for 30 days, served instantly while a background refresh runs — fixes the download modal always showing \"Loading episodes…\" for previously-seen series",
+      "Push notifications are now wired up end-to-end: a Push notifications toggle in Preferences → Subscriptions (desktop & mobile) registers your browser, so new-episode and auto-download alerts for subscribed series reach your phone/tablet/laptop",
+      "The Watch/Play button is now available in local (single-user) mode as well as server mode",
+    ],
+  },
+  {
+    version: "1.10.1",
     entries: [
       "Fixed Camoufox (s.to / playmogo.com Turnstile bypass) failing to launch on headless servers with no X server — a private Xvfb virtual display now starts automatically",
     ],

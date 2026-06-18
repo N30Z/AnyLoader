@@ -51,8 +51,9 @@ const api = {
   /* ── Search & episode tree ──────────────────────────────────────── */
   async search(query, sites)      { return (await _fetch("POST", "/api/search",   { query, sites })).results; },
   async resolveUrl(url)           { return (await _fetch("POST", "/api/direct",   { url })).result; },
-  async episodes(seriesUrl, sources)  {
-    const body = sources ? { sources } : { series_url: seriesUrl };
+  async episodes(seriesUrl, sources, opts) {
+    const body = sources ? { sources, series_url: seriesUrl || "" } : { series_url: seriesUrl };
+    if (opts?.forceRefresh) body.force_refresh = true;
     const data = await _fetch("POST", "/api/episodes", body);
     // strip envelope
     const { success, ...rest } = data;
@@ -132,6 +133,11 @@ const api = {
 
   /* ── Helper companion ─────────────────────────────────────────────── */
   async uploadHelperLog(log)      { return _fetch("POST", "/api/helper/log", { log }); },
+
+  /* ── Push notifications ───────────────────────────────────────────── */
+  async vapidKey()                { return (await _fetch("GET", "/api/push/vapid-key")).public_key; },
+  async pushSubscribe(sub)        { return _fetch("POST", "/api/push/subscribe", sub); },
+  async pushUnsubscribe(endpoint) { return _fetch("POST", "/api/push/unsubscribe", { endpoint }); },
 
   /* ── AniSkip ─────────────────────────────────────────────────────── */
   /** Fetch OP/ED skip timestamps for an anime episode.  Returns

@@ -64,7 +64,7 @@ except Exception as e:
 
 # ── constants ─────────────────────────────────────────────────────────────────
 
-VERSION = "1.10.1"
+VERSION = "1.11.0"
 
 # Cache-busting token for static assets (?v=...). Computed once at import so the
 # browser can cache the ~330 KB of JSX between page loads within a server run;
@@ -80,6 +80,11 @@ FAVS_FILE = DATA_DIR / "favourites.json"
 NOTIFS_FILE = DATA_DIR / "notifications.json"
 USERS_FILE = DATA_DIR / "users.json"
 USERS_DIR = DATA_DIR / "users"
+# Episode tree cache — global (not per-user): the scraped content for a given
+# series_url is identical regardless of who's asking, so it's keyed only by
+# series_url and shared across subscriptions, favourites, downloaded series,
+# and every server-mode user.
+EPISODE_CACHE_FILE = DATA_DIR / "episode_cache.json"
 
 # Max persisted notifications per user — older entries are dropped.
 _MAX_NOTIFICATIONS = 200
@@ -421,6 +426,7 @@ _favs_lock = threading.Lock()
 _users_lock = threading.Lock()
 _notifications_lock = threading.Lock()
 _helper_log_lock = threading.Lock()
+_episode_cache_lock = threading.Lock()
 
 # Guards against overlapping _check_subscriptions_once() runs for the same
 # user (or the global scope in single-user mode) — without this, a manual
@@ -833,8 +839,8 @@ def _check_subscriptions_once_inner(username: str | None = None) -> None:
 
             sub["last_episode_count"] = total_count
             sub["last_checked"] = datetime.now().isoformat()
-            sub["cached_episodes"] = _episode_cache_payload(data)
-            sub["cached_at"] = sub["last_checked"]
+            _set_global_episode_cache(sub["series_url"], sub.get("site", ""), sub["title"],
+                                       _episode_cache_payload(data))
             changed = True
         except Exception as e:
             logging.error("Subscription check failed for '%s': %s", sub.get("title"), e)
@@ -1144,90 +1150,98 @@ def _search_fallback_sources(title: str) -> list[dict]:
 
 def _episode_cache_payload(data: dict) -> dict:
     """Extract the cacheable subset of an /api/episodes result (no per-user
-    local-file/download flags), suitable for persisting to series.json or a
-    subscription entry."""
+    local-file/download flags), suitable for storing in the global episode
+    cache."""
     return {
         "available_languages": data.get("available_languages", []),
         "episodes": data.get("episodes", {}),
         "movies": data.get("movies", []),
+        "description": data.get("description", ""),
     }
 
 
-def _update_series_episode_cache(series_base: Path, series_url: str, site: str,
-                                  title: str, cache_payload: dict) -> None:
-    """Persist a resolved episode list into series.json so the library can
-    show it instantly next time, without waiting on a live scrape."""
-    if not series_base.is_dir():
-        return
-    meta_file = series_base / "series.json"
-    meta = {}
-    if meta_file.exists():
-        try:
-            meta = json.loads(meta_file.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            meta = {}
-    meta["title"] = meta.get("title") or title
-    if series_url:
-        meta["series_url"] = series_url
-    if site:
-        meta["site"] = site
-    meta["cached_episodes"] = cache_payload
-    meta["cached_at"] = datetime.now().isoformat()
+# How long a globally-cached episode tree is considered usable before it's
+# treated as a cache miss and re-scraped synchronously. The cache is keyed
+# only by series_url (not per-user), so the same scrape is shared by every
+# subscription, favourite, downloaded series, and server-mode user that
+# references that URL.
+_CACHE_MAX_AGE_SECONDS = 30 * 24 * 3600
+
+
+def _load_episode_cache_store() -> dict:
+    if not EPISODE_CACHE_FILE.exists():
+        return {}
     try:
-        meta_file.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+        return json.loads(EPISODE_CACHE_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_episode_cache_store(store: dict) -> None:
+    try:
+        EPISODE_CACHE_FILE.write_text(json.dumps(store, ensure_ascii=False), encoding="utf-8")
     except OSError as exc:
-        logger.debug("Could not write episode cache for %s: %s", title, exc)
+        logger.debug("Could not write episode cache store: %s", exc)
 
 
-def _update_subscription_episode_cache(series_url: str, cache_payload: dict,
-                                        username: str | None = None) -> None:
-    """Persist a resolved episode list onto the matching subscription, if any."""
+def _get_global_episode_cache(series_url: str) -> dict | None:
+    """Return the global cache entry for `series_url`, or None if there is
+    none. Entry shape: {title, site, cached_episodes, cached_at}."""
+    if not series_url:
+        return None
+    with _episode_cache_lock:
+        store = _load_episode_cache_store()
+    return store.get(series_url)
+
+
+def _set_global_episode_cache(series_url: str, site: str, title: str, cache_payload: dict) -> None:
+    """Write/replace the global cache entry for `series_url`."""
     if not series_url:
         return
-    with _subs_lock:
-        subs = _load_subs(username)
-        sub = next((s for s in subs if s.get("series_url") == series_url), None)
-        if sub is None:
-            return
-        sub["cached_episodes"] = cache_payload
-        sub["cached_at"] = datetime.now().isoformat()
-        _save_subs(subs, username)
+    with _episode_cache_lock:
+        store = _load_episode_cache_store()
+        store[series_url] = {
+            "title": title,
+            "site": site,
+            "cached_episodes": cache_payload,
+            "cached_at": datetime.now().isoformat(),
+        }
+        _save_episode_cache_store(store)
 
 
-def _update_favourite_episode_cache(url: str, cache_payload: dict,
-                                     username: str | None = None) -> None:
-    """Persist a resolved episode list onto the matching favourite, if any."""
-    if not url:
-        return
-    with _favs_lock:
-        picks = _load_favourites(username)
-        pick = next((p for p in picks if p.get("url") == url or p.get("series_url") == url), None)
-        if pick is None:
-            return
-        pick["cachedEpisodes"] = cache_payload
-        pick["cachedAt"] = datetime.now().isoformat()
-        _save_favourites(picks, username)
-
-
-# How long a cached episode tree is considered fresh before the library
-# recache job will refresh it again.
-_CACHE_STALE_SECONDS = 24 * 3600
-
-
-def _cache_is_stale(cached_episodes: dict | None, cached_at: str | None) -> bool:
-    """True if a cache entry is missing, empty (caching failed/never ran),
-    or older than _CACHE_STALE_SECONDS."""
+def _cache_entry_is_stale(entry: dict | None, max_age_seconds: float = _CACHE_MAX_AGE_SECONDS) -> bool:
+    """True if a global cache entry is missing, empty (caching failed/never
+    ran), or older than `max_age_seconds`."""
+    if not entry:
+        return True
+    cached_episodes = entry.get("cached_episodes")
     if not cached_episodes:
         return True
     if not cached_episodes.get("episodes") and not cached_episodes.get("movies"):
         return True
+    cached_at = entry.get("cached_at")
     if not cached_at:
         return True
     try:
         age = (datetime.now() - datetime.fromisoformat(cached_at)).total_seconds()
     except ValueError:
         return True
-    return age > _CACHE_STALE_SECONDS
+    return age > max_age_seconds
+
+
+def _with_cached_episodes(item: dict, url: str, snake: bool) -> dict:
+    """Return a copy of `item` (a subscription or favourite) enriched with the
+    global cache's `cached_episodes`/`cached_at` for `url`, looked up at read
+    time rather than persisted onto the entry itself."""
+    entry = _get_global_episode_cache(url) if url else None
+    out = dict(item)
+    if snake:
+        out["cached_episodes"] = entry.get("cached_episodes") if entry else None
+        out["cached_at"] = entry.get("cached_at", "") if entry else ""
+    else:
+        out["cachedEpisodes"] = entry.get("cached_episodes") if entry else None
+        out["cachedAt"] = entry.get("cached_at", "") if entry else ""
+    return out
 
 
 def _refresh_episode_cache(title: str, series_url: str = "", site: str = "",
@@ -1252,66 +1266,51 @@ def _refresh_episode_cache(title: str, series_url: str = "", site: str = "",
 
 
 def _recache_library_once(username: str | None = None, force: bool = False) -> None:
-    """Refresh `cached_episodes` for subscriptions, favourites, and downloaded
-    series whose cache is missing, empty, or stale (or unconditionally, if
-    `force` is set — e.g. for a user-triggered "re-cache" action)."""
-    # ── subscriptions ──
+    """Refresh the global episode cache for every series referenced by this
+    user's subscriptions/favourites and by downloaded series, where the
+    cache is missing, empty, or stale (or unconditionally, if `force` is
+    set — e.g. for a user-triggered "re-cache" action)."""
+    candidates: dict[str, dict] = {}
+
     with _subs_lock:
         subs = _load_subs(username)
-    changed = False
     for sub in subs:
-        if not force and not _cache_is_stale(sub.get("cached_episodes"), sub.get("cached_at")):
-            continue
-        payload = _refresh_episode_cache(sub.get("title", ""), sub.get("series_url", ""), sub.get("site", ""))
-        if payload is None:
-            continue
-        sub["cached_episodes"] = payload
-        sub["cached_at"] = datetime.now().isoformat()
-        changed = True
-    if changed:
-        with _subs_lock:
-            _save_subs(subs, username)
+        url = sub.get("series_url", "")
+        if url:
+            candidates[url] = {"title": sub.get("title", ""), "site": sub.get("site", "")}
 
-    # ── favourites ──
     with _favs_lock:
         picks = _load_favourites(username)
-    changed = False
     for pick in picks:
-        if not force and not _cache_is_stale(pick.get("cachedEpisodes"), pick.get("cachedAt")):
-            continue
         url = pick.get("url") or pick.get("series_url", "")
-        payload = _refresh_episode_cache(pick.get("title", ""), url, pick.get("site", ""))
-        if payload is None:
-            continue
-        pick["cachedEpisodes"] = payload
-        pick["cachedAt"] = datetime.now().isoformat()
-        changed = True
-    if changed:
-        with _favs_lock:
-            _save_favourites(picks, username)
+        if url:
+            candidates.setdefault(url, {"title": pick.get("title", ""), "site": pick.get("site", "")})
 
-    # ── downloaded series ──
     prefs = _load_prefs()
     series_dir = Path(prefs.get("download_dir", "downloads")) / "Series"
-    if not series_dir.is_dir():
-        return
-    for d in series_dir.iterdir():
-        if not d.is_dir():
+    if series_dir.is_dir():
+        for d in series_dir.iterdir():
+            if not d.is_dir():
+                continue
+            meta_file = d / "series.json"
+            meta = {}
+            if meta_file.exists():
+                try:
+                    meta = json.loads(meta_file.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    meta = {}
+            url = meta.get("series_url", "")
+            if url:
+                candidates.setdefault(url, {"title": meta.get("title") or d.name, "site": meta.get("site", "")})
+
+    for url, info in candidates.items():
+        entry = _get_global_episode_cache(url)
+        if not force and not _cache_entry_is_stale(entry):
             continue
-        meta_file = d / "series.json"
-        meta = {}
-        if meta_file.exists():
-            try:
-                meta = json.loads(meta_file.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                meta = {}
-        if not force and not _cache_is_stale(meta.get("cached_episodes"), meta.get("cached_at")):
-            continue
-        title = meta.get("title") or d.name
-        payload = _refresh_episode_cache(title, meta.get("series_url", ""), meta.get("site", ""))
+        payload = _refresh_episode_cache(info["title"], url, info["site"])
         if payload is None:
             continue
-        _update_series_episode_cache(d, meta.get("series_url", ""), meta.get("site", ""), title, payload)
+        _set_global_episode_cache(url, info["site"], info["title"], payload)
 
 
 def _run_direct_download(queue_id: str, direct_url: str, is_hls: bool, user_agent: str,
@@ -1906,7 +1905,7 @@ def register_routes(app) -> None:
         return Response(stream_with_context(_stream_and_cleanup()),
                         headers=resp_headers, status=200)
 
-    # ── server-mode inline streaming ──────────────────────────────────────────
+    # ── inline streaming (resolve hoster link → proxied stream URL) ────────────
 
     @app.route("/api/stream-play", methods=["GET", "POST"])
     @login_required
@@ -1918,8 +1917,6 @@ def register_routes(app) -> None:
         results (episode/movie found on multiple providers) are all tried before
         giving up.
         """
-        if not server_mode:
-            abort(404)
         if request.method == "POST":
             body = request.get_json(force=True, silent=True) or {}
             episode_url = (body.get("url") or "").strip()
@@ -2555,6 +2552,7 @@ def register_routes(app) -> None:
         body = request.get_json(force=True, silent=True) or {}
         series_url = (body.get("series_url") or "").strip()
         folder_path = body.get("folder_path")
+        force_refresh = bool(body.get("force_refresh"))
         # sources: [{"site": "...", "url": "..."}, ...] from merged search results
         sources: list[dict] = body.get("sources") or []
 
@@ -2586,20 +2584,36 @@ def register_routes(app) -> None:
 
         # Primary URL for folder-matching fallback
         primary_url = series_url or sources[0].get("url", "")
+        # Global cache is keyed by the canonical series_url so it's shared
+        # across subscriptions, favourites, downloaded series, and every
+        # server-mode user that looks this title up.
+        cache_key = series_url or primary_url
 
         try:
-            # Fetch episodes from each source in parallel
-            source_data = _fetch_episodes_multi(sources)
+            cache_entry = _get_global_episode_cache(cache_key) if cache_key else None
+            served_from_cache = (
+                not force_refresh
+                and cache_entry is not None
+                and not _cache_entry_is_stale(cache_entry)
+            )
 
-            if not source_data:
-                return jsonify({"success": False, "error": "No episode scraper available for this URL"})
-
-            # Merge episode trees from all sources
-            data = _merge_episode_trees(source_data)
-
-            # Snapshot the resolved tree before per-user local/download flags
-            # are mixed in, so it can be cached for instant reuse later.
-            cache_payload = _episode_cache_payload(copy.deepcopy(data))
+            if served_from_cache:
+                data = copy.deepcopy(cache_entry["cached_episodes"])
+                cache_site = cache_entry.get("site", "")
+            else:
+                # Fetch episodes from each source in parallel
+                source_data = _fetch_episodes_multi(sources)
+                if source_data:
+                    data = _merge_episode_trees(source_data)
+                    cache_site = next((s.get("site", "") for s in sources if s.get("site")), "")
+                elif cache_entry is not None:
+                    # Live scrape failed (site down/blocked) — fall back to
+                    # whatever is cached instead of erroring out.
+                    data = copy.deepcopy(cache_entry["cached_episodes"])
+                    cache_site = cache_entry.get("site", "")
+                    served_from_cache = True
+                else:
+                    return jsonify({"success": False, "error": "No episode scraper available for this URL"})
 
             prefs = _load_prefs()
             download_dir = prefs.get("download_dir", "downloads")
@@ -2612,10 +2626,8 @@ def register_routes(app) -> None:
                 series_base = str(Path(download_dir) / "Series" / anime_title)
                 cache_title = anime_title
 
-            cache_site = next((s.get("site", "") for s in sources if s.get("site")), "")
-            _update_series_episode_cache(Path(series_base), series_url or primary_url, cache_site, cache_title, cache_payload)
-            username_for_cache = session.get("username") if server_mode else None
-            _update_subscription_episode_cache(series_url or primary_url, cache_payload, username_for_cache)
+            if not served_from_cache and cache_key and (data.get("episodes") or data.get("movies")):
+                _set_global_episode_cache(cache_key, cache_site, cache_title, _episode_cache_payload(copy.deepcopy(data)))
 
             for eps in data["episodes"].values():
                 for ep in eps:
@@ -2643,7 +2655,7 @@ def register_routes(app) -> None:
                             if key in dl_keys:
                                 ep["downloaded_by_user"] = True
 
-            return jsonify({"success": True, **data})
+            return jsonify({"success": True, **data, "cached": served_from_cache})
         except Exception as exc:
             return jsonify({"success": False, "error": str(exc)})
 
@@ -2792,10 +2804,13 @@ def register_routes(app) -> None:
                     meta = json.loads(meta_file.read_text(encoding="utf-8"))
                     series_url = meta.get("series_url", "")
                     series_site = meta.get("site", "")
-                    cached_episodes = meta.get("cached_episodes")
-                    cached_at = meta.get("cached_at", "")
                 except (OSError, ValueError):
                     pass
+            if series_url:
+                cache_entry = _get_global_episode_cache(series_url)
+                if cache_entry:
+                    cached_episodes = cache_entry.get("cached_episodes")
+                    cached_at = cache_entry.get("cached_at", "")
             return {
                 "name": d.name,
                 "path": str(d),
@@ -3132,6 +3147,7 @@ def register_routes(app) -> None:
         # GET
         with _subs_lock:
             subs = _load_subs(username)
+        subs = [_with_cached_episodes(s, s.get("series_url", ""), snake=True) for s in subs]
         return jsonify({
             "success": True,
             "subscriptions": subs,
@@ -3156,6 +3172,7 @@ def register_routes(app) -> None:
         # GET
         with _favs_lock:
             picks = _load_favourites(username)
+        picks = [_with_cached_episodes(p, p.get("url") or p.get("series_url", ""), snake=False) for p in picks]
         return jsonify({"success": True, "picks": picks})
 
     @app.route("/api/subscriptions/check-url", methods=["GET", "POST"])

@@ -576,7 +576,7 @@ function V3MovieModal({ series, onClose = () => {} }) {
           }}>
             Cancel
           </button>
-          {isServerMode && primaryUrl && (
+          {primaryUrl && (
             <button onClick={() => setPlaying({ title: m.title, ep: "—", episode_url: primaryUrl, lang, all_urls: orderedSources })} style={{
               background: "transparent", border: `1px solid ${v3.borderSoft}`, color: v3.text,
               padding: "8px 18px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 12.5, fontWeight: 600,
@@ -824,7 +824,7 @@ function V3MobileMovieSheet({ series, onClose = () => {} }) {
           <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10.5, color: v3.textMute, textAlign: "center" }}>
             {lang} · {selectedSite || m.site || "—"} · via {hosters[0]}
           </div>
-          {isServerMode && primaryUrl && (
+          {primaryUrl && (
             <button onClick={() => setPlaying({ title: m.title, ep: "—", episode_url: primaryUrl, lang, all_urls: orderedSources })} style={{
               width: "100%", background: "transparent", border: `1px solid ${v3.borderSoft}`, color: v3.text,
               padding: "14px 22px", borderRadius: 10, fontFamily: "Geist, sans-serif", fontSize: 14, fontWeight: 600,

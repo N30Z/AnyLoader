@@ -623,13 +623,18 @@ function V3DownloadModal({ series, onClose = () => {} }) {
   };
 
   // Live episode fetch — populates from /api/episodes when the modal has a URL.
-  // If a cached episode list (from series.json / subscription) is available,
-  // render it immediately while the live fetch refreshes in the background.
+  // If a cached episode list (global, server-side) is available, the backend
+  // serves it immediately (marked `cached: true`); we render it right away
+  // and silently kick a force-refresh request, showing a small spinner while
+  // that refresh is in flight.
   const [liveSeasons, setLiveSeasons] = React.useState(() => {
     const cached = _parseEpisodeData(s.cachedEpisodes, s.title);
     return cached ? cached.seasons : null;
   });
-  const [epStatus,    setEpStatus]    = React.useState({ loading: false, error: null });
+  const [epStatus, setEpStatus] = React.useState(() => {
+    const hasCached = !!(_parseEpisodeData(s.cachedEpisodes, s.title)?.seasons?.length);
+    return { loading: !hasCached, refreshing: hasCached, error: null };
+  });
   const url = s.url || s.series_url;
   React.useEffect(() => {
     const cached = _parseEpisodeData(s.cachedEpisodes, s.title);
@@ -639,29 +644,41 @@ function V3DownloadModal({ series, onClose = () => {} }) {
     }
     if (!url || !window.api?.episodes) return;
     let cancelled = false;
-    setEpStatus({ loading: true, error: null });
-    window.api.episodes(url, s.sources && s.sources.length > 1 ? s.sources : null)
+    const hasCached = !!(cached?.seasons?.length);
+    setEpStatus({ loading: !hasCached, refreshing: hasCached, error: null });
+    const sources = s.sources && s.sources.length > 1 ? s.sources : null;
+    const applyData = (data, refreshing) => {
+      if (cancelled) return;
+      const parsed = _parseEpisodeData(data, s.title);
+      if (parsed?.availLangs) {
+        setAvailLangs(parsed.availLangs);
+        setLang(() => _matchLang(PREFS.downloads.defaultLang, parsed.availLangs));
+      }
+      setLiveSeasons(parsed ? parsed.seasons : []);
+      setEpStatus({ loading: false, refreshing, error: null });
+    };
+    window.api.episodes(url, sources)
       .then(data => {
         if (cancelled) return;
-        const parsed = _parseEpisodeData(data, s.title);
-        if (parsed?.availLangs) {
-          setAvailLangs(parsed.availLangs);
-          setLang(() => _matchLang(PREFS.downloads.defaultLang, parsed.availLangs));
-        }
-        setLiveSeasons(parsed ? parsed.seasons : []);
-        setEpStatus({ loading: false, error: null });
-        if (window.favourites?.has(s.title)) {
-          window.favourites.setCachedEpisodes(s.title, {
-            available_languages: data?.available_languages || [],
-            episodes: data?.episodes || {},
-            movies: data?.movies || [],
-          });
+        if (data?.cached) {
+          // Server returned a cached tree instantly — show it, then quietly
+          // refresh in the background so the spinner reflects real work.
+          applyData(data, true);
+          window.api.episodes(url, sources, { forceRefresh: true })
+            .then(fresh => applyData(fresh, false))
+            .catch(err => {
+              if (cancelled) return;
+              console.warn("[modal] episodes refresh:", err.message);
+              setEpStatus(prev => ({ ...prev, refreshing: false }));
+            });
+        } else {
+          applyData(data, false);
         }
       })
       .catch(err => {
         if (cancelled) return;
         console.warn("[modal] episodes:", err.message);
-        setEpStatus({ loading: false, error: err.message });
+        setEpStatus({ loading: false, refreshing: false, error: err.message });
       });
     return () => { cancelled = true; };
   }, [url]);
@@ -699,7 +716,7 @@ function V3DownloadModal({ series, onClose = () => {} }) {
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ display: "flex", alignItems: "center", gap: 8, fontFamily: "'Geist Mono', monospace", fontSize: 10, letterSpacing: "0.14em", textTransform: "uppercase", color: v3.textMute, marginBottom: 10 }}>
               {kind} · {site} · {year}
-              {epStatus.loading && seasons.length > 0 && (
+              {(epStatus.loading || epStatus.refreshing) && seasons.length > 0 && (
                 <V3MiniSpinner color={v3.textMute} title="Refreshing episode list…" />
               )}
             </div>
@@ -894,7 +911,7 @@ function V3DownloadModal({ series, onClose = () => {} }) {
                         <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10.5, color: v3.textMute }}>
                           {ep.runtime}
                         </span>
-                        {(ep.localPath || helperPath || (isServerMode && ep.url)) && (
+                        {(ep.localPath || helperPath || ep.url) && (
                           <button
                             title="Watch now"
                             onClick={(e) => {
