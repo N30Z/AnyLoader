@@ -64,7 +64,7 @@ except Exception as e:
 
 # ── constants ─────────────────────────────────────────────────────────────────
 
-VERSION = "1.11.0"
+VERSION = "1.12.0"
 
 # Cache-busting token for static assets (?v=...). Computed once at import so the
 # browser can cache the ~330 KB of JSX between page loads within a server run;
@@ -2093,7 +2093,7 @@ def register_routes(app) -> None:
 
     @app.route("/offline")
     def offline():
-        return render_template("offline.html")
+        return render_template("offline.html", server_mode=server_mode)
 
     # ── API: info ─────────────────────────────────────────────────────────────
 

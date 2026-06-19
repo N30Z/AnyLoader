@@ -2,8 +2,14 @@
 // (desktop: v3-screens-2.jsx, mobile: v3-mobile-screens.jsx).
 const CHANGELOG = [
   {
-    version: "1.11.0",
+    version: "1.12.0",
     label: "current",
+    entries: [
+      "The offline (PWA) page now shows your downloaded library instead of just a \"can't reach AnyLoader\" notice — in server mode it talks directly to a paired Helper over loopback, in local mode it reads the local downloads folder, both independent of the AnyLoader server's reachability; falls back to the old notice (with a hint about installing the Helper) if neither is available",
+    ],
+  },
+  {
+    version: "1.11.0",
     entries: [
       "Episode trees are now cached globally (shared across subscriptions, favourites, downloaded series, and all server-mode users) for 30 days, served instantly while a background refresh runs — fixes the download modal always showing \"Loading episodes…\" for previously-seen series",
       "Push notifications are now wired up end-to-end: a Push notifications toggle in Preferences → Subscriptions (desktop & mobile) registers your browser, so new-episode and auto-download alerts for subscribed series reach your phone/tablet/laptop",
