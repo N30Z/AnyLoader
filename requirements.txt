@@ -2,9 +2,9 @@ flask
 requests
 curl_cffi
 beautifulsoup4
-lxml
 jsbeautifier
 urllib3
 yt-dlp
 playwright
 camoufox
+cryptography

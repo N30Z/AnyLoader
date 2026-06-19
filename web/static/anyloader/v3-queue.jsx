@@ -169,8 +169,32 @@ function V3QueueModal({ onClose = () => {}, items = null }) {
   const [tab, setTab]     = React.useState("active");
   const [playing, setPlaying] = React.useState(null);
 
-  // If the host passes new items prop, keep state in sync.
-  React.useEffect(() => { if (items) setQueue(items); }, [items]);
+  // ids the user just cancelled/removed or restarted, applied optimistically
+  // and re-applied on every poll until the server confirms the change —
+  // otherwise the next 2s poll's stale snapshot overwrites the local edit
+  // and the row "comes back" for a beat.
+  const pendingRemovalsRef = React.useRef(new Set());
+  const pendingRestartsRef = React.useRef(new Set());
+
+  // If the host passes new items prop, keep state in sync (while reconciling
+  // any in-flight optimistic edits against the freshly polled snapshot).
+  React.useEffect(() => {
+    if (!items) return;
+    const stillPresent = new Set(items.map(q => q.id));
+    for (const id of pendingRemovalsRef.current) {
+      if (!stillPresent.has(id)) pendingRemovalsRef.current.delete(id);
+    }
+    let next = items.filter(q => !pendingRemovalsRef.current.has(q.id));
+    next = next.map(q => {
+      if (!pendingRestartsRef.current.has(q.id)) return q;
+      if (q.status === "error" || q.status === "complete") {
+        return { ...q, status: "queued", pct: 0 };
+      }
+      pendingRestartsRef.current.delete(q.id);
+      return q;
+    });
+    setQueue(next);
+  }, [items]);
 
   const active    = queue.filter(q => q.status === "downloading");
   const queued    = queue.filter(q => q.status === "queued");
@@ -200,6 +224,7 @@ function V3QueueModal({ onClose = () => {}, items = null }) {
   // local action helpers — also call API hooks if exposed
   const cancelOne = (id) => {
     const item = queue.find(q => q.id === id);
+    pendingRemovalsRef.current.add(id);
     setQueue(qs => qs.filter(q => q.id !== id));
     if (item?.helper) {
       window.helperClient?.cancelDownload(item.helperId).catch(() => {});
@@ -208,6 +233,7 @@ function V3QueueModal({ onClose = () => {}, items = null }) {
     }
   };
   const restartOne = (id) => {
+    pendingRestartsRef.current.add(id);
     setQueue(qs => qs.map(q => q.id === id ? { ...q, status: "queued", pct: 0 } : q));
     if (window.liveActions?.restartDownload) window.liveActions.restartDownload(id);
   };
@@ -220,6 +246,7 @@ function V3QueueModal({ onClose = () => {}, items = null }) {
     document.body.removeChild(a);
     // The server deletes the temp file once it's been streamed — drop the row
     // from the list shortly after so it doesn't linger as "Ready to save".
+    pendingRemovalsRef.current.add(id);
     setTimeout(() => setQueue(qs => qs.filter(q => q.id !== id)), 1500);
   };
 
@@ -361,7 +388,7 @@ function V3QueueModal({ onClose = () => {}, items = null }) {
           <span>~/Downloads/AnyLoader</span>
           <div style={{ flex: 1 }} />
           {complete.length > 0 && (
-            <button onClick={() => setQueue(q => q.filter(x => x.status !== "complete"))} style={{
+            <button onClick={() => complete.forEach(q => cancelOne(q.id))} style={{
               background: "transparent", border: `1px solid ${v3.borderSoft}`, color: v3.textDim,
               padding: "5px 10px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 11.5, cursor: "pointer",
             }}>
@@ -576,7 +603,7 @@ function V3MovieModal({ series, onClose = () => {} }) {
           }}>
             Cancel
           </button>
-          {isServerMode && primaryUrl && (
+          {primaryUrl && (
             <button onClick={() => setPlaying({ title: m.title, ep: "—", episode_url: primaryUrl, lang, all_urls: orderedSources })} style={{
               background: "transparent", border: `1px solid ${v3.borderSoft}`, color: v3.text,
               padding: "8px 18px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 12.5, fontWeight: 600,
@@ -606,7 +633,26 @@ function V3MovieModal({ series, onClose = () => {} }) {
 function V3MobileQueueSheet({ onClose = () => {}, items = null }) {
   const [queue, setQueue] = React.useState(items || SAMPLE_QUEUE);
   const [playing, setPlaying] = React.useState(null);
-  React.useEffect(() => { if (items) setQueue(items); }, [items]);
+  const pendingRemovalsRef = React.useRef(new Set());
+  const pendingRestartsRef = React.useRef(new Set());
+
+  React.useEffect(() => {
+    if (!items) return;
+    const stillPresent = new Set(items.map(q => q.id));
+    for (const id of pendingRemovalsRef.current) {
+      if (!stillPresent.has(id)) pendingRemovalsRef.current.delete(id);
+    }
+    let next = items.filter(q => !pendingRemovalsRef.current.has(q.id));
+    next = next.map(q => {
+      if (!pendingRestartsRef.current.has(q.id)) return q;
+      if (q.status === "error" || q.status === "complete") {
+        return { ...q, status: "queued", pct: 0 };
+      }
+      pendingRestartsRef.current.delete(q.id);
+      return q;
+    });
+    setQueue(next);
+  }, [items]);
   const active   = queue.filter(q => q.status === "downloading");
   const queued   = queue.filter(q => q.status === "queued");
   const complete = queue.filter(q => q.status === "complete");
@@ -618,6 +664,7 @@ function V3MobileQueueSheet({ onClose = () => {}, items = null }) {
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
+    pendingRemovalsRef.current.add(id);
     setTimeout(() => setQueue(qs => qs.filter(q => q.id !== id)), 1500);
   };
 
@@ -660,6 +707,7 @@ function V3MobileQueueSheet({ onClose = () => {}, items = null }) {
             <QueueRow
               key={q.id} item={q}
               onCancel={() => {
+                pendingRemovalsRef.current.add(q.id);
                 setQueue(qs => qs.filter(x => x.id !== q.id));
                 if (q.helper) {
                   window.helperClient?.cancelDownload(q.helperId).catch(() => {});
@@ -667,7 +715,11 @@ function V3MobileQueueSheet({ onClose = () => {}, items = null }) {
                   window.liveActions.cancelDownload(q.id);
                 }
               }}
-              onRestart={() => setQueue(qs => qs.map(x => x.id === q.id ? { ...x, status: "queued", pct: 0 } : x))}
+              onRestart={() => {
+                pendingRestartsRef.current.add(q.id);
+                setQueue(qs => qs.map(x => x.id === q.id ? { ...x, status: "queued", pct: 0 } : x));
+                if (window.liveActions?.restartDownload) window.liveActions.restartDownload(q.id);
+              }}
               onPlay={q.file_path ? () => setPlaying(q) : null}
               onFetchFile={() => fetchFileOne(q.id)}
             />
@@ -824,7 +876,7 @@ function V3MobileMovieSheet({ series, onClose = () => {} }) {
           <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10.5, color: v3.textMute, textAlign: "center" }}>
             {lang} · {selectedSite || m.site || "—"} · via {hosters[0]}
           </div>
-          {isServerMode && primaryUrl && (
+          {primaryUrl && (
             <button onClick={() => setPlaying({ title: m.title, ep: "—", episode_url: primaryUrl, lang, all_urls: orderedSources })} style={{
               width: "100%", background: "transparent", border: `1px solid ${v3.borderSoft}`, color: v3.text,
               padding: "14px 22px", borderRadius: 10, fontFamily: "Geist, sans-serif", fontSize: 14, fontWeight: 600,

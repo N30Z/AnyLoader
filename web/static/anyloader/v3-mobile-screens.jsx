@@ -372,6 +372,7 @@ function V3MobileSubs({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQu
 /* Mobile Preferences                                               */
 /* ---------------------------------------------------------------- */
 function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProviders = null }) {
+  const isServerMode = !!window.SERVER_MODE;
   const [showBrowser, setShowBrowser] = React.useState(false);
   const [downloadPath, setDownloadPath] = React.useState(PREFS.general.downloadPath);
   const [chunks, setChunks]               = React.useState(PREFS.downloads.chunks);
@@ -400,15 +401,59 @@ function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
   const [general, setGeneral] = React.useState({
     autoStart: PREFS.general.autoStart ?? true,
     animations: PREFS.general.animations ?? false,
-    autoMobile: true,
+    autoMobile: PREFS.general.autoRedirectMobile ?? true,
   });
   const [checkInterval, setCheckInterval] = React.useState(PREFS.subscriptions?.checkInterval ?? 6);
   const [appVersion, setAppVersion] = React.useState(null);
   const [clExpanded, setClExpanded] = React.useState(null);
 
+  // "checking" | "unsupported" | "denied" | "off" | "on"
+  const [pushState, setPushState] = React.useState("checking");
+
   React.useEffect(() => {
     window.api?.info?.().then(d => { if (d?.version) setAppVersion(d.version); }).catch(() => {});
   }, []);
+
+  React.useEffect(() => {
+    (async () => {
+      if (!("serviceWorker" in navigator) || !("PushManager" in window)) { setPushState("unsupported"); return; }
+      if (Notification.permission === "denied") { setPushState("denied"); return; }
+      try {
+        const reg = await navigator.serviceWorker.ready;
+        const sub = await reg.pushManager.getSubscription();
+        setPushState(sub ? "on" : "off");
+      } catch (err) {
+        setPushState("off");
+      }
+    })();
+  }, []);
+
+  const togglePush = async (wantOn) => {
+    if (pushState === "unsupported" || pushState === "denied" || pushState === "checking") return;
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      if (!wantOn) {
+        const sub = await reg.pushManager.getSubscription();
+        if (sub) {
+          await window.api.pushUnsubscribe(sub.endpoint).catch(() => {});
+          await sub.unsubscribe();
+        }
+        setPushState("off");
+      } else {
+        const perm = await Notification.requestPermission();
+        if (perm !== "granted") { setPushState("denied"); return; }
+        const publicKey = await window.api.vapidKey();
+        const sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: _urlBase64ToUint8Array(publicKey),
+        });
+        await window.api.pushSubscribe(sub.toJSON());
+        setPushState("on");
+      }
+    } catch (err) {
+      console.warn("[mobile-prefs] push toggle:", err.message);
+    }
+  };
 
   React.useEffect(() => {
     if (!liveProviders) return;
@@ -457,7 +502,9 @@ function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
       <div style={{ flex: 1, overflow: "auto", padding: "0 20px 180px" }}>
         {/* Downloads group */}
         <MobilePrefGroup label="Downloads">
-          <MobilePrefRow label="Download directory" value={downloadPath} mono action onClick={onBrowse} />
+          {!isServerMode && (
+            <MobilePrefRow label="Download directory" value={downloadPath} mono action onClick={onBrowse} />
+          )}
           <MobilePrefRow label="Parallel chunks" value={String(chunks)} action
             onClick={() => {
               const v = +window.prompt("Parallel chunks (1–32)", String(chunks));
@@ -516,7 +563,12 @@ function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
           <MobilePrefRowToggle label="Background animations" on={general.animations}
             onChange={v => { setGeneral(g => ({ ...g, animations: v })); save({ animations_enabled: v }); }} />
           <MobilePrefRowToggle label="Auto-redirect mobile" on={general.autoMobile}
-            onChange={v => setGeneral(g => ({ ...g, autoMobile: v }))} />
+            onChange={v => {
+              setGeneral(g => ({ ...g, autoMobile: v }));
+              PREFS.general.autoRedirectMobile = v;
+              save({ auto_redirect_mobile: v });
+              window.dispatchEvent(new Event("al:mobile-pref-changed"));
+            }} />
         </MobilePrefGroup>
 
         <MobilePrefGroup label="Subscriptions">
@@ -531,6 +583,8 @@ function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
             PREFS.subscriptions = { ...PREFS.subscriptions, checkInterval: v };
             save({ check_interval: v });
           }} />
+          <MobilePrefRowToggle label="Push notifications" on={pushState === "on"}
+            onChange={togglePush} />
         </MobilePrefGroup>
 
         <MobilePrefGroup label={liveProviders ? `Providers · ${providers.length} loaded` : "Providers"}>
@@ -1096,14 +1150,18 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
   };
 
   // Live episode fetch — same pattern as V3DownloadModal (desktop). If a
-  // cached episode list is available, render it immediately while the live
-  // fetch refreshes in the background.
+  // cached episode list is available (global, server-side), it's served
+  // immediately (marked `cached: true`); we render it right away and
+  // silently kick a force-refresh request, showing a spinner meanwhile.
   const [liveSeasons, setLiveSeasons] = React.useState(() => {
     const cached = _parseEpisodeData(s.cachedEpisodes, s.title);
     if (cached?.seasons?.length) setOpenSeasons({ [cached.seasons[0].n]: true });
     return cached ? cached.seasons : null;
   });
-  const [epStatus,    setEpStatus]    = React.useState({ loading: false, error: null });
+  const [epStatus, setEpStatus] = React.useState(() => {
+    const hasCached = !!(_parseEpisodeData(s.cachedEpisodes, s.title)?.seasons?.length);
+    return { loading: !hasCached, refreshing: hasCached, error: null };
+  });
   const url = s.url || s.series_url;
   React.useEffect(() => {
     const cached = _parseEpisodeData(s.cachedEpisodes, s.title);
@@ -1113,31 +1171,41 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
     }
     if (!url || !window.api?.episodes) return;
     let cancelled = false;
-    setEpStatus({ loading: true, error: null });
-    window.api.episodes(url, s.sources && s.sources.length > 1 ? s.sources : null)
+    const hasCached = !!(cached?.seasons?.length);
+    setEpStatus({ loading: !hasCached, refreshing: hasCached, error: null });
+    const sources = s.sources && s.sources.length > 1 ? s.sources : null;
+    const applyData = (data, refreshing) => {
+      if (cancelled) return;
+      const parsed = _parseEpisodeData(data, s.title);
+      if (parsed?.availLangs) {
+        setAvailLangs(parsed.availLangs);
+        setLang(() => _matchLang(PREFS.downloads.defaultLang, parsed.availLangs));
+      }
+      const seasons = parsed ? parsed.seasons : [];
+      if (seasons.length) setOpenSeasons({ [seasons[0].n]: true });
+      setLiveSeasons(seasons);
+      setEpStatus({ loading: false, refreshing, error: null });
+    };
+    window.api.episodes(url, sources)
       .then(data => {
         if (cancelled) return;
-        const parsed = _parseEpisodeData(data, s.title);
-        if (parsed?.availLangs) {
-          setAvailLangs(parsed.availLangs);
-          setLang(() => _matchLang(PREFS.downloads.defaultLang, parsed.availLangs));
-        }
-        const seasons = parsed ? parsed.seasons : [];
-        if (seasons.length) setOpenSeasons({ [seasons[0].n]: true });
-        setLiveSeasons(seasons);
-        setEpStatus({ loading: false, error: null });
-        if (window.favourites?.has(s.title)) {
-          window.favourites.setCachedEpisodes(s.title, {
-            available_languages: data?.available_languages || [],
-            episodes: data?.episodes || {},
-            movies: data?.movies || [],
-          });
+        if (data?.cached) {
+          applyData(data, true);
+          window.api.episodes(url, sources, { forceRefresh: true })
+            .then(fresh => applyData(fresh, false))
+            .catch(err => {
+              if (cancelled) return;
+              console.warn("[mobile-sheet] episodes refresh:", err.message);
+              setEpStatus(prev => ({ ...prev, refreshing: false }));
+            });
+        } else {
+          applyData(data, false);
         }
       })
       .catch(err => {
         if (cancelled) return;
         console.warn("[mobile-sheet] episodes:", err.message);
-        setEpStatus({ loading: false, error: err.message });
+        setEpStatus({ loading: false, refreshing: false, error: err.message });
       });
     return () => { cancelled = true; };
   }, [url]);
@@ -1172,7 +1240,7 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 6, fontFamily: "'Geist Mono', monospace", fontSize: 9, letterSpacing: "0.14em", textTransform: "uppercase", color: v3.textMute, marginBottom: 6 }}>
             {s.kind} · {s.site || "aniworld.to"} · {s.year || "2024"}
-            {epStatus.loading && seasons.length > 0 && (
+            {(epStatus.loading || epStatus.refreshing) && seasons.length > 0 && (
               <V3MiniSpinner size={10} color={v3.textMute} title="Refreshing episode list…" />
             )}
           </div>
@@ -1332,7 +1400,7 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
                       ✓
                     </span>
                   )}
-                  {(ep.localPath || helperPath || (isServerMode && ep.url)) && (
+                  {(ep.localPath || helperPath || ep.url) && (
                     <button
                       title="Watch now"
                       onClick={(e) => {

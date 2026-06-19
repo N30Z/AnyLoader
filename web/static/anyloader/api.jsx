@@ -51,8 +51,9 @@ const api = {
   /* ── Search & episode tree ──────────────────────────────────────── */
   async search(query, sites)      { return (await _fetch("POST", "/api/search",   { query, sites })).results; },
   async resolveUrl(url)           { return (await _fetch("POST", "/api/direct",   { url })).result; },
-  async episodes(seriesUrl, sources)  {
-    const body = sources ? { sources } : { series_url: seriesUrl };
+  async episodes(seriesUrl, sources, opts) {
+    const body = sources ? { sources, series_url: seriesUrl || "" } : { series_url: seriesUrl };
+    if (opts?.forceRefresh) body.force_refresh = true;
     const data = await _fetch("POST", "/api/episodes", body);
     // strip envelope
     const { success, ...rest } = data;
@@ -94,12 +95,24 @@ const api = {
 
   /* ── Subscriptions ──────────────────────────────────────────────── */
   async subscriptions()           { return (await _fetch("GET", "/api/subscriptions")); },
-  async addSubscription(sub)      { return (await _fetch("POST", "/api/subscriptions", sub)).subscription; },
+  async addSubscription(sub) {
+    const result = (await _fetch("POST", "/api/subscriptions", sub)).subscription;
+    window.dispatchEvent(new Event("al:subscriptions-changed"));
+    return result;
+  },
   async checkSubscriptionUrl(url) { return (await _fetch("POST", "/api/subscriptions/check-url", { series_url: url })).subscription; },
   async triggerSubscriptionCheck() { return _fetch("POST", "/api/subscriptions/check"); },
   async recacheLibrary()          { return _fetch("POST", "/api/library/recache"); },
-  async updateSubscription(id, patch)  { return _fetch("PUT", `/api/subscriptions/${id}`, patch); },
-  async deleteSubscription(id)    { return _fetch("DELETE", `/api/subscriptions/${id}`); },
+  async updateSubscription(id, patch) {
+    const result = await _fetch("PUT", `/api/subscriptions/${id}`, patch);
+    window.dispatchEvent(new Event("al:subscriptions-changed"));
+    return result;
+  },
+  async deleteSubscription(id) {
+    const result = await _fetch("DELETE", `/api/subscriptions/${id}`);
+    window.dispatchEvent(new Event("al:subscriptions-changed"));
+    return result;
+  },
 
   /* ── Notifications ──────────────────────────────────────────────── */
   async notifications()           { return (await _fetch("GET", "/api/notifications")).notifications; },
@@ -132,6 +145,11 @@ const api = {
 
   /* ── Helper companion ─────────────────────────────────────────────── */
   async uploadHelperLog(log)      { return _fetch("POST", "/api/helper/log", { log }); },
+
+  /* ── Push notifications ───────────────────────────────────────────── */
+  async vapidKey()                { return (await _fetch("GET", "/api/push/vapid-key")).public_key; },
+  async pushSubscribe(sub)        { return _fetch("POST", "/api/push/subscribe", sub); },
+  async pushUnsubscribe(endpoint) { return _fetch("POST", "/api/push/unsubscribe", { endpoint }); },
 
   /* ── AniSkip ─────────────────────────────────────────────────────── */
   /** Fetch OP/ED skip timestamps for an anime episode.  Returns

@@ -13,7 +13,7 @@ def extract(url: str) -> Optional[str]:
     try:
         # Follow redirects to get the final URL with the real ID hash
         head = requests.head(url, headers={"User-Agent": _UA}, allow_redirects=True,
-                             verify=False, timeout=15)
+                             timeout=15)
         head.raise_for_status()
 
         parsed = urlparse(head.url)
@@ -27,7 +27,6 @@ def extract(url: str) -> Optional[str]:
         api_resp = requests.post(
             api_url,
             headers={"User-Agent": _UA, "X-Requested-With": "XMLHttpRequest"},
-            verify=False,
             timeout=15,
         )
         api_resp.raise_for_status()

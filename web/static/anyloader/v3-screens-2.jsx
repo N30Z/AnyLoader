@@ -1089,9 +1089,9 @@ const inputStyle = {
   outline: "none",
 };
 
-function Toggle({ on }) {
+function Toggle({ on, onClick }) {
   return (
-    <div style={{
+    <div onClick={onClick} style={{
       width: 32, height: 18, borderRadius: 12, background: on ? v3.active : v3.borderSoft,
       position: "relative", cursor: "pointer",
     }}>
@@ -1101,6 +1101,16 @@ function Toggle({ on }) {
       }}></div>
     </div>
   );
+}
+
+// urlBase64-encoded VAPID key → Uint8Array, as required by pushManager.subscribe.
+function _urlBase64ToUint8Array(base64String) {
+  const padding = "=".repeat((4 - base64String.length % 4) % 4);
+  const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+  const rawData = atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; ++i) outputArray[i] = rawData.charCodeAt(i);
+  return outputArray;
 }
 
 function DirBrowserModal({ initialPath, onSelect, onClose }) {
@@ -1323,6 +1333,61 @@ function V3PrefSubscriptions() {
       window.api.savePreferences(updates).catch(err => console.warn("[prefs] save:", err.message));
     }
   };
+
+  // "checking" | "unsupported" | "denied" | "off" | "on"
+  const [pushState, setPushState] = React.useState("checking");
+  const [pushBusy, setPushBusy] = React.useState(false);
+
+  React.useEffect(() => {
+    (async () => {
+      if (!("serviceWorker" in navigator) || !("PushManager" in window)) { setPushState("unsupported"); return; }
+      if (Notification.permission === "denied") { setPushState("denied"); return; }
+      try {
+        const reg = await navigator.serviceWorker.ready;
+        const sub = await reg.pushManager.getSubscription();
+        setPushState(sub ? "on" : "off");
+      } catch (err) {
+        setPushState("off");
+      }
+    })();
+  }, []);
+
+  const togglePush = async () => {
+    if (pushBusy || pushState === "unsupported" || pushState === "denied" || pushState === "checking") return;
+    setPushBusy(true);
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      if (pushState === "on") {
+        const sub = await reg.pushManager.getSubscription();
+        if (sub) {
+          await window.api.pushUnsubscribe(sub.endpoint).catch(() => {});
+          await sub.unsubscribe();
+        }
+        setPushState("off");
+      } else {
+        const perm = await Notification.requestPermission();
+        if (perm !== "granted") { setPushState("denied"); return; }
+        const publicKey = await window.api.vapidKey();
+        const sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: _urlBase64ToUint8Array(publicKey),
+        });
+        await window.api.pushSubscribe(sub.toJSON());
+        setPushState("on");
+      }
+    } catch (err) {
+      console.warn("[prefs] push toggle:", err.message);
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const pushSub = pushState === "unsupported"
+    ? "Not supported in this browser."
+    : pushState === "denied"
+    ? "Notifications are blocked — allow them in your browser/OS settings to enable."
+    : "Get a push notification here when a subscribed series has a new episode in your preferred language, or is auto-downloaded.";
+
   return (
     <div>
       <SectionHeader title="Subscriptions" subtitle="Controls how AnyLoader monitors subscribed series for new episodes." />
@@ -1343,22 +1408,51 @@ function V3PrefSubscriptions() {
           ))}
         </div>
       </PrefRow>
+      <PrefRow label="Push notifications" sub={pushSub}>
+        <Toggle on={pushState === "on"} onClick={togglePush} />
+      </PrefRow>
     </div>
   );
 }
 
 function V3PrefGeneral() {
+  const [autoStart, setAutoStart] = React.useState(PREFS.general.autoStart ?? true);
+  const [animations, setAnimations] = React.useState(PREFS.general.animations ?? false);
+  const [autoRedirectMobile, setAutoRedirectMobile] = React.useState(PREFS.general.autoRedirectMobile ?? true);
+
+  const save = (updates) => {
+    if (window.api?.savePreferences) {
+      window.api.savePreferences(updates).catch(err => console.warn("[prefs] save:", err.message));
+    }
+  };
+
   return (
     <div>
       <SectionHeader title="General" />
       <PrefRow label="Auto-start downloads" sub="When queueing new episodes, start immediately.">
-        <Toggle on={true} />
+        <Toggle on={autoStart} onClick={() => {
+          const v = !autoStart;
+          setAutoStart(v);
+          PREFS.general.autoStart = v;
+          save({ auto_start: v });
+        }} />
       </PrefRow>
       <PrefRow label="Background animations" sub="Decorative motion. Disabled by default for performance.">
-        <Toggle on={false} />
+        <Toggle on={animations} onClick={() => {
+          const v = !animations;
+          setAnimations(v);
+          PREFS.general.animations = v;
+          save({ animations_enabled: v });
+        }} />
       </PrefRow>
       <PrefRow label="Auto-redirect mobile" sub="Smartphone visitors get the mobile layout automatically.">
-        <Toggle on={true} />
+        <Toggle on={autoRedirectMobile} onClick={() => {
+          const v = !autoRedirectMobile;
+          setAutoRedirectMobile(v);
+          PREFS.general.autoRedirectMobile = v;
+          save({ auto_redirect_mobile: v });
+          window.dispatchEvent(new Event("al:mobile-pref-changed"));
+        }} />
       </PrefRow>
     </div>
   );
