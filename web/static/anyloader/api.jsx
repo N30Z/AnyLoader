@@ -95,12 +95,24 @@ const api = {
 
   /* ── Subscriptions ──────────────────────────────────────────────── */
   async subscriptions()           { return (await _fetch("GET", "/api/subscriptions")); },
-  async addSubscription(sub)      { return (await _fetch("POST", "/api/subscriptions", sub)).subscription; },
+  async addSubscription(sub) {
+    const result = (await _fetch("POST", "/api/subscriptions", sub)).subscription;
+    window.dispatchEvent(new Event("al:subscriptions-changed"));
+    return result;
+  },
   async checkSubscriptionUrl(url) { return (await _fetch("POST", "/api/subscriptions/check-url", { series_url: url })).subscription; },
   async triggerSubscriptionCheck() { return _fetch("POST", "/api/subscriptions/check"); },
   async recacheLibrary()          { return _fetch("POST", "/api/library/recache"); },
-  async updateSubscription(id, patch)  { return _fetch("PUT", `/api/subscriptions/${id}`, patch); },
-  async deleteSubscription(id)    { return _fetch("DELETE", `/api/subscriptions/${id}`); },
+  async updateSubscription(id, patch) {
+    const result = await _fetch("PUT", `/api/subscriptions/${id}`, patch);
+    window.dispatchEvent(new Event("al:subscriptions-changed"));
+    return result;
+  },
+  async deleteSubscription(id) {
+    const result = await _fetch("DELETE", `/api/subscriptions/${id}`);
+    window.dispatchEvent(new Event("al:subscriptions-changed"));
+    return result;
+  },
 
   /* ── Notifications ──────────────────────────────────────────────── */
   async notifications()           { return (await _fetch("GET", "/api/notifications")).notifications; },

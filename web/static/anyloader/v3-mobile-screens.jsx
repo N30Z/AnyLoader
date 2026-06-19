@@ -372,6 +372,7 @@ function V3MobileSubs({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQu
 /* Mobile Preferences                                               */
 /* ---------------------------------------------------------------- */
 function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProviders = null }) {
+  const isServerMode = !!window.SERVER_MODE;
   const [showBrowser, setShowBrowser] = React.useState(false);
   const [downloadPath, setDownloadPath] = React.useState(PREFS.general.downloadPath);
   const [chunks, setChunks]               = React.useState(PREFS.downloads.chunks);
@@ -400,7 +401,7 @@ function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
   const [general, setGeneral] = React.useState({
     autoStart: PREFS.general.autoStart ?? true,
     animations: PREFS.general.animations ?? false,
-    autoMobile: true,
+    autoMobile: PREFS.general.autoRedirectMobile ?? true,
   });
   const [checkInterval, setCheckInterval] = React.useState(PREFS.subscriptions?.checkInterval ?? 6);
   const [appVersion, setAppVersion] = React.useState(null);
@@ -501,7 +502,9 @@ function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
       <div style={{ flex: 1, overflow: "auto", padding: "0 20px 180px" }}>
         {/* Downloads group */}
         <MobilePrefGroup label="Downloads">
-          <MobilePrefRow label="Download directory" value={downloadPath} mono action onClick={onBrowse} />
+          {!isServerMode && (
+            <MobilePrefRow label="Download directory" value={downloadPath} mono action onClick={onBrowse} />
+          )}
           <MobilePrefRow label="Parallel chunks" value={String(chunks)} action
             onClick={() => {
               const v = +window.prompt("Parallel chunks (1–32)", String(chunks));
@@ -560,7 +563,12 @@ function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
           <MobilePrefRowToggle label="Background animations" on={general.animations}
             onChange={v => { setGeneral(g => ({ ...g, animations: v })); save({ animations_enabled: v }); }} />
           <MobilePrefRowToggle label="Auto-redirect mobile" on={general.autoMobile}
-            onChange={v => setGeneral(g => ({ ...g, autoMobile: v }))} />
+            onChange={v => {
+              setGeneral(g => ({ ...g, autoMobile: v }));
+              PREFS.general.autoRedirectMobile = v;
+              save({ auto_redirect_mobile: v });
+              window.dispatchEvent(new Event("al:mobile-pref-changed"));
+            }} />
         </MobilePrefGroup>
 
         <MobilePrefGroup label="Subscriptions">

@@ -126,6 +126,11 @@ def search(query: str) -> list[dict]:
 
 
 def get_links(url: str) -> list[dict]:
+    # s.to's `data-play-url` is an internal redirect stub (/r?t=...), not the
+    # real hoster domain — the site only reveals the actual hoster after a
+    # client-side hop. Callers must resolve it via sites.sto_resolve.resolve_link
+    # before passing the URL to an extractor (see core/routes.py's
+    # _resolve_direct_url and core/download_manager.py for the special-casing).
     try:
         resp = _get(url, headers={"Referer": BASE_URL})
         resp.raise_for_status()

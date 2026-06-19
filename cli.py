@@ -249,7 +249,7 @@ def cmd_download(url: str, language: str | None, download_dir: str, chunks: int)
     print()
 
     ids = enqueue(
-        episode_urls=[url],
+        episodes=[{"url": url}],
         anime_title=urlparse(url).path.rstrip("/").split("/")[-1],
         language=language,
         preferences=prefs,

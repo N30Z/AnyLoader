@@ -37,7 +37,7 @@ def _build_stream_url(html: str, headers: dict) -> Optional[str]:
         pass_url = urljoin(_BASE, pass_url)
     token = token_m.group(1)
 
-    md5_resp = requests.get(pass_url, headers=headers, timeout=15, verify=False)
+    md5_resp = requests.get(pass_url, headers=headers, timeout=15)
     md5_resp.raise_for_status()
     base = md5_resp.text.strip()
     if not base:
@@ -50,7 +50,7 @@ def _build_stream_url(html: str, headers: dict) -> Optional[str]:
 def extract(url: str) -> Optional[str]:
     try:
         headers = {"User-Agent": _UA, "Referer": f"{_BASE}/"}
-        resp = requests.get(url, headers=headers, timeout=15, verify=False)
+        resp = requests.get(url, headers=headers, timeout=15)
         resp.raise_for_status()
         html = resp.text
 

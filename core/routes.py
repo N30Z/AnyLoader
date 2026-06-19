@@ -402,9 +402,18 @@ DEFAULT_PREFS: dict = {
     "chunks": 10,
     "stagger_delay": 1,
     "animations_enabled": True,
+    "auto_redirect_mobile": True,
     "plex_enabled": False,
     "plex_token": "",
     "check_interval": 6,
+}
+
+# Keys settable via POST /api/preferences. A superset of DEFAULT_PREFS:
+# these are read/written by the V3 frontend (providers, density, accent,
+# retries, auto_start) but don't need a server-side default since they're
+# always read with a fallback or only ever consumed client-side.
+_ALLOWED_PREF_KEYS: set[str] = set(DEFAULT_PREFS) | {
+    "providers", "density", "accent", "retries", "auto_start",
 }
 
 # Maps frontend language labels → download_manager language codes
@@ -625,7 +634,65 @@ def _record_user_download(username: str, entry: dict) -> None:
     _save_user_downloads(username, downloads)
 
 
+def _resolve_hoster_links(source_urls: list[str], language: str | None = None) -> list[dict]:
+    """Gather deduped hoster links across all source URLs, preferring the requested language."""
+    links: list[dict] = []
+    seen_hoster_urls: set[str] = set()
+    for src_url in source_urls:
+        mod = get_site_module_for_url(src_url)
+        if not mod or not hasattr(mod, "get_links"):
+            continue
+        try:
+            for link in (mod.get_links(src_url) or []):
+                hoster_url = link.get("url", "")
+                if hoster_url and hoster_url not in seen_hoster_urls:
+                    seen_hoster_urls.add(hoster_url)
+                    link["_episode_url"] = src_url
+                    links.append(link)
+        except Exception as exc:
+            logger.debug("get_links failed for %s: %s", src_url, exc)
+    if language:
+        preferred = [l for l in links if l.get("language") == language]
+        links = preferred or links
+    return links
+
+
+def _resolve_direct_url(links: list[dict], episode_url: str) -> str | None:
+    """Try each hoster link in order (resolving s.to redirects first); return the first successfully extracted direct media URL."""
+    for link in links:
+        hoster_url = link.get("url", "")
+        if not hoster_url:
+            continue
+        if "s.to/r" in hoster_url and "?t=" in hoster_url:
+            try:
+                from sites.sto_resolve import resolve_link as _sto_resolve
+                from sites import s_to as _s_to_mod
+                hoster_url = _sto_resolve(
+                    hoster_url,
+                    session=_s_to_mod._session,
+                    episode_url=link.get("_episode_url") or episode_url,
+                )
+            except Exception as exc:
+                logger.debug("s.to resolve_link failed: %s", exc)
+                continue
+        extractor = get_extractor_for_url(hoster_url)
+        if not extractor:
+            continue
+        try:
+            direct_url = extractor.extract(hoster_url)
+        except Exception as exc:
+            logger.debug("extractor failed for %s: %s", hoster_url, exc)
+            continue
+        if direct_url:
+            return direct_url
+    return None
+
+
 def _count_total_episodes(series_url: str) -> int:
+    cache_entry = _get_global_episode_cache(series_url)
+    if cache_entry is not None and not _cache_entry_is_stale(cache_entry):
+        data = cache_entry["cached_episodes"]
+        return sum(len(eps) for eps in data.get("episodes", {}).values()) + len(data.get("movies", []))
     try:
         mod = get_site_module_for_url(series_url)
         if not mod or not hasattr(mod, "get_episodes"):
@@ -1776,55 +1843,10 @@ def register_routes(app) -> None:
                 source_urls.append(u)
 
         try:
-            links: list[dict] = []
-            seen_hoster_urls: set[str] = set()
-            for src_url in source_urls:
-                mod = get_site_module_for_url(src_url)
-                if not mod or not hasattr(mod, "get_links"):
-                    logger.debug("download-direct: no site module for %s", src_url)
-                    continue
-                try:
-                    src_links = mod.get_links(src_url) or []
-                    logger.debug("download-direct: get_links(%s) → %d link(s)", src_url, len(src_links))
-                    for link in src_links:
-                        hoster_url = link.get("url", "")
-                        if hoster_url and hoster_url not in seen_hoster_urls:
-                            seen_hoster_urls.add(hoster_url)
-                            link["_episode_url"] = src_url
-                            links.append(link)
-                except Exception as exc:
-                    logger.debug("download-direct: get_links failed for %s: %s", src_url, exc)
-
+            links = _resolve_hoster_links(source_urls, language)
             if not links:
                 return "No hoster links found", 404
-            if language:
-                preferred = [l for l in links if l.get("language") == language]
-                links = preferred or links
-            direct_url = None
-            for link in links:
-                hoster_url = link.get("url", "")
-                if not hoster_url:
-                    continue
-                if "s.to/r" in hoster_url and "?t=" in hoster_url:
-                    try:
-                        from sites.sto_resolve import resolve_link as _sto_resolve
-                        from sites import s_to as _s_to_mod
-                        hoster_url = _sto_resolve(
-                            hoster_url,
-                            session=_s_to_mod._session,
-                            episode_url=link.get("_episode_url") or episode_url,
-                        )
-                    except Exception as exc:
-                        logger.debug("s.to resolve_link failed: %s", exc)
-                        continue
-                extractor = get_extractor_for_url(hoster_url)
-                if extractor:
-                    try:
-                        direct_url = extractor.extract(hoster_url)
-                        if direct_url:
-                            break
-                    except Exception as exc:
-                        logger.debug("extractor failed for %s: %s", hoster_url, exc)
+            direct_url = _resolve_direct_url(links, episode_url)
             if not direct_url:
                 return "Could not resolve a direct media URL", 404
             safe_title = re.sub(r'[\\/:*?"<>|]', "", anime_title)
@@ -1939,52 +1961,10 @@ def register_routes(app) -> None:
                 source_urls.append(u)
 
         try:
-            links: list[dict] = []
-            seen_hoster_urls: set[str] = set()
-            for src_url in source_urls:
-                mod = get_site_module_for_url(src_url)
-                if not mod or not hasattr(mod, "get_links"):
-                    continue
-                try:
-                    for link in (mod.get_links(src_url) or []):
-                        hoster_url = link.get("url", "")
-                        if hoster_url and hoster_url not in seen_hoster_urls:
-                            seen_hoster_urls.add(hoster_url)
-                            link["_episode_url"] = src_url
-                            links.append(link)
-                except Exception as exc:
-                    logger.debug("get_links failed for %s: %s", src_url, exc)
-
+            links = _resolve_hoster_links(source_urls, language)
             if not links:
                 return jsonify({"success": False, "error": "No hoster links found"}), 404
-            if language:
-                preferred = [l for l in links if l.get("language") == language]
-                links = preferred or links
-            direct_url = None
-            for link in links:
-                hoster_url = link.get("url", "")
-                if not hoster_url:
-                    continue
-                if "s.to/r" in hoster_url and "?t=" in hoster_url:
-                    try:
-                        from sites.sto_resolve import resolve_link as _sto_resolve
-                        from sites import s_to as _s_to_mod
-                        hoster_url = _sto_resolve(
-                            hoster_url,
-                            session=_s_to_mod._session,
-                            episode_url=link.get("_episode_url") or episode_url,
-                        )
-                    except Exception as exc:
-                        logger.debug("s.to resolve_link failed: %s", exc)
-                        continue
-                extractor = get_extractor_for_url(hoster_url)
-                if extractor:
-                    try:
-                        direct_url = extractor.extract(hoster_url)
-                        if direct_url:
-                            break
-                    except Exception as exc:
-                        logger.debug("extractor failed for %s: %s", hoster_url, exc)
+            direct_url = _resolve_direct_url(links, episode_url)
             if not direct_url:
                 return jsonify({"success": False, "error": "Could not resolve a direct media URL"}), 404
             is_hls = ".m3u8" in direct_url
@@ -2011,8 +1991,6 @@ def register_routes(app) -> None:
         manipulation. Range request support (_emulate_range_response) is only
         used for direct MP4 playback/seeking.
         """
-        if not server_mode:
-            abort(404)
         target_url = request.args.get("url", "").strip()
         if not target_url:
             return "Missing url", 400
@@ -2177,29 +2155,10 @@ def register_routes(app) -> None:
             if u and u != episode_url:
                 source_urls.append(u)
 
-        links: list[dict] = []
-        seen_hoster_urls: set[str] = set()
-        for src_url in source_urls:
-            mod = get_site_module_for_url(src_url)
-            if not mod or not hasattr(mod, "get_links"):
-                continue
-            try:
-                for link in (mod.get_links(src_url) or []):
-                    hoster_url = link.get("url", "")
-                    if hoster_url and hoster_url not in seen_hoster_urls:
-                        seen_hoster_urls.add(hoster_url)
-                        link["_episode_url"] = src_url
-                        links.append(link)
-            except Exception as exc:
-                logger.log(HELPER, "helper/resolve: get_links failed for %s: %s", src_url, exc)
-
+        links = _resolve_hoster_links(source_urls, language)
         if not links:
             logger.log(HELPER, "helper/resolve: no hoster links found for %s", episode_url)
             return jsonify({"success": False, "error": "No hoster links found"}), 404
-
-        if language:
-            preferred = [l for l in links if l.get("language") == language]
-            links = preferred or links
 
         candidates: list[dict] = []
         for link in links:
@@ -2491,6 +2450,11 @@ def register_routes(app) -> None:
 
         body = request.get_json(force=True, silent=True) or {}
         updates = body.get("preferences", body)
+        updates = {k: v for k, v in updates.items() if k in _ALLOWED_PREF_KEYS}
+        if server_mode and not session.get("is_admin"):
+            # Non-admins can't redirect their own download_dir to an arbitrary
+            # server path — /api/files/stream trusts it for path containment.
+            updates.pop("download_dir", None)
         with _prefs_lock:
             prefs = _load_prefs()
             prefs.update(updates)
@@ -2717,15 +2681,17 @@ def register_routes(app) -> None:
     # ── API: download-path ────────────────────────────────────────────────────
 
     @app.route("/api/download-path")
-    @login_required
+    @admin_required
     def api_download_path():
         prefs = _load_prefs()
         return jsonify({"path": prefs.get("download_dir", "downloads")})
 
     # ── API: browse-folder ────────────────────────────────────────────────────
+    # Walks the server's local filesystem — restricted to admins in server mode
+    # so other users can't enumerate directories outside their own data.
 
     @app.route("/api/browse-folder", methods=["POST"])
-    @login_required
+    @admin_required
     def api_browse_folder():
         body = request.get_json(force=True, silent=True) or {}
         path_str = body.get("path", "").strip()
@@ -2769,6 +2735,10 @@ def register_routes(app) -> None:
 
         if path_param:
             target = Path(path_param)
+            try:
+                target.resolve().relative_to(download_dir.resolve())
+            except ValueError:
+                return jsonify({"success": False, "error": "Path is outside the download directory"}), 403
             if not target.is_dir():
                 return jsonify({"success": False, "error": "Directory not found"})
             files = []
@@ -2900,7 +2870,15 @@ def register_routes(app) -> None:
         # start with "/" — Werkzeug's merge_slashes redirect would otherwise
         # strip that leading slash and turn the path relative, breaking lookups.
         file_path = request.args.get("path", "")
+        if not file_path:
+            abort(404)
         target = Path(file_path)
+        prefs = _load_prefs()
+        download_dir = Path(prefs.get("download_dir", "downloads")).resolve()
+        try:
+            target.resolve().relative_to(download_dir)
+        except ValueError:
+            abort(403)
         if not target.exists() or not target.is_file():
             abort(404)
         return send_file(str(target.resolve()), conditional=True)

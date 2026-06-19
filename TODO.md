@@ -20,21 +20,35 @@
 ## Site modules
 
 - [X] `sites/aniworld.py` — aniworld.to (anime)
-- [X] `sites/sto.py` — s.to (series)
+- [X] `sites/s_to.py` — s.to (series, + `sites/sto_resolve.py` Camoufox-based redirect resolver)
 - [X] `sites/movie4k.py` — movie4k.sx (movies)
 - [X] `sites/filmpalast.py` — filmpalast.to
 - [X] `sites/einschalten.py` — einschalten.in (German movies)
 - [X] `sites/hdfilme.py` — hdfilme.win (German movies & series)
+- [X] `sites/aether.py` — aether.mom
+- [X] `sites/kinoger.py` — kinoger.com
+- [X] `sites/megakino.py` — megakino4.org
+- [X] `sites/moflix.py` — moflix-stream.xyz
 
 ## Extractor modules
 
 - [X] `extractors/voe.py` — voe.sx
-- [X] `extractors/doodstream.py` — doodstream.com (+ camoufox-based Turnstile fallback for playmogo.com via `extractors/playmogo_resolve.py`)
+- [X] `extractors/doodstream.py` — doodstream.com
 - [X] `extractors/streamtape.py` — streamtape.com
 - [X] `extractors/vidoza.py` — vidoza.net
 - [X] `extractors/vidhide.py` — VidHide family (filelions, dhtpre, vidhideplus, moflix-stream.click, …)
 - [X] `extractors/mixdrop.py` — mixdrop.co + 10 mirror domains
 - [X] `extractors/streamruby.py` — streamruby.com + stmruby/rubystm/rubyvid/moflix-stream.fans
+- [X] `extractors/filemoon.py` — filemoon.sx
+- [X] `extractors/fsst.py` — fsst hoster family
+- [X] `extractors/loadx.py` — loadx.ws
+- [X] `extractors/luluvdo.py` — luluvdo.com
+- [X] `extractors/playmogo_resolve.py` — playmogo.com (camoufox-based Turnstile fallback)
+- [X] `extractors/speedfiles.py` — speedfiles.net
+- [X] `extractors/tik_aether.py` — aether.mom direct links
+- [X] `extractors/veev.py` — veev hoster
+- [X] `extractors/vidara.py` — vidara.so
+- [X] `extractors/vidmoly.py` — vidmoly.to
 - [ ] Check `data/unknown_providers.json` after first real searches to find additional hosters
 
 ## Polish
@@ -70,42 +84,6 @@
 
 ## Bugs
 
-### Critical (Memory Leaks & Crashes) — ✅ ALL FIXED
-
-- [X] **Race condition with `progressPollInterval`** — Implemented AbortController pattern with cleanup in hideDownloadModal()
-
-- [X] **Concurrent dictionary updates in queue stats** — Verified _lock covers entire _update_stats() block
-
-### High (Data Loss & Silent Failures) — ✅ ALL FIXED
-
-- [X] **Missing response.ok check before .json() parsing** — Added validation to 8+ fetch calls across app.js, routes.py, api.jsx
-
-- [X] **Unvalidated API response structures** — Added explicit schema validation and safe property access patterns throughout codebase
-
-- [X] **Bare except blocks swallow errors** — Changed to `except Exception as e:` with proper logging in routes.py
-
-### Medium (Race Conditions & Timing) — ✅ ALL FIXED
-
-- [X] **Download modal fetch-to-close race** — Implemented AbortController for modal fetches with abort in hideDownloadModal()
-
-- [X] **Incomplete subscription response validation** — Added optional chaining and explicit null checks for subscription fields
-
-- [X] **Null coalescing hides bugs** — Replaced with explicit existence checks in episode mapping
-
-### Low (Incomplete Features) — PARTIAL
-
-- [X] **Missing JSON parsing error handling** — Added try/catch for JSON parsing with error logging in api.jsx
-
-- [X] **Unvalidated HTTP requests lack timeouts** — Many `requests.get()` calls still missing explicit timeout; could hang indefinitely
-
-- [X] **Missing null check on DOM element access** — Some DOM queries lack null guards; should use optional chaining
-
-
-python -c "
-from werkzeug.security import generate_password_hash
-import json, pathlib
-pathlib.Path('data/users').mkdir(parents=True, exist_ok=True)
-users = [{'username': 'admin', 'password_hash': generate_password_hash('changeme'), 'is_admin': True, 'created_at': '2026-01-01T00:00:00'}]
-pathlib.Path('data/users.json').write_text(json.dumps(users, indent=2))
-print('Done')
-"
+All bugs tracked in earlier audit passes (memory leaks/crashes, response validation,
+poll/race conditions, JSON parsing, timeouts) have been fixed. See git history for
+details — this section is intentionally kept empty until new bugs are found.

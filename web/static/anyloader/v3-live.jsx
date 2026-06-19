@@ -73,9 +73,21 @@ function _toContinueWatchingItem(item) {
 
 /* ── shared loader hook ──────────────────────────────────────────── */
 
-function useLiveData(fetcher, applyToGlobals, deps = []) {
+// `refreshEvents` lets a screen re-run its fetcher when some other, unrelated
+// component mutates the same backend state (e.g. a subscription added from
+// the editorial hero while the Subscriptions screen is mounted elsewhere) —
+// without this, the screen would only ever show what it fetched on mount.
+function useLiveData(fetcher, applyToGlobals, deps = [], refreshEvents = []) {
   const [tick, setTick] = React.useState(0);
   const [status, setStatus] = React.useState({ loading: true, error: null });
+  const [refreshKey, setRefreshKey] = React.useState(0);
+
+  React.useEffect(() => {
+    if (!refreshEvents.length) return;
+    const bump = () => setRefreshKey(k => k + 1);
+    refreshEvents.forEach(ev => window.addEventListener(ev, bump));
+    return () => refreshEvents.forEach(ev => window.removeEventListener(ev, bump));
+  }, refreshEvents); // eslint-disable-line
 
   React.useEffect(() => {
     let cancelled = false;
@@ -93,7 +105,7 @@ function useLiveData(fetcher, applyToGlobals, deps = []) {
       }
     })();
     return () => { cancelled = true; };
-  }, deps); // eslint-disable-line
+  }, [...deps, refreshKey]); // eslint-disable-line
 
   return { tick, ...status };
 }
@@ -388,7 +400,9 @@ function LiveV3Subscriptions({ mobile = false, ...props }) {
           };
         });
       }
-    }
+    },
+    [],
+    ["al:subscriptions-changed"]
   );
   const Screen = mobile ? V3MobileSubs : V3Subscriptions;
   return (

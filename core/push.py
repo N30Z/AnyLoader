@@ -10,9 +10,11 @@ import json
 import logging
 import os
 import struct
+import threading
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -92,6 +94,9 @@ def get_vapid_public_key() -> str:
 
 # ── Push subscription storage ─────────────────────────────────────────────────
 
+_subs_lock = threading.Lock()
+
+
 def load_subscriptions() -> list:
     try:
         if _SUBS_FILE.exists():
@@ -107,14 +112,16 @@ def save_subscriptions(subs: list) -> None:
 
 
 def add_subscription(sub: dict) -> None:
-    subs = [s for s in load_subscriptions() if s.get("endpoint") != sub.get("endpoint")]
-    subs.append(sub)
-    save_subscriptions(subs)
+    with _subs_lock:
+        subs = [s for s in load_subscriptions() if s.get("endpoint") != sub.get("endpoint")]
+        subs.append(sub)
+        save_subscriptions(subs)
 
 
 def remove_subscription(endpoint: str) -> None:
-    subs = [s for s in load_subscriptions() if s.get("endpoint") != endpoint]
-    save_subscriptions(subs)
+    with _subs_lock:
+        subs = [s for s in load_subscriptions() if s.get("endpoint") != endpoint]
+        save_subscriptions(subs)
 
 
 # ── VAPID JWT (RFC 8292) ──────────────────────────────────────────────────────
@@ -230,12 +237,10 @@ def send_push(subscription: dict, payload: dict) -> bool:
 
 
 def send_push_to_all(payload: dict) -> int:
-    """Broadcast a push notification to all stored subscriptions. Returns success count."""
+    """Broadcast a push notification to all stored subscriptions in parallel. Returns success count."""
     subs = load_subscriptions()
     if not subs:
         return 0
-    count = 0
-    for sub in list(subs):
-        if send_push(sub, payload):
-            count += 1
-    return count
+    with ThreadPoolExecutor(max_workers=min(16, len(subs))) as pool:
+        results = pool.map(lambda sub: send_push(sub, payload), list(subs))
+    return sum(1 for ok in results if ok)

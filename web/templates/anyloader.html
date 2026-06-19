@@ -82,6 +82,9 @@
 <script type="text/babel" data-presets="react">
 {% raw %}
 function isSmartphone() {
+  // "Auto-redirect mobile" preference (Preferences → General) lets a user
+  // opt out of the forced mobile layout entirely.
+  if (window.PREFS?.general?.autoRedirectMobile === false) return false;
   // Primary check: touch device with narrow viewport (covers all major mobile browsers)
   if (window.matchMedia("(pointer: coarse) and (max-width: 767px)").matches
       && !/iPad/i.test(navigator.userAgent)) {
@@ -101,6 +104,7 @@ try {
     window.PREFS = window.PREFS || PREFS;
     PREFS.general.downloadPath = bootstrap.download_dir || PREFS.general.downloadPath;
     PREFS.general.animations   = !!bootstrap.animations_enabled;
+    PREFS.general.autoRedirectMobile = bootstrap.auto_redirect_mobile !== false;
     PREFS.downloads.chunks        = bootstrap.chunks        ?? PREFS.downloads.chunks;
     PREFS.downloads.staggerDelay  = bootstrap.stagger_delay ?? PREFS.downloads.staggerDelay;
     PREFS.downloads.defaultLang = bootstrap.default_language || PREFS.downloads.defaultLang;
@@ -138,7 +142,11 @@ function App() {
     };
     update();
     window.addEventListener("resize", update);
-    return () => window.removeEventListener("resize", update);
+    window.addEventListener("al:mobile-pref-changed", update);
+    return () => {
+      window.removeEventListener("resize", update);
+      window.removeEventListener("al:mobile-pref-changed", update);
+    };
   }, [W, H]);
 
   React.useEffect(() => {

@@ -1416,17 +1416,43 @@ function V3PrefSubscriptions() {
 }
 
 function V3PrefGeneral() {
+  const [autoStart, setAutoStart] = React.useState(PREFS.general.autoStart ?? true);
+  const [animations, setAnimations] = React.useState(PREFS.general.animations ?? false);
+  const [autoRedirectMobile, setAutoRedirectMobile] = React.useState(PREFS.general.autoRedirectMobile ?? true);
+
+  const save = (updates) => {
+    if (window.api?.savePreferences) {
+      window.api.savePreferences(updates).catch(err => console.warn("[prefs] save:", err.message));
+    }
+  };
+
   return (
     <div>
       <SectionHeader title="General" />
       <PrefRow label="Auto-start downloads" sub="When queueing new episodes, start immediately.">
-        <Toggle on={true} />
+        <Toggle on={autoStart} onClick={() => {
+          const v = !autoStart;
+          setAutoStart(v);
+          PREFS.general.autoStart = v;
+          save({ auto_start: v });
+        }} />
       </PrefRow>
       <PrefRow label="Background animations" sub="Decorative motion. Disabled by default for performance.">
-        <Toggle on={false} />
+        <Toggle on={animations} onClick={() => {
+          const v = !animations;
+          setAnimations(v);
+          PREFS.general.animations = v;
+          save({ animations_enabled: v });
+        }} />
       </PrefRow>
       <PrefRow label="Auto-redirect mobile" sub="Smartphone visitors get the mobile layout automatically.">
-        <Toggle on={true} />
+        <Toggle on={autoRedirectMobile} onClick={() => {
+          const v = !autoRedirectMobile;
+          setAutoRedirectMobile(v);
+          PREFS.general.autoRedirectMobile = v;
+          save({ auto_redirect_mobile: v });
+          window.dispatchEvent(new Event("al:mobile-pref-changed"));
+        }} />
       </PrefRow>
     </div>
   );
