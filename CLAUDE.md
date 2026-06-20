@@ -174,7 +174,8 @@ The in-app changelog lives in a single shared file: `web/static/anyloader/change
 ```
 Remove the `label: "current"` from the previously-latest entry when adding a new one.
 
-Current version is **1.11.0**. Recent history (see the `CHANGELOG` constant for the full list back to v1.0.0):
+Current version is **1.12.0**. Recent history (see the `CHANGELOG` constant for the full list back to v1.0.0):
+- **v1.12.0** — the `/offline` PWA page now shows the downloaded library (via Helper in server mode, via the local downloads folder in local mode) instead of just a connectivity notice
 - **v1.11.0** — global 30-day episode-tree caching (instant render + background refresh), end-to-end Web Push notifications, Watch/Play button in local mode
 - **v1.10.x** — AniSkip intro/credits skip integration, Camoufox headless-server (Xvfb) launch fix
 - **v1.9.0** — AnyLoader Helper relays its local log to the server for support/debugging

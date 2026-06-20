@@ -22,7 +22,21 @@
     display: flex;
     flex-direction: column;
     align-items: center;
+    min-height: 100dvh;
+  }
+
+  .hidden { display: none !important; }
+
+  /* ---------------------------------------------------------------- */
+  /* Notice card (no library reachable)                                */
+  /* ---------------------------------------------------------------- */
+
+  #notice-view {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
     justify-content: center;
+    width: 100%;
     min-height: 100dvh;
     padding: max(32px, env(safe-area-inset-top)) 24px max(32px, env(safe-area-inset-bottom));
     text-align: center;
@@ -128,6 +142,7 @@
   }
   .btn-retry:active    { opacity: 0.85; transform: scale(0.97); }
   .btn-retry:disabled  { opacity: 0.35; cursor: not-allowed; transform: none; }
+  .btn-retry.small      { padding: 7px 16px; font-size: 12px; }
 
   /* Top wordmark */
   .logo {
@@ -138,9 +153,228 @@
     color: oklch(0.40 0.006 270);
     margin-bottom: 36px;
   }
+
+  /* Helper hint — shown under the notice when the Helper isn't installed/paired */
+  .helper-hint {
+    margin-top: -6px;
+    margin-bottom: 28px;
+    padding: 12px 14px;
+    background: oklch(0.10 0.005 270);
+    border: 1px solid oklch(0.22 0.006 270);
+    border-radius: 10px;
+    font-size: 12px;
+    line-height: 1.55;
+    color: oklch(0.62 0.008 270);
+    text-align: left;
+  }
+  .helper-hint strong { color: oklch(0.85 0.008 270); }
+
+  /* ---------------------------------------------------------------- */
+  /* Library view                                                      */
+  /* ---------------------------------------------------------------- */
+
+  #library-view {
+    width: 100%;
+    max-width: 1080px;
+    padding: max(20px, env(safe-area-inset-top)) 20px max(32px, env(safe-area-inset-bottom));
+  }
+
+  .lib-topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 22px;
+    flex-wrap: wrap;
+  }
+
+  .lib-status {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    font-family: 'Geist Mono', 'Fira Mono', monospace;
+    color: oklch(0.78 0.16 142);
+    letter-spacing: 0.02em;
+  }
+
+  .lib-tabs {
+    display: flex;
+    gap: 4px;
+    margin-bottom: 18px;
+    border-bottom: 1px solid oklch(0.24 0.008 270);
+  }
+
+  .lib-tab {
+    background: transparent;
+    border: none;
+    border-bottom: 2px solid transparent;
+    margin-bottom: -1px;
+    padding: 10px 6px;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    color: oklch(0.55 0.008 270);
+    cursor: pointer;
+  }
+  .lib-tab.active { color: oklch(0.97 0.005 270); border-bottom-color: oklch(0.97 0.005 270); }
+  .lib-tab .count { color: oklch(0.45 0.008 270); font-family: 'Geist Mono', monospace; font-size: 10.5px; margin-left: 5px; }
+
+  .lib-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+    gap: 16px 12px;
+  }
+
+  .lib-card {
+    cursor: pointer;
+    text-align: left;
+  }
+
+  .lib-cover {
+    width: 100%;
+    aspect-ratio: 2 / 3;
+    border-radius: 8px;
+    background: oklch(0.22 0.02 var(--hue, 270));
+    border: 1px solid oklch(0.26 0.008 270);
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 26px;
+    font-weight: 700;
+    color: oklch(0.85 0.04 var(--hue, 270));
+  }
+  .lib-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+  .lib-title {
+    margin-top: 7px;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: oklch(0.92 0.005 270);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .lib-meta {
+    margin-top: 2px;
+    font-size: 10px;
+    font-family: 'Geist Mono', monospace;
+    color: oklch(0.48 0.008 270);
+  }
+
+  .lib-empty {
+    padding: 60px 0;
+    text-align: center;
+    font-size: 13px;
+    color: oklch(0.45 0.008 270);
+  }
+
+  /* Episode/file list overlay (opened from a series card) */
+  .overlay {
+    position: fixed;
+    inset: 0;
+    background: oklch(0.10 0.005 270 / 0.92);
+    backdrop-filter: blur(6px);
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    padding: max(20px, env(safe-area-inset-top)) 20px max(20px, env(safe-area-inset-bottom));
+  }
+
+  .overlay-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 18px;
+    gap: 12px;
+  }
+  .overlay-header h2 { font-size: 16px; font-weight: 600; }
+  .overlay-close {
+    background: oklch(0.18 0.006 270);
+    border: 1px solid oklch(0.26 0.008 270);
+    color: oklch(0.9 0.005 270);
+    width: 32px; height: 32px;
+    border-radius: 50%;
+    font-size: 16px;
+    cursor: pointer;
+  }
+
+  .overlay-list {
+    overflow-y: auto;
+    flex: 1;
+    max-width: 540px;
+    width: 100%;
+    margin: 0 auto;
+  }
+
+  .ep-row {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    background: transparent;
+    border: none;
+    border-bottom: 1px solid oklch(0.22 0.006 270);
+    color: oklch(0.92 0.005 270);
+    font-family: inherit;
+    font-size: 13px;
+    text-align: left;
+    padding: 13px 4px;
+    cursor: pointer;
+  }
+  .ep-row:active { opacity: 0.7; }
+  .ep-row .ep-size { margin-left: auto; flex-shrink: 0; font-family: 'Geist Mono', monospace; font-size: 10.5px; color: oklch(0.45 0.008 270); }
+
+  /* Video player overlay */
+  #player-overlay {
+    position: fixed;
+    inset: 0;
+    background: black;
+    z-index: 30;
+    display: flex;
+    flex-direction: column;
+  }
+  #player-overlay video { flex: 1; width: 100%; height: 100%; object-fit: contain; background: black; }
+  .player-close {
+    position: absolute;
+    top: max(14px, env(safe-area-inset-top));
+    right: 16px;
+    width: 36px; height: 36px;
+    border-radius: 50%;
+    background: oklch(0.15 0.005 270 / 0.75);
+    border: 1px solid oklch(0.3 0.008 270);
+    color: white;
+    font-size: 18px;
+    cursor: pointer;
+    z-index: 31;
+  }
 </style>
 </head>
 <body>
+
+<!-- ================= Library view (shown once local media is reachable) ================= -->
+<div id="library-view" class="hidden">
+  <div class="lib-topbar">
+    <span class="logo" style="margin-bottom:0;">AnyLoader</span>
+    <div class="lib-status">
+      <span class="dot has-network"></span>
+      <span id="lib-status-text">Offline — showing your local library</span>
+    </div>
+    <button class="btn-retry small" onclick="retry()">Try again</button>
+  </div>
+
+  <div class="lib-tabs">
+    <button class="lib-tab active" data-tab="series" onclick="setTab('series')">Series <span class="count" id="series-count">0</span></button>
+    <button class="lib-tab" data-tab="movies" onclick="setTab('movies')">Films <span class="count" id="movies-count">0</span></button>
+  </div>
+
+  <div class="lib-grid" id="lib-grid"></div>
+  <div class="lib-empty hidden" id="lib-empty">Nothing here yet.</div>
+</div>
+
+<!-- ================= Notice view (no local media reachable) ================= -->
+<div id="notice-view">
 
 <div class="logo">AnyLoader</div>
 
@@ -187,6 +421,39 @@
   </button>
 </div>
 
+<div class="helper-hint hidden" id="helper-hint">
+  <strong>No AnyLoader Helper detected.</strong> Install &amp; pair the AnyLoader
+  Helper on this device (Preferences → Library, once you're back online) —
+  with it paired, your downloaded library would show up right here, even
+  while AnyLoader itself is unreachable.
+</div>
+
+<div class="helper-hint hidden" id="helper-empty-hint">
+  <strong>Helper paired, but its library is empty.</strong> Once you download
+  something onto this device through the Helper, it'll show up right here —
+  even while AnyLoader itself is unreachable.
+</div>
+
+</div>
+
+<!-- ================= Episode/file list overlay ================= -->
+<div class="overlay hidden" id="files-overlay">
+  <div class="overlay-header">
+    <h2 id="files-overlay-title">Series</h2>
+    <button class="overlay-close" onclick="closeFilesOverlay()">×</button>
+  </div>
+  <div class="overlay-list" id="files-overlay-list"></div>
+</div>
+
+<!-- ================= Player overlay ================= -->
+<div id="player-overlay" class="hidden">
+  <button class="player-close" onclick="closePlayer()">×</button>
+  <video id="player-video" controls autoplay playsinline></video>
+</div>
+
+<script>
+window.SERVER_MODE = {{ 'true' if server_mode else 'false' }};
+</script>
 <script>
 (function () {
   var dot       = document.getElementById('dot');
@@ -214,23 +481,262 @@
 })();
 
 function retry() {
-  var btn = document.getElementById('btn-retry');
-  btn.disabled     = true;
-  btn.textContent  = 'Checking…';
+  var btns = document.querySelectorAll('#btn-retry, .lib-topbar .btn-retry');
+  btns.forEach(function (b) { b.disabled = true; });
 
   fetch('/', { method: 'HEAD', cache: 'no-store' })
     .then(function (r) {
       if (r.ok) { window.location.replace('/'); }
-      else       { reset(); }
+      else       { btns.forEach(function (b) { b.disabled = false; }); }
     })
-    .catch(function () { reset(); });
+    .catch(function () { btns.forEach(function (b) { b.disabled = false; }); });
 }
 
-function reset() {
-  var btn = document.getElementById('btn-retry');
-  btn.disabled  = false;
-  btn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 .49-3.5"/></svg> Try again';
+/* ------------------------------------------------------------------ */
+/* Local library — reachable independently of the AnyLoader server:   */
+/*  - server mode: the paired AnyLoader Helper, on 127.0.0.1           */
+/*  - local mode:  the AnyLoader server itself, usually on this same   */
+/*    device/LAN — /api/files works over loopback even when the WAN   */
+/*    is down.                                                         */
+/* Episode metadata isn't needed here: the global 30-day episode-tree  */
+/* cache already covers that for the live app, and offline we only     */
+/* ever show files that are already downloaded.                       */
+/* ------------------------------------------------------------------ */
+
+var HELPER_PORT_KEY = 'al_helper_port';
+var HELPER_TOKEN_KEY = 'al_helper_token';
+var HELPER_DEFAULT_PORT = 53211;
+var HELPER_FALLBACK_PORTS = [53212, 53213, 53214, 53215];
+
+var libSource = null;   // 'helper' | 'local'
+var helperPort = null;
+var libData = { series: [], movies: [] };
+var activeTab = 'series';
+
+function helperBaseUrl(port) { return 'http://127.0.0.1:' + port; }
+
+function fetchWithTimeout(url, opts, timeoutMs) {
+  var ctrl = new AbortController();
+  var timer = setTimeout(function () { ctrl.abort(); }, timeoutMs || 3000);
+  opts = Object.assign({}, opts || {}, { signal: ctrl.signal });
+  return fetch(url, opts).finally(function () { clearTimeout(timer); });
 }
+
+function probeHelperPort(port) {
+  return fetchWithTimeout(helperBaseUrl(port) + '/api/v1/info', {}, 800)
+    .then(function (res) { return res.ok ? res.json() : null; })
+    .catch(function () { return null; });
+}
+
+function detectHelper() {
+  var cachedPort = Number(localStorage.getItem(HELPER_PORT_KEY)) || HELPER_DEFAULT_PORT;
+  return probeHelperPort(cachedPort).then(function (info) {
+    if (info) return { port: cachedPort, info: info };
+    var candidates = [HELPER_DEFAULT_PORT].concat(HELPER_FALLBACK_PORTS).filter(function (p) { return p !== cachedPort; });
+    return Promise.all(candidates.map(function (p) {
+      return probeHelperPort(p).then(function (info) { return { port: p, info: info }; });
+    })).then(function (results) {
+      var hit = results.find(function (r) { return r.info; });
+      return hit ? hit : null;
+    });
+  });
+}
+
+function helperFetch(port, path) {
+  var token = localStorage.getItem(HELPER_TOKEN_KEY);
+  var headers = {};
+  if (token) headers['Authorization'] = 'Bearer ' + token;
+  return fetchWithTimeout(helperBaseUrl(port) + path, { headers: headers }, 4000)
+    .then(function (res) { if (!res.ok) throw new Error('HTTP ' + res.status); return res.json(); });
+}
+
+function helperStreamURL(port, path) {
+  var token = localStorage.getItem(HELPER_TOKEN_KEY) || '';
+  return helperBaseUrl(port) + '/api/v1/library/stream?path=' + encodeURIComponent(path) + '&token=' + encodeURIComponent(token);
+}
+function helperCoverURL(port, path) {
+  if (!path) return null;
+  var token = localStorage.getItem(HELPER_TOKEN_KEY) || '';
+  return helperBaseUrl(port) + '/api/v1/library/cover?path=' + encodeURIComponent(path) + '&token=' + encodeURIComponent(token);
+}
+
+function loadLocalLibrary() {
+  return fetchWithTimeout('/api/files', { cache: 'no-store' }, 4000)
+    .then(function (res) { return res.ok ? res.json() : null; })
+    .then(function (data) { return (data && data.success) ? data : null; })
+    .catch(function () { return null; });
+}
+
+function hueFromTitle(title) {
+  var h = 0;
+  for (var i = 0; i < (title || '').length; i++) h = (h * 31 + title.charCodeAt(i)) % 360;
+  return h;
+}
+
+function fmtSize(bytes) {
+  if (!bytes) return '—';
+  return (bytes / 1e9).toFixed(1) + ' GB';
+}
+
+function initLibrary() {
+  if (window.SERVER_MODE) {
+    detectHelper().then(function (helper) {
+      var token = localStorage.getItem(HELPER_TOKEN_KEY);
+      if (!helper || !helper.info || !helper.info.paired || !token) {
+        document.getElementById('helper-hint').classList.remove('hidden');
+        return;
+      }
+      helperPort = helper.port;
+      return helperFetch(helper.port, '/api/v1/library/browse').then(function (lib) {
+        libData = { series: lib.series || [], movies: lib.movies || [] };
+        if (libData.series.length || libData.movies.length) {
+          libSource = 'helper';
+          showLibrary('Offline — showing your Helper library');
+        } else {
+          document.getElementById('helper-empty-hint').classList.remove('hidden');
+        }
+      });
+    }).catch(function () {
+      document.getElementById('helper-hint').classList.remove('hidden');
+    });
+  } else {
+    loadLocalLibrary().then(function (data) {
+      if (!data) return;
+      libData = { series: data.series || [], movies: data.movies || [] };
+      if (libData.series.length || libData.movies.length) {
+        libSource = 'local';
+        showLibrary('Offline — showing your local library');
+      }
+    });
+  }
+}
+
+function showLibrary(statusText) {
+  document.getElementById('notice-view').classList.add('hidden');
+  document.getElementById('library-view').classList.remove('hidden');
+  document.getElementById('lib-status-text').textContent = statusText;
+  renderGrid();
+}
+
+function setTab(tab) {
+  activeTab = tab;
+  document.querySelectorAll('.lib-tab').forEach(function (b) {
+    b.classList.toggle('active', b.dataset.tab === tab);
+  });
+  renderGrid();
+}
+
+function renderGrid() {
+  document.getElementById('series-count').textContent = libData.series.length;
+  document.getElementById('movies-count').textContent = libData.movies.length;
+
+  var items = activeTab === 'series' ? libData.series : libData.movies;
+  var grid = document.getElementById('lib-grid');
+  var empty = document.getElementById('lib-empty');
+  grid.innerHTML = '';
+
+  if (!items.length) {
+    empty.classList.remove('hidden');
+    return;
+  }
+  empty.classList.add('hidden');
+
+  items.forEach(function (entry, i) {
+    var title = (entry.name || '').replace(/\.[a-z0-9]+$/i, '');
+    var cover = libSource === 'helper' ? helperCoverURL(helperPort, entry.cover) : (entry.local_cover || entry.cover);
+    var hue = hueFromTitle(entry.name || '');
+
+    var card = document.createElement('div');
+    card.className = 'lib-card';
+    card.style.setProperty('--hue', hue);
+
+    var coverEl = document.createElement('div');
+    coverEl.className = 'lib-cover';
+    if (cover) {
+      var img = document.createElement('img');
+      img.src = cover;
+      img.alt = '';
+      coverEl.appendChild(img);
+    } else {
+      coverEl.textContent = (title || '?').charAt(0).toUpperCase();
+    }
+
+    var titleEl = document.createElement('div');
+    titleEl.className = 'lib-title';
+    titleEl.textContent = title;
+
+    var metaEl = document.createElement('div');
+    metaEl.className = 'lib-meta';
+    metaEl.textContent = activeTab === 'series'
+      ? ((entry.video_count || 0) + ' ep · ' + fmtSize(entry.size))
+      : fmtSize(entry.size);
+
+    card.appendChild(coverEl);
+    card.appendChild(titleEl);
+    card.appendChild(metaEl);
+
+    card.onclick = function () {
+      if (activeTab === 'series') openSeries(entry, title);
+      else playFile(entry.path, title);
+    };
+
+    grid.appendChild(card);
+  });
+}
+
+function openSeries(entry, title) {
+  var listEl = document.getElementById('files-overlay-list');
+  document.getElementById('files-overlay-title').textContent = title;
+  listEl.innerHTML = '<div class="lib-empty">Loading…</div>';
+  document.getElementById('files-overlay').classList.remove('hidden');
+
+  var filesPromise = libSource === 'helper'
+    ? helperFetch(helperPort, '/api/v1/library/files?path=' + encodeURIComponent(entry.path)).then(function (r) { return r.files || []; })
+    : fetchWithTimeout('/api/files?path=' + encodeURIComponent(entry.path), {}, 4000)
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (r) { return (r && r.files) || []; });
+
+  filesPromise.then(function (files) {
+    listEl.innerHTML = '';
+    if (!files.length) {
+      listEl.innerHTML = '<div class="lib-empty">No episodes found.</div>';
+      return;
+    }
+    files.forEach(function (f) {
+      var row = document.createElement('button');
+      row.className = 'ep-row';
+      row.innerHTML = '<span>' + (f.name || '').replace(/\.[a-z0-9]+$/i, '') + '</span><span class="ep-size">' + fmtSize(f.size) + '</span>';
+      row.onclick = function () { playFile(f.path, f.name); };
+      listEl.appendChild(row);
+    });
+  }).catch(function () {
+    listEl.innerHTML = '<div class="lib-empty">Could not load episodes.</div>';
+  });
+}
+
+function closeFilesOverlay() {
+  document.getElementById('files-overlay').classList.add('hidden');
+}
+
+function playFile(path, title) {
+  var src = libSource === 'helper'
+    ? helperStreamURL(helperPort, path)
+    : '/api/files/stream?path=' + encodeURIComponent(path);
+  var video = document.getElementById('player-video');
+  video.src = src;
+  document.getElementById('player-overlay').classList.remove('hidden');
+  video.play().catch(function () {});
+}
+
+function closePlayer() {
+  var video = document.getElementById('player-video');
+  video.pause();
+  video.removeAttribute('src');
+  video.load();
+  document.getElementById('player-overlay').classList.add('hidden');
+}
+
+initLibrary();
 </script>
 </body>
 </html>
