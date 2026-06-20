@@ -139,12 +139,19 @@ const api = {
   },
   async deleteUser(username)               { return _fetch("DELETE", `/api/admin/users/${encodeURIComponent(username)}`); },
   async changePassword(username, password) { return _fetch("PUT", `/api/admin/users/${encodeURIComponent(username)}/password`, { password }); },
+  async getUserStats(username)             { return _fetch("GET", `/api/admin/users/${encodeURIComponent(username)}/stats`); },
 
   /* ── Server mode download history ──────────────────────────────── */
   async userDownloads()           { return (await _fetch("GET", "/api/user/downloads")).downloads; },
 
   /* ── Helper companion ─────────────────────────────────────────────── */
   async uploadHelperLog(log)      { return _fetch("POST", "/api/helper/log", { log }); },
+  async helperCheckin(info)       {
+    return _fetch("POST", "/api/helper/checkin", {
+      helper_version: info?.helper_version || "",
+      helper_platform: info?.platform || "",
+    });
+  },
 
   /* ── Push notifications ───────────────────────────────────────────── */
   async vapidKey()                { return (await _fetch("GET", "/api/push/vapid-key")).public_key; },

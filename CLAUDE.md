@@ -62,6 +62,8 @@ data/                   # Created at runtime
     push_subscriptions.json  # Registered push subscriptions
     unknown_providers.json  # Hosters encountered but not yet extracted
     helper_releases/        # Helper installer/update artifacts + manifest.json, served via /api/helper/*
+    users/<username>/       # Server mode: per-user watch_progress.json, downloads.json, helper.log, stats.json
+                            #   (stats.json: first/last login, watch time, devices keyed by al_device cookie, Helper check-ins)
 
 tests/                  # pytest test suite
 

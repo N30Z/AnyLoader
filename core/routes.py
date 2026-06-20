@@ -26,7 +26,7 @@ from urllib.parse import quote, urljoin, urlparse
 
 import requests
 from bs4 import BeautifulSoup
-from flask import Response, abort, jsonify, redirect, render_template, request, send_file, send_from_directory, session, stream_with_context, url_for
+from flask import Response, abort, jsonify, make_response, redirect, render_template, request, send_file, send_from_directory, session, stream_with_context, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from core import download_manager, search_manager
@@ -64,7 +64,7 @@ except Exception as e:
 
 # ── constants ─────────────────────────────────────────────────────────────────
 
-VERSION = "1.12.0"
+VERSION = "1.13.0"
 
 # Cache-busting token for static assets (?v=...). Computed once at import so the
 # browser can cache the ~330 KB of JSX between page loads within a server run;
@@ -80,6 +80,11 @@ FAVS_FILE = DATA_DIR / "favourites.json"
 NOTIFS_FILE = DATA_DIR / "notifications.json"
 USERS_FILE = DATA_DIR / "users.json"
 USERS_DIR = DATA_DIR / "users"
+
+# Long-lived (non-session) cookie used to tell apart browsers/devices a user
+# has logged in from, for the admin Users stats panel — see _touch_user_activity.
+DEVICE_COOKIE = "al_device"
+DEVICE_COOKIE_MAX_AGE = 10 * 365 * 24 * 3600
 # Episode tree cache — global (not per-user): the scraped content for a given
 # series_url is identical regardless of who's asking, so it's keyed only by
 # series_url and shared across subscriptions, favourites, downloaded series,
@@ -436,6 +441,12 @@ _users_lock = threading.Lock()
 _notifications_lock = threading.Lock()
 _helper_log_lock = threading.Lock()
 _episode_cache_lock = threading.Lock()
+_stats_lock = threading.Lock()
+
+# Throttles disk writes from _touch_user_activity (called on every
+# authenticated request) to at most once per (user, device) per interval.
+_ACTIVITY_TOUCH_INTERVAL_S = 60
+_last_activity_touch: dict[str, float] = {}
 
 # Guards against overlapping _check_subscriptions_once() runs for the same
 # user (or the global scope in single-user mode) — without this, a manual
@@ -632,6 +643,122 @@ def _record_user_download(username: str, entry: dict) -> None:
     else:
         downloads.append(entry)
     _save_user_downloads(username, downloads)
+
+
+def _top_series_for_user(username: str, limit: int = 3) -> list[dict]:
+    """Most-downloaded series/anime for a user, derived from downloads.json
+    (grouped by series_url, falling back to series_title for legacy/movie
+    entries with no series_url)."""
+    counts: dict[str, dict] = {}
+    for d in _load_user_downloads(username):
+        key = d.get("series_url") or d.get("series_title") or ""
+        if not key:
+            continue
+        bucket = counts.setdefault(key, {"title": d.get("series_title") or "Unknown", "count": 0})
+        bucket["count"] += 1
+    ranked = sorted(counts.values(), key=lambda b: b["count"], reverse=True)
+    return ranked[:limit]
+
+
+# ── helpers: per-user activity stats (server mode) ────────────────────────────
+
+def _stats_path(username: str) -> Path:
+    return _user_dir(username) / "stats.json"
+
+
+def _load_user_stats(username: str) -> dict:
+    f = _stats_path(username)
+    try:
+        if f.exists():
+            return json.loads(f.read_text(encoding="utf-8"))
+    except Exception:
+        pass
+    return {}
+
+
+def _save_user_stats(username: str, stats: dict) -> None:
+    f = _stats_path(username)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(stats, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def _get_or_create_device_id() -> tuple[str, bool]:
+    """Returns (device_id, is_new) — device_id comes from the long-lived
+    al_device cookie, or a fresh uuid4 if the browser has none yet."""
+    device_id = request.cookies.get(DEVICE_COOKIE)
+    if device_id:
+        return device_id, False
+    return uuid.uuid4().hex, True
+
+
+def _client_ip() -> str:
+    forwarded = request.headers.get("X-Forwarded-For", "")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.remote_addr or ""
+
+
+def _touch_user_activity(username: str, device_id: str) -> None:
+    """Records first-login/last-seen + per-device IP/UA for the admin Users
+    stats panel. Called from login_required/admin_required on every
+    authenticated request, throttled so polling endpoints don't hammer disk."""
+    throttle_key = f"{username}:{device_id}"
+    now = time.time()
+    last = _last_activity_touch.get(throttle_key, 0)
+    if now - last < _ACTIVITY_TOUCH_INTERVAL_S:
+        return
+    _last_activity_touch[throttle_key] = now
+
+    now_iso = datetime.now().isoformat()
+    ip = _client_ip()
+    user_agent = request.headers.get("User-Agent", "")[:300]
+    with _stats_lock:
+        stats = _load_user_stats(username)
+        stats.setdefault("first_login_at", now_iso)
+        stats["last_seen_at"] = now_iso
+        devices = stats.setdefault("devices", {})
+        device = devices.setdefault(device_id, {"first_seen": now_iso, "helper_installed": False})
+        device["ip"] = ip
+        device["user_agent"] = user_agent
+        device["last_seen"] = now_iso
+        _save_user_stats(username, stats)
+
+
+def _add_watch_seconds(username: str, seconds: float) -> None:
+    if seconds <= 0:
+        return
+    with _stats_lock:
+        stats = _load_user_stats(username)
+        stats["total_seconds_streamed"] = stats.get("total_seconds_streamed", 0) + seconds
+        _save_user_stats(username, stats)
+
+
+def _record_login_event(username: str) -> None:
+    """Called from POST /api/auth/login on successful credential check —
+    distinct from _touch_user_activity, which tracks ongoing session
+    activity without requiring a fresh login."""
+    now_iso = datetime.now().isoformat()
+    with _stats_lock:
+        stats = _load_user_stats(username)
+        stats.setdefault("first_login_at", now_iso)
+        stats["last_login_at"] = now_iso
+        stats["login_count"] = stats.get("login_count", 0) + 1
+        _save_user_stats(username, stats)
+
+
+def _user_stats_summary(username: str) -> dict:
+    """Compact per-user stats for the admin Users list — heavier detail
+    (devices, top series) lives behind GET /api/admin/users/<u>/stats."""
+    stats = _load_user_stats(username)
+    devices = stats.get("devices", {})
+    return {
+        "first_login_at": stats.get("first_login_at", ""),
+        "last_seen_at": stats.get("last_seen_at", ""),
+        "minutes_streamed": round(stats.get("total_seconds_streamed", 0) / 60),
+        "downloads_count": len(_load_user_downloads(username)),
+        "device_count": len(devices),
+        "helper_installed": any(d.get("helper_installed") for d in devices.values()),
+    }
 
 
 def _resolve_hoster_links(source_urls: list[str], language: str | None = None) -> list[dict]:
@@ -1654,6 +1781,19 @@ def register_routes(app) -> None:
 
     # ── auth decorator ────────────────────────────────────────────────────────
 
+    def _track_and_wrap(view_result):
+        """Touches last-seen/device stats for the current session (for the
+        admin Users stats panel) and attaches the al_device cookie to the
+        response if this is a new device — shared by login_required and
+        admin_required."""
+        device_id, is_new_device = _get_or_create_device_id()
+        _touch_user_activity(session["username"], device_id)
+        if not is_new_device:
+            return view_result
+        resp = make_response(view_result)
+        resp.set_cookie(DEVICE_COOKIE, device_id, max_age=DEVICE_COOKIE_MAX_AGE, httponly=True, samesite="Lax")
+        return resp
+
     def login_required(f):
         @wraps(f)
         def decorated(*args, **kwargs):
@@ -1663,7 +1803,7 @@ def register_routes(app) -> None:
                 if request.path.startswith("/api/"):
                     return jsonify({"success": False, "error": "Authentication required"}), 401
                 return redirect("/login")
-            return f(*args, **kwargs)
+            return _track_and_wrap(f(*args, **kwargs))
         return decorated
 
     def admin_required(f):
@@ -1676,7 +1816,7 @@ def register_routes(app) -> None:
             user = _get_user(session["username"])
             if not user or not user.get("is_admin"):
                 return jsonify({"success": False, "error": "Admin access required"}), 403
-            return f(*args, **kwargs)
+            return _track_and_wrap(f(*args, **kwargs))
         return decorated
 
     # ── auth routes (server mode only) ───────────────────────────────────────
@@ -1705,6 +1845,7 @@ def register_routes(app) -> None:
         session.permanent = True
         session["username"] = username
         session["is_admin"] = user.get("is_admin", False)
+        _record_login_event(username)
         return jsonify({"success": True, "username": username, "is_admin": user.get("is_admin", False)})
 
     @app.route("/api/auth/logout", methods=["POST"])
@@ -1733,8 +1874,32 @@ def register_routes(app) -> None:
     def api_admin_users_list():
         with _users_lock:
             users = _load_users()
-        safe = [{"username": u["username"], "is_admin": u.get("is_admin", False), "created_at": u.get("created_at", "")} for u in users]
+        safe = []
+        for u in users:
+            entry = {"username": u["username"], "is_admin": u.get("is_admin", False), "created_at": u.get("created_at", "")}
+            entry.update(_user_stats_summary(u["username"]))
+            safe.append(entry)
         return jsonify({"success": True, "users": safe})
+
+    @app.route("/api/admin/users/<username>/stats", methods=["GET"])
+    @admin_required
+    def api_admin_user_stats(username):
+        if not _get_user(username):
+            return jsonify({"success": False, "error": "User not found"}), 404
+        stats = _load_user_stats(username)
+        devices = [{"device_id": did, **info} for did, info in stats.get("devices", {}).items()]
+        devices.sort(key=lambda d: d.get("last_seen", ""), reverse=True)
+        return jsonify({
+            "success": True,
+            "first_login_at": stats.get("first_login_at", ""),
+            "last_login_at": stats.get("last_login_at", ""),
+            "last_seen_at": stats.get("last_seen_at", ""),
+            "login_count": stats.get("login_count", 0),
+            "minutes_streamed": round(stats.get("total_seconds_streamed", 0) / 60),
+            "downloads_count": len(_load_user_downloads(username)),
+            "top_series": _top_series_for_user(username),
+            "devices": devices,
+        })
 
     @app.route("/api/admin/users", methods=["POST"])
     @admin_required
@@ -2438,6 +2603,30 @@ def register_routes(app) -> None:
             target.write_bytes(log_bytes)
         return jsonify({"success": True})
 
+    @app.route("/api/helper/checkin", methods=["POST"])
+    @login_required
+    def api_helper_checkin():
+        """Lightweight ping sent periodically by useHelper()'s detection loop
+        (web/static/anyloader/helper.jsx) whenever the local Helper is
+        reachable — marks the current device as having the Helper installed,
+        for the admin Users stats panel (GET /api/admin/users/<u>/stats)."""
+        if not server_mode:
+            return jsonify({"success": True})
+        body = request.get_json(force=True, silent=True) or {}
+        username = session.get("username")
+        device_id, _ = _get_or_create_device_id()
+        now_iso = datetime.now().isoformat()
+        with _stats_lock:
+            stats = _load_user_stats(username)
+            devices = stats.setdefault("devices", {})
+            device = devices.setdefault(device_id, {"first_seen": now_iso})
+            device["helper_installed"] = True
+            device["helper_last_seen"] = now_iso
+            device["helper_version"] = str(body.get("helper_version") or device.get("helper_version") or "")[:50]
+            device["helper_platform"] = str(body.get("helper_platform") or device.get("helper_platform") or "")[:50]
+            _save_user_stats(username, stats)
+        return jsonify({"success": True})
+
     # ── API: preferences ──────────────────────────────────────────────────────
 
     @app.route("/api/preferences", methods=["GET", "POST"])
@@ -2902,6 +3091,7 @@ def register_routes(app) -> None:
 
         with _progress_lock:
             progress = _load_progress(username)
+            previous = progress.get(file_path)
             progress[file_path] = {
                 "current_time": current_time,
                 "duration": duration,
@@ -2909,6 +3099,13 @@ def register_routes(app) -> None:
                 "last_watched": time.time(),
             }
             _save_progress(progress, username)
+
+        # Pings fire every 5s during playback (see shared.jsx saveProgress) —
+        # accumulate the elapsed playback time for the admin Users stats
+        # panel, capping the delta so a seek doesn't inflate the total.
+        if server_mode and username and previous:
+            delta = current_time - previous.get("current_time", current_time)
+            _add_watch_seconds(username, min(max(delta, 0), 15))
         return jsonify({"success": True})
 
     @app.route("/api/continue-watching")

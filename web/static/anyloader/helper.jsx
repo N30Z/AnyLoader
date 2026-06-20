@@ -177,6 +177,7 @@ function useHelper() {
       return;
     }
     helperClient.setPort(detection.port);
+    window.api?.helperCheckin?.(detection.info).catch(() => {});
 
     let paired = !!detection.info.paired && !!helperClient.token;
     let libraryPath = null;

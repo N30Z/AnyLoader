@@ -76,6 +76,9 @@ const Icon = ({ name, size = 16, style = {} }) => {
     case "trash":         return <svg {...props}><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6" /></svg>;
     case "bug":           return <svg {...props}><path d="M8 2l1.5 2M16 2l-1.5 2M9 8a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0V8z" /><path d="M12 8V2M6 10H3M21 10h-3M6 14H3M21 14h-3M8 19l-2 2M16 19l2 2" /></svg>;
     case "refresh-cw":    return <svg {...props}><path d="M21 12a9 9 0 0 0-15-6.7L3 8" /><path d="M3 4v4h4" /><path d="M3 12a9 9 0 0 0 15 6.7l3-3.7" /><path d="M21 16v4h-4" /></svg>;
+    case "monitor":       return <svg {...props}><rect x="2" y="4" width="20" height="13" rx="2" /><path d="M8 21h8M12 17v4" /></svg>;
+    case "clock":         return <svg {...props}><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3.5 2" /></svg>;
+    case "chart-bar":     return <svg {...props}><path d="M4 20V10M12 20V4M20 20v-7" /></svg>;
     default: return null;
   }
 };

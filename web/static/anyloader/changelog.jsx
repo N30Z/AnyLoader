@@ -2,8 +2,15 @@
 // (desktop: v3-screens-2.jsx, mobile: v3-mobile-screens.jsx).
 const CHANGELOG = [
   {
-    version: "1.12.0",
+    version: "1.13.0",
     label: "current",
+    entries: [
+      "Admin → Users now shows per-user stats: first login, last seen, minutes streamed, medias downloaded, login count, top 3 series, and a per-device breakdown (IP, user agent, last seen, Helper installed/version)",
+      "The Helper now checks in with the server every ~30s while paired, so \"Helper installed\" status is near-real-time instead of waiting for the periodic log relay",
+    ],
+  },
+  {
+    version: "1.12.0",
     entries: [
       "The offline (PWA) page now shows your downloaded library instead of just a \"can't reach AnyLoader\" notice — in server mode it talks directly to a paired Helper over loopback, in local mode it reads the local downloads folder, both independent of the AnyLoader server's reachability; falls back to the old notice (with a hint about installing the Helper) if neither is available",
       "Fixed the offline page not showing when a reverse proxy (e.g. Cloudflare) returns its own 502/521/523 error page for a downed origin — the service worker now treats any 5xx navigation response the same as a network failure",
