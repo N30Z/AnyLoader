@@ -6,6 +6,7 @@ const CHANGELOG = [
     label: "current",
     entries: [
       "The offline (PWA) page now shows your downloaded library instead of just a \"can't reach AnyLoader\" notice — in server mode it talks directly to a paired Helper over loopback, in local mode it reads the local downloads folder, both independent of the AnyLoader server's reachability; falls back to the old notice (with a hint about installing the Helper) if neither is available",
+      "Fixed the offline page not showing when a reverse proxy (e.g. Cloudflare) returns its own 502/521/523 error page for a downed origin — the service worker now treats any 5xx navigation response the same as a network failure",
     ],
   },
   {
