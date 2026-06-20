@@ -1005,6 +1005,7 @@ function V3Preferences({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
     { k: "subscriptions", l: "Subscriptions" },
     { k: "providers",     l: "Providers" },
     { k: "appearance",    l: "Appearance" },
+    ...(isServerMode ? [{ k: "mystats", l: "My Stats" }] : []),
     { k: "about",         l: "About" },
     ...(isServerMode && isAdmin ? [{ k: "admin", l: "Admin" }] : []),
   ];
@@ -1051,6 +1052,7 @@ function V3Preferences({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
           {section === "subscriptions" && <V3PrefSubscriptions />}
           {section === "providers"     && <V3PrefProviders providers={liveProviders} />}
           {section === "appearance"    && <V3PrefAppearance />}
+          {section === "mystats"       && <V3PrefMyStats />}
           {section === "about"         && <V3PrefAbout />}
           {section === "admin"         && <V3PrefAdmin />}
         </div>
@@ -1730,6 +1732,58 @@ function V3PrefAbout() {
           );
         })}
       </div>
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------- */
+/* My Stats — self-service stats (server mode, any user)           */
+/* ---------------------------------------------------------------- */
+function V3PrefMyStats() {
+  const [stats, setStats] = React.useState(null);
+  const [error, setError] = React.useState(null);
+
+  React.useEffect(() => {
+    let cancelled = false;
+    window.api.myStats()
+      .then(s => { if (!cancelled) setStats(s); })
+      .catch(err => { if (!cancelled) setError(err.message || "Failed to load stats"); });
+    return () => { cancelled = true; };
+  }, []);
+
+  const chip = { fontFamily: "'Geist Mono', monospace", fontSize: 10, textTransform: "uppercase", letterSpacing: "0.06em", color: v3.textMute };
+  const value = { fontFamily: "Geist, sans-serif", fontSize: 20, fontWeight: 600, color: v3.text, marginTop: 4 };
+
+  return (
+    <div>
+      <SectionHeader title="My Stats" />
+      {error && <div style={{ padding: "12px 0", fontSize: 12.5, color: "oklch(0.75 0.1 20)" }}>{error}</div>}
+      {!error && !stats && <div style={{ padding: "12px 0", fontSize: 12.5, color: v3.textMute }}>Loading stats…</div>}
+      {stats && (
+        <div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 14, marginBottom: 20 }}>
+            <div style={{ background: v3.bgInset, border: `1px solid ${v3.borderSoft}`, borderRadius: 8, padding: "14px 16px" }}>
+              <div style={chip}>Minutes watched</div>
+              <div style={value}>{_adminFmtMinutes(stats.minutes_streamed)}</div>
+            </div>
+            <div style={{ background: v3.bgInset, border: `1px solid ${v3.borderSoft}`, borderRadius: 8, padding: "14px 16px" }}>
+              <div style={chip}>Medias downloaded</div>
+              <div style={value}>{stats.downloads_count}</div>
+            </div>
+          </div>
+
+          <div style={{ ...chip, marginBottom: 8 }}>Top series/anime</div>
+          {stats.top_series.length === 0 && <div style={{ fontSize: 12.5, color: v3.textMute }}>No downloads yet.</div>}
+          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            {stats.top_series.map((s, i) => (
+              <div key={i} style={{ display: "flex", justifyContent: "space-between", fontSize: 12.5, color: v3.textDim }}>
+                <span>{i + 1}. {s.title}</span>
+                <span style={{ color: v3.textMute }}>{s.count} ep{s.count !== 1 ? "s" : ""}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

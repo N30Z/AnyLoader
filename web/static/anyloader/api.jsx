@@ -143,6 +143,7 @@ const api = {
 
   /* ── Server mode download history ──────────────────────────────── */
   async userDownloads()           { return (await _fetch("GET", "/api/user/downloads")).downloads; },
+  async myStats()                 { return _fetch("GET", "/api/user/stats"); },
 
   /* ── Helper companion ─────────────────────────────────────────────── */
   async uploadHelperLog(log)      { return _fetch("POST", "/api/helper/log", { log }); },

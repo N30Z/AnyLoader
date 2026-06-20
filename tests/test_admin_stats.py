@@ -116,6 +116,37 @@ class AdminStatsTestCase(unittest.TestCase):
         self.assertEqual(data["top_series"][0]["title"], "Frieren")
         self.assertEqual(data["top_series"][0]["count"], 2)
 
+    def test_self_stats_exposes_only_user_visible_fields(self):
+        routes._record_user_download("alice", {
+            "key": "ep1", "series_title": "Frieren", "series_url": "https://x/frieren", "downloaded_at": "now",
+        })
+        self.client.post("/api/watch-progress", json={"file": "ep1", "current_time": 0, "duration": 1200})
+        self.client.post("/api/watch-progress", json={"file": "ep1", "current_time": 5, "duration": 1200})
+        resp = self.client.get("/api/user/stats")
+        data = resp.get_json()
+        self.assertTrue(data["success"])
+        self.assertEqual(data["downloads_count"], 1)
+        self.assertEqual(data["minutes_streamed"], 0)
+        self.assertEqual(data["top_series"][0]["title"], "Frieren")
+        for key in ("first_login_at", "last_seen_at", "devices", "login_count"):
+            self.assertNotIn(key, data)
+
+    def test_non_admin_can_see_own_stats(self):
+        routes._save_users(routes._load_users() + [{
+            "username": "bob",
+            "password_hash": generate_password_hash("password1"),
+            "is_admin": False,
+            "created_at": "2024-01-01T00:00:00",
+        }])
+        (routes.USERS_DIR / "bob").mkdir(parents=True, exist_ok=True)
+        app = self.client.application
+        bob_client = app.test_client()
+        login_resp = bob_client.post("/api/auth/login", json={"username": "bob", "password": "password1"})
+        self.assertTrue(login_resp.get_json()["success"])
+        resp = bob_client.get("/api/user/stats")
+        self.assertEqual(resp.status_code, 200)
+        self.assertTrue(resp.get_json()["success"])
+
     def test_helper_checkin_marks_device(self):
         resp = self.client.post("/api/helper/checkin", json={"helper_version": "1.0.0", "helper_platform": "linux"})
         self.assertTrue(resp.get_json()["success"])

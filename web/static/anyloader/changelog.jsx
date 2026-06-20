@@ -2,11 +2,10 @@
 // (desktop: v3-screens-2.jsx, mobile: v3-mobile-screens.jsx).
 const CHANGELOG = [
   {
-    version: "1.13.0",
+    version: "1.12.1",
     label: "current",
     entries: [
-      "Admin → Users now shows per-user stats: first login, last seen, minutes streamed, medias downloaded, login count, top 3 series, and a per-device breakdown (IP, user agent, last seen, Helper installed/version)",
-      "The Helper now checks in with the server every ~30s while paired, so \"Helper installed\" status is near-real-time instead of waiting for the periodic log relay",
+      "Added a personal stats card to Preferences showing your minutes watched, medias downloaded, and top 3 series/animes",
     ],
   },
   {

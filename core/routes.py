@@ -64,7 +64,7 @@ except Exception as e:
 
 # ── constants ─────────────────────────────────────────────────────────────────
 
-VERSION = "1.13.0"
+VERSION = "1.12.1"
 
 # Cache-busting token for static assets (?v=...). Computed once at import so the
 # browser can cache the ~330 KB of JSX between page loads within a server run;
@@ -1972,6 +1972,22 @@ def register_routes(app) -> None:
         username = session.get("username")
         downloads = _load_user_downloads(username)
         return jsonify({"success": True, "downloads": downloads})
+
+    @app.route("/api/user/stats")
+    @login_required
+    def api_user_stats():
+        """Self-service stats for the current user — deliberately a subset
+        of the admin view (no devices/IPs/login history)."""
+        if not server_mode:
+            return jsonify({"success": True, "minutes_streamed": 0, "downloads_count": 0, "top_series": []})
+        username = session.get("username")
+        stats = _load_user_stats(username)
+        return jsonify({
+            "success": True,
+            "minutes_streamed": round(stats.get("total_seconds_streamed", 0) / 60),
+            "downloads_count": len(_load_user_downloads(username)),
+            "top_series": _top_series_for_user(username),
+        })
 
     # ── server-mode direct download ───────────────────────────────────────────
 
