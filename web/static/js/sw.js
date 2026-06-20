@@ -1,6 +1,6 @@
 // AnyLoader Service Worker — app-shell caching strategy
 
-const CACHE = 'anyloader-shell-v3';
+const CACHE = 'anyloader-shell-v4';
 
 const SHELL = [
   '/',
@@ -68,21 +68,23 @@ self.addEventListener('fetch', event => {
   // Never intercept cross-origin requests
   if (url.origin !== self.location.origin) return;
 
-  // Navigation requests (HTML pages): network-first, fall back to /offline page
+  // Navigation requests (HTML pages): network-first, fall back to /offline page.
+  // A reverse proxy (e.g. Cloudflare) in front of a downed origin still resolves
+  // this fetch with a real response (its own 502/521/523 error page) instead of
+  // throwing, so treat any 5xx the same as a network failure.
   if (request.mode === 'navigate') {
+    const fallback = () => caches.match(request).then(cached => cached || caches.match('/offline'));
     event.respondWith(
       fetch(request)
         .then(response => {
+          if (response.status >= 500) return fallback();
           if (response.ok) {
             const clone = response.clone();
             caches.open(CACHE).then(cache => cache.put(request, clone));
           }
           return response;
         })
-        .catch(() =>
-          caches.match(request)
-            .then(cached => cached || caches.match('/offline'))
-        )
+        .catch(fallback)
     );
     return;
   }
