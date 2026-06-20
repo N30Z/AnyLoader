@@ -250,10 +250,12 @@ These endpoints are only available when the server is started with `--serv`.
 | POST | `/api/auth/login` | Log in with username/password, starts a session |
 | POST | `/api/auth/logout` | Clear the current session |
 | GET | `/api/auth/status` | Current login state, username, admin flag |
-| GET | `/api/admin/users` | List accounts (admin only) |
+| GET | `/api/admin/users` | List accounts with stats summary (admin only) |
 | POST | `/api/admin/users` | Create an account (admin only) |
 | DELETE | `/api/admin/users/<username>` | Delete an account (admin only) |
 | PUT | `/api/admin/users/<username>/password` | Change a password (self or admin) |
+| GET | `/api/admin/users/<username>/stats` | Full stats for a user: logins, watch time, top series, devices (admin only) |
+| POST | `/api/helper/checkin` | Lightweight Helper presence ping (marks the current device's Helper as installed) |
 | GET | `/api/user/downloads` | Current user's download history |
 | GET | `/api/download-direct` | Resolve + stage a server-side direct download (queued, converted to MP4) |
 | GET | `/api/download-direct/fetch/<id>` | Download the finished staged file, then delete it |

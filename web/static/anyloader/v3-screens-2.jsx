@@ -1005,6 +1005,7 @@ function V3Preferences({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
     { k: "subscriptions", l: "Subscriptions" },
     { k: "providers",     l: "Providers" },
     { k: "appearance",    l: "Appearance" },
+    ...(isServerMode ? [{ k: "mystats", l: "My Stats" }] : []),
     { k: "about",         l: "About" },
     ...(isServerMode && isAdmin ? [{ k: "admin", l: "Admin" }] : []),
   ];
@@ -1051,6 +1052,7 @@ function V3Preferences({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
           {section === "subscriptions" && <V3PrefSubscriptions />}
           {section === "providers"     && <V3PrefProviders providers={liveProviders} />}
           {section === "appearance"    && <V3PrefAppearance />}
+          {section === "mystats"       && <V3PrefMyStats />}
           {section === "about"         && <V3PrefAbout />}
           {section === "admin"         && <V3PrefAdmin />}
         </div>
@@ -1735,8 +1737,160 @@ function V3PrefAbout() {
 }
 
 /* ---------------------------------------------------------------- */
+/* My Stats — self-service stats (server mode, any user)           */
+/* ---------------------------------------------------------------- */
+function V3PrefMyStats() {
+  const [stats, setStats] = React.useState(null);
+  const [error, setError] = React.useState(null);
+
+  React.useEffect(() => {
+    let cancelled = false;
+    window.api.myStats()
+      .then(s => { if (!cancelled) setStats(s); })
+      .catch(err => { if (!cancelled) setError(err.message || "Failed to load stats"); });
+    return () => { cancelled = true; };
+  }, []);
+
+  const chip = { fontFamily: "'Geist Mono', monospace", fontSize: 10, textTransform: "uppercase", letterSpacing: "0.06em", color: v3.textMute };
+  const value = { fontFamily: "Geist, sans-serif", fontSize: 20, fontWeight: 600, color: v3.text, marginTop: 4 };
+
+  return (
+    <div>
+      <SectionHeader title="My Stats" />
+      {error && <div style={{ padding: "12px 0", fontSize: 12.5, color: "oklch(0.75 0.1 20)" }}>{error}</div>}
+      {!error && !stats && <div style={{ padding: "12px 0", fontSize: 12.5, color: v3.textMute }}>Loading stats…</div>}
+      {stats && (
+        <div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 14, marginBottom: 20 }}>
+            <div style={{ background: v3.bgInset, border: `1px solid ${v3.borderSoft}`, borderRadius: 8, padding: "14px 16px" }}>
+              <div style={chip}>Minutes watched</div>
+              <div style={value}>{_adminFmtMinutes(stats.minutes_streamed)}</div>
+            </div>
+            <div style={{ background: v3.bgInset, border: `1px solid ${v3.borderSoft}`, borderRadius: 8, padding: "14px 16px" }}>
+              <div style={chip}>Medias downloaded</div>
+              <div style={value}>{stats.downloads_count}</div>
+            </div>
+          </div>
+
+          <div style={{ ...chip, marginBottom: 8 }}>Top series/anime</div>
+          {stats.top_series.length === 0 && <div style={{ fontSize: 12.5, color: v3.textMute }}>No downloads yet.</div>}
+          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            {stats.top_series.map((s, i) => (
+              <div key={i} style={{ display: "flex", justifyContent: "space-between", fontSize: 12.5, color: v3.textDim }}>
+                <span>{i + 1}. {s.title}</span>
+                <span style={{ color: v3.textMute }}>{s.count} ep{s.count !== 1 ? "s" : ""}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------- */
 /* Admin — user management (server mode + admin only)              */
 /* ---------------------------------------------------------------- */
+function _adminRelTime(iso) {
+  if (!iso) return "never";
+  const then = new Date(iso).getTime();
+  if (isNaN(then)) return "never";
+  const diffMin = Math.max(0, Math.floor((Date.now() - then) / 60000));
+  if (diffMin < 1)  return "just now";
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  return `${Math.floor(diffHr / 24)}d ago`;
+}
+function _adminFmtMinutes(mins) {
+  mins = mins || 0;
+  if (mins < 60) return `${mins}m`;
+  const h = Math.floor(mins / 60), m = mins % 60;
+  return m ? `${h}h ${m}m` : `${h}h`;
+}
+function _adminIsOnline(iso) {
+  if (!iso) return false;
+  const then = new Date(iso).getTime();
+  return !isNaN(then) && (Date.now() - then) < 2 * 60 * 1000;
+}
+
+function V3UserStatsPanel({ username }) {
+  const [stats, setStats]   = React.useState(null);
+  const [error, setError]   = React.useState(null);
+
+  React.useEffect(() => {
+    let cancelled = false;
+    window.api.getUserStats(username)
+      .then(s => { if (!cancelled) setStats(s); })
+      .catch(err => { if (!cancelled) setError(err.message || "Failed to load stats"); });
+    return () => { cancelled = true; };
+  }, [username]);
+
+  const chip = { fontFamily: "'Geist Mono', monospace", fontSize: 10, textTransform: "uppercase", letterSpacing: "0.06em", color: v3.textMute };
+  const value = { fontFamily: "Geist, sans-serif", fontSize: 13, color: v3.text, marginTop: 2 };
+
+  if (error) return <div style={{ padding: "12px 0", fontSize: 12.5, color: "oklch(0.75 0.1 20)" }}>{error}</div>;
+  if (!stats) return <div style={{ padding: "12px 0", fontSize: 12.5, color: v3.textMute }}>Loading stats…</div>;
+
+  return (
+    <div style={{ background: v3.bgInset, border: `1px solid ${v3.borderSoft}`, borderRadius: 8, padding: "16px 18px", marginTop: 4, marginBottom: 14 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))", gap: 14, marginBottom: 16 }}>
+        <div><div style={chip}>First login</div><div style={value}>{stats.first_login_at ? _adminRelTime(stats.first_login_at) : "—"}</div></div>
+        <div><div style={chip}>Last seen</div><div style={value}>{stats.last_seen_at ? _adminRelTime(stats.last_seen_at) : "—"}</div></div>
+        <div><div style={chip}>Minutes streamed</div><div style={value}>{_adminFmtMinutes(stats.minutes_streamed)}</div></div>
+        <div><div style={chip}>Medias downloaded</div><div style={value}>{stats.downloads_count}</div></div>
+        <div><div style={chip}>Logins</div><div style={value}>{stats.login_count || 0}</div></div>
+      </div>
+
+      {stats.top_series && stats.top_series.length > 0 && (
+        <div style={{ marginBottom: 16 }}>
+          <div style={{ ...chip, marginBottom: 6 }}>Top series/anime</div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            {stats.top_series.map((s, i) => (
+              <div key={i} style={{ display: "flex", justifyContent: "space-between", fontSize: 12.5, color: v3.textDim }}>
+                <span>{i + 1}. {s.title}</span>
+                <span style={{ color: v3.textMute }}>{s.count} ep{s.count !== 1 ? "s" : ""}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div>
+        <div style={{ ...chip, marginBottom: 6 }}>Devices ({stats.devices.length})</div>
+        {stats.devices.length === 0 && <div style={{ fontSize: 12.5, color: v3.textMute }}>No devices recorded yet.</div>}
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          {stats.devices.map(d => (
+            <div key={d.device_id} style={{
+              display: "flex", alignItems: "center", gap: 10, padding: "8px 10px",
+              background: v3.bgRaised, border: `1px solid ${v3.borderSoft}`, borderRadius: 6, fontSize: 12,
+            }}>
+              <Icon name="monitor" size={14} style={{ color: v3.textMute, flexShrink: 0 }} />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ color: v3.text, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  {d.ip || "unknown IP"}
+                </div>
+                <div style={{ color: v3.textMute, fontSize: 11, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  {d.user_agent || "unknown device"}
+                </div>
+              </div>
+              <div style={{ textAlign: "right", flexShrink: 0 }}>
+                <div style={{ color: v3.textMute, fontSize: 11 }}>seen {_adminRelTime(d.last_seen)}</div>
+                <div style={{
+                  fontSize: 10.5, marginTop: 2,
+                  color: d.helper_installed ? v3.active : v3.textMute,
+                }}>
+                  {d.helper_installed ? `Helper installed${d.helper_version ? " · v" + d.helper_version : ""}` : "No Helper"}
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function V3PrefAdmin() {
   const [users, setUsers]         = React.useState([]);
   const [loading, setLoading]     = React.useState(true);
@@ -1746,6 +1900,7 @@ function V3PrefAdmin() {
   const [busy, setBusy]           = React.useState(false);
   const [msg, setMsg]             = React.useState(null);
   const [changePw, setChangePw]   = React.useState({});
+  const [expanded, setExpanded]   = React.useState(null);
 
   React.useEffect(() => {
     window.api?.getUsers?.().then(u => { setUsers(u || []); setLoading(false); }).catch(() => setLoading(false));
@@ -1808,45 +1963,66 @@ function V3PrefAdmin() {
           {loading ? "Loading…" : `${users.length} user${users.length !== 1 ? "s" : ""}`}
         </div>
         {users.map(u => (
-          <div key={u.username} style={{
-            display: "flex", alignItems: "center", gap: 10,
-            padding: "12px 0", borderBottom: `1px solid ${v3.borderSoft}`,
-          }}>
-            <div style={{ flex: 1 }}>
-              <div style={{ fontFamily: "Geist, sans-serif", fontSize: 13.5, fontWeight: 500, display: "flex", alignItems: "center", gap: 8 }}>
-                {u.username}
-                {u.is_admin && (
-                  <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 9, textTransform: "uppercase", letterSpacing: "0.1em", background: "oklch(0.22 0.01 270)", border: `1px solid ${v3.borderSoft}`, borderRadius: 4, padding: "1px 5px", color: v3.textDim }}>admin</span>
-                )}
-                {u.username === window.CURRENT_USER && (
-                  <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 9, color: v3.textMute }}>(you)</span>
-                )}
+          <div key={u.username} style={{ borderBottom: `1px solid ${v3.borderSoft}` }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 0" }}>
+              <div style={{ flex: 1 }}>
+                <div style={{ fontFamily: "Geist, sans-serif", fontSize: 13.5, fontWeight: 500, display: "flex", alignItems: "center", gap: 8 }}>
+                  {_adminIsOnline(u.last_seen_at) && (
+                    <span title="Active now" style={{ width: 7, height: 7, borderRadius: "50%", background: v3.active, flexShrink: 0 }} />
+                  )}
+                  {u.username}
+                  {u.is_admin && (
+                    <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 9, textTransform: "uppercase", letterSpacing: "0.1em", background: "oklch(0.22 0.01 270)", border: `1px solid ${v3.borderSoft}`, borderRadius: 4, padding: "1px 5px", color: v3.textDim }}>admin</span>
+                  )}
+                  {u.username === window.CURRENT_USER && (
+                    <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 9, color: v3.textMute }}>(you)</span>
+                  )}
+                </div>
+                {/* Summary stats chips */}
+                <div style={{ display: "flex", gap: 12, marginTop: 4, fontSize: 11, color: v3.textMute, flexWrap: "wrap" }}>
+                  <span>seen {_adminRelTime(u.last_seen_at)}</span>
+                  <span>{_adminFmtMinutes(u.minutes_streamed)} streamed</span>
+                  <span>{u.downloads_count} downloaded</span>
+                  <span style={{ color: u.helper_installed ? v3.active : v3.textMute }}>
+                    {u.helper_installed ? "Helper installed" : "No Helper"}
+                  </span>
+                  {u.device_count > 0 && <span>{u.device_count} device{u.device_count !== 1 ? "s" : ""}</span>}
+                </div>
+                {/* Inline password change */}
+                <div style={{ display: "flex", gap: 6, marginTop: 8, alignItems: "center" }}>
+                  <input
+                    type="password" placeholder="New password…"
+                    value={changePw[u.username] || ""}
+                    onChange={e => setChangePw(p => ({...p, [u.username]: e.target.value}))}
+                    style={{ ...inputStyle, fontSize: 12, padding: "5px 10px", width: 180 }}
+                  />
+                  <button onClick={() => handlePwChange(u.username)} disabled={!changePw[u.username]} style={{
+                    background: "transparent", border: `1px solid ${v3.borderSoft}`, color: v3.textDim,
+                    borderRadius: 5, padding: "5px 10px", fontFamily: "Geist, sans-serif", fontSize: 12,
+                    cursor: changePw[u.username] ? "pointer" : "default", opacity: changePw[u.username] ? 1 : 0.4,
+                  }}>Update</button>
+                </div>
               </div>
-              {/* Inline password change */}
-              <div style={{ display: "flex", gap: 6, marginTop: 6, alignItems: "center" }}>
-                <input
-                  type="password" placeholder="New password…"
-                  value={changePw[u.username] || ""}
-                  onChange={e => setChangePw(p => ({...p, [u.username]: e.target.value}))}
-                  style={{ ...inputStyle, fontSize: 12, padding: "5px 10px", width: 180 }}
-                />
-                <button onClick={() => handlePwChange(u.username)} disabled={!changePw[u.username]} style={{
-                  background: "transparent", border: `1px solid ${v3.borderSoft}`, color: v3.textDim,
-                  borderRadius: 5, padding: "5px 10px", fontFamily: "Geist, sans-serif", fontSize: 12,
-                  cursor: changePw[u.username] ? "pointer" : "default", opacity: changePw[u.username] ? 1 : 0.4,
-                }}>Update</button>
-              </div>
-            </div>
-            {u.username !== window.CURRENT_USER && (
-              <button onClick={() => handleDelete(u.username)} style={{
-                background: "transparent", border: `1px solid oklch(0.38 0.1 20)`,
-                color: "oklch(0.75 0.1 20)", borderRadius: 5, padding: "6px 12px",
-                fontFamily: "Geist, sans-serif", fontSize: 12, cursor: "pointer",
+              <button onClick={() => setExpanded(x => x === u.username ? null : u.username)} style={{
+                background: "transparent", border: `1px solid ${v3.borderSoft}`, color: v3.textDim,
+                borderRadius: 5, padding: "6px 12px", fontFamily: "Geist, sans-serif", fontSize: 12, cursor: "pointer",
                 display: "flex", alignItems: "center", gap: 5,
               }}>
-                <Icon name="trash" size={12} /> Remove
+                <Icon name="chart-bar" size={12} /> Stats
+                <Icon name={expanded === u.username ? "chevron-up" : "chevron-down"} size={11} />
               </button>
-            )}
+              {u.username !== window.CURRENT_USER && (
+                <button onClick={() => handleDelete(u.username)} style={{
+                  background: "transparent", border: `1px solid oklch(0.38 0.1 20)`,
+                  color: "oklch(0.75 0.1 20)", borderRadius: 5, padding: "6px 12px",
+                  fontFamily: "Geist, sans-serif", fontSize: 12, cursor: "pointer",
+                  display: "flex", alignItems: "center", gap: 5,
+                }}>
+                  <Icon name="trash" size={12} /> Remove
+                </button>
+              )}
+            </div>
+            {expanded === u.username && <V3UserStatsPanel username={u.username} />}
           </div>
         ))}
       </div>
