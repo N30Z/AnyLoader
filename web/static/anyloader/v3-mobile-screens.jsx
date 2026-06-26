@@ -1223,6 +1223,16 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
     return () => { cancelled = true; };
   }, [helper.paired, url, s.title]);
 
+  // Per-user watch progress — drives the "watched" badge below. `ep.watched`
+  // already covers server-known keys (local_path/url/mirrors); this also
+  // covers Helper-library files, which only the client can resolve.
+  const [progressMap, setProgressMap] = React.useState({});
+  React.useEffect(() => {
+    let cancelled = false;
+    window.api?.watchProgress?.().then(p => { if (!cancelled) setProgressMap(p || {}); }).catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+
   return (
     <div style={{
       position: "absolute", inset: 0, background: v3.bg, color: v3.text,
@@ -1355,6 +1365,7 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
               const checked = !!sel[key];
               const epKey = `S${String(season.n).padStart(2,"0")}E${String(ep.n).padStart(2,"0")}`;
               const helperPath = ep.movie ? helperMatch.moviePath : helperMatch.episodeFiles.get(epKey);
+              const watched = ep.watched || (helperPath && _isFinishedProgress(progressMap["helper:" + helperPath]));
               return (
                 <label key={key} onClick={(e) => {
                   e.preventDefault();
@@ -1398,6 +1409,11 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
                   {(ep.dl || ep.dlByUser || helperPath) && (
                     <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 9, color: v3.active, letterSpacing: "0.08em" }}>
                       ✓
+                    </span>
+                  )}
+                  {watched && (
+                    <span title="Already watched" style={{ display: "flex", alignItems: "center", color: v3.textMute, flexShrink: 0 }}>
+                      <Icon name="check" size={11} />
                     </span>
                   )}
                   {(ep.localPath || helperPath || ep.url) && (

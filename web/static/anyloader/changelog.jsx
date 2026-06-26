@@ -2,8 +2,15 @@
 // (desktop: v3-screens-2.jsx, mobile: v3-mobile-screens.jsx).
 const CHANGELOG = [
   {
-    version: "1.12.1",
+    version: "1.13.0",
     label: "current",
+    entries: [
+      "Episode lists in the download modal now show a \"watched\" indicator per episode, scoped to your own account",
+      "Watch progress now syncs with the AnyLoader Helper for fully offline playback: positions recorded while the server is unreachable are reconciled back once it's reachable again, and the offline page itself shows \"Watched\"/\"Resume\" badges",
+    ],
+  },
+  {
+    version: "1.12.1",
     entries: [
       "Added a personal stats card to Preferences showing your minutes watched, medias downloaded, and top 3 series/animes",
     ],

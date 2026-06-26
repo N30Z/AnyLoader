@@ -24,6 +24,7 @@ import (
 	"github.com/N30Z/AnyLoader/helper/internal/downloads"
 	"github.com/N30Z/AnyLoader/helper/internal/logging"
 	"github.com/N30Z/AnyLoader/helper/internal/platform"
+	"github.com/N30Z/AnyLoader/helper/internal/progress"
 	"github.com/N30Z/AnyLoader/helper/internal/server"
 	"github.com/N30Z/AnyLoader/helper/internal/tray"
 	"github.com/N30Z/AnyLoader/helper/internal/updater"
@@ -100,6 +101,11 @@ func run(background bool, portOverride int, postUpdateCheck bool, logger *slog.L
 		return fmt.Errorf("open token store: %w", err)
 	}
 
+	progressStore, err := progress.Open(filepath.Join(configDir, "progress.json"))
+	if err != nil {
+		return fmt.Errorf("open progress store: %w", err)
+	}
+
 	cfgStore := server.NewConfigStore(cfg)
 
 	if cfgStore.AutostartEnabled() {
@@ -172,6 +178,7 @@ func run(background bool, portOverride int, postUpdateCheck bool, logger *slog.L
 		Pairing:       pairing,
 		Downloads:     queue,
 		Bus:           bus,
+		Progress:      progressStore,
 		HelperVersion: Version,
 		Platform:      runtime.GOOS,
 		Capabilities:  capabilities,

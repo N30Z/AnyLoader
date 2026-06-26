@@ -392,6 +392,11 @@ async function _loadHelperMatch(client, seriesUrl, title) {
 function _shouldResumeProgress(p) {
   return !!p && p.percentage > 1 && !(p.duration && (p.duration - p.current_time) <= 60);
 }
+// Inverse of _shouldResumeProgress — true once playback reached the credits
+// window, i.e. the episode/movie counts as fully watched.
+function _isFinishedProgress(p) {
+  return !!p && p.percentage > 1 && !!(p.duration && (p.duration - p.current_time) <= 60);
+}
 function _fmtCastTime(s) {
   if (!s || s < 0) return "0:00";
   const m = Math.floor(s / 60), sec = Math.floor(s % 60);
@@ -497,7 +502,20 @@ function V3VideoPlayer({ item, onClose }) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ file: progressKey, current_time: v.currentTime, duration: v.duration }),
     }).catch(() => {});
-  }, [progressKey]);
+    // Helper-library playback streams straight from 127.0.0.1, so it works
+    // fully offline — mirror the position into the Helper's own local store
+    // too, in case the AnyLoader server fetch above just failed for the same
+    // reason. useHelper()'s periodic reconciliation later syncs this back to
+    // the server once it's reachable again.
+    if (item.helper_path && window.helperClient && window.helperClient.token) {
+      window.helperClient.setProgress(progressKey, {
+        current_time: v.currentTime,
+        duration: v.duration,
+        percentage: Math.round((v.currentTime / v.duration) * 10000) / 100,
+        last_watched: Date.now() / 1000,
+      }).catch(() => {});
+    }
+  }, [progressKey, item.helper_path]);
 
   React.useEffect(() => {
     const onKey = (e) => { if (e.key === "Escape") { saveProgress(); onClose(); } };
@@ -523,6 +541,23 @@ function V3VideoPlayer({ item, onClose }) {
         });
     } else if (item.helper_path) {
       const url = window.helperClient.streamURL(item.helper_path);
+      const resumeFromHelper = () => {
+        const v = videoRef.current;
+        if (!v) return;
+        v.src = url;
+        window.helperClient.getProgress()
+          .then(progress => {
+            const p = progress && progress[progressKey];
+            if (_shouldResumeProgress(p)) {
+              v.addEventListener("loadedmetadata", () => { v.currentTime = p.current_time; }, { once: true });
+            }
+            v.play().catch(() => {});
+          })
+          .catch(() => { v.play().catch(() => {}); });
+      };
+      // The AnyLoader server may be unreachable even though the Helper
+      // (127.0.0.1) is — fall back to the Helper's own local progress store
+      // so resume still works fully offline.
       fetch("/api/watch-progress")
         .then(r => r.json())
         .then(data => {
@@ -534,10 +569,7 @@ function V3VideoPlayer({ item, onClose }) {
             v.addEventListener("loadedmetadata", () => { v.currentTime = p.current_time; }, { once: true });
           }
           v.play().catch(() => {});
-        }).catch(() => {
-          const v = videoRef.current;
-          if (v) { v.src = url; v.play().catch(() => {}); }
-        });
+        }).catch(resumeFromHelper);
     } else if (item.episode_url) {
       const body = { url: item.episode_url, lang: item.lang || "" };
       if (item.all_urls && item.all_urls.length > 1) body.all_urls = item.all_urls;

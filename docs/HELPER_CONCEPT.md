@@ -238,6 +238,16 @@ Fallback bei WS-Fehler: Polling `GET /api/v1/downloads` alle 1-2s (analog `_star
 ### `GET /api/v1/log` (Auth) — `helper.log`
 Liefert den aktuellen Inhalt von `helper.log` (`internal/logging/logfile.go`, größenbegrenzt auf `DefaultMaxBytes` = 5 MiB) als `text/plain`, oder `404 not_found` falls noch keine Datei existiert. Wird von der SPA periodisch (alle 10 Minuten, `HELPER_LOG_UPLOAD_INTERVAL_MS` in `helper.jsx`) abgerufen und per `POST /api/helper/log` an den AnyLoader-Server weitergeleitet, der die Datei unter dem Datenverzeichnis des eingeloggten Nutzers ablegt (`_helper_log_path` in `core/routes.py`, Server-Mode: `data/users/<username>/helper.log`, Single-User: `data/helper.log`) — für Support/Debugging, falls der Helper auf einem entfernten Gerät ohne direkten Zugriff läuft.
 
+### `GET /api/v1/progress` (Auth) — lokaler Wiedergabe-Fortschritt
+Liefert den vollständigen lokalen Fortschritts-Store des Helpers (`internal/progress`, persistiert als `progress.json` im Helper-Konfigverzeichnis):
+```json
+{ "progress": { "helper:Series/Frieren/S01E12.mp4": { "current_time": 612.4, "duration": 1430, "percentage": 42.8, "last_watched": 1735689600 } } }
+```
+Schlüssel/Feldnamen sind exakt dieselben wie im AnyLoader-Server-seitigen `watch_progress.json` (`current_time`/`duration`/`percentage`/`last_watched` als Unix-Timestamp in Sekunden) — absichtlich, damit die SPA beide Stores ohne Übersetzung abgleichen kann (siehe §8 unten).
+
+### `POST /api/v1/progress` (Auth) — Eintrag setzen
+Body: `{ "key": "helper:...", "current_time": 612.4, "duration": 1430, "percentage": 42.8, "last_watched": 1735689600 }`. Überschreibt den Eintrag für `key` unconditional — die Entscheidung, ob ein eingehender Eintrag tatsächlich neuer ist als der gespeicherte, trifft die aufrufende SPA (siehe `_reconcileHelperProgress` in `helper.jsx`), nicht der Helper selbst. `key` fehlend → `400 invalid_request`.
+
 ### CORS-Policy
 - `GET /api/v1/info`: `Access-Control-Allow-Origin: *`, keine Credentials, keine sensiblen Daten.
 - Alle anderen Endpunkte: `Access-Control-Allow-Origin` reflektiert Request-Origin **nur** wenn in der beim Pairing gespeicherten Allowlist des Tokens. `Access-Control-Allow-Credentials: false` (Bearer-Token, keine Cookies → kein CSRF-Cookie-Problem).
@@ -321,6 +331,8 @@ Re-Probe alle 30s solange Helper-relevante UI sichtbar ist (Pattern wie `_startQ
 **Duplicate-Detection:** `GET /api/v1/library/browse?type=series` liefert vorhandene Ordner/Episoden → SPA kann vor Anzeige des Download-Buttons "Bereits in Library"-Badge zeigen.
 
 **Lokale Wiedergabe bereits vorhandener Dateien (siehe `docs/PLAN_local_playback.md`):** Beim Öffnen eines Eintrags in der Library matcht die SPA die Serie/den Film gegen `library/browse` (`series_url`-Match, sonst normalisierter Titel-Vergleich), holt für Serien-Treffer per `GET /api/v1/library/files?path=...` die vorhandenen Episodendateien und mappt sie via `S\d+E\d+`-Regex auf `S{2}E{2}`-Keys. Episoden/Filme mit Treffer zeigen das "ON DISK"-Badge und ein Play-Icon, das `GET /api/v1/library/stream?path=...&token=...` statt `/api/stream-play` als `<video src>` nutzt — dieselbe Logik wie für Dateien im eigenen `download_dir` (`/api/files/stream`), nur über den Helper.
+
+**Wiedergabe-Fortschritt offline (siehe `GET/POST /api/v1/progress` in §5):** `V3VideoPlayer` (`shared.jsx`) spiegelt beim Abspielen einer Helper-Library-Datei jede Fortschritts-Aktualisierung zusätzlich an den Helper selbst (nicht nur an `/api/watch-progress` des AnyLoader-Servers) — dieser Pfad funktioniert vollständig offline, da der Stream direkt von `127.0.0.1` kommt. Schlägt der initiale Resume-Fetch gegen den AnyLoader-Server fehl, fällt der Player auf den Helper-eigenen Fortschritts-Store zurück. `useHelper()` (`helper.jsx`) gleicht beide Stores periodisch (alle 5 Minuten, `HELPER_PROGRESS_SYNC_INTERVAL_MS`) sowie direkt nach dem Pairing ab: pro Schlüssel gewinnt der Eintrag mit dem neueren `last_watched` und wird auf die andere Seite geschrieben (`_reconcileHelperProgress`). So holen Positionen, die offline nur lokal beim Helper gespeichert wurden, den Server-Stand ein, sobald beide wieder erreichbar sind — und Fortschritt von *anderen* Geräten erreicht den Helper, damit Offline-Resume auch dort die aktuellste Position zeigt. Die `/offline`-PWA-Fallback-Seite (`web/templates/offline.html`) nutzt denselben Helper-Endpunkt direkt (kein React/Babel dort), um auch ganz ohne erreichbaren AnyLoader-Server "Watched"/"Resume mm:ss"-Badges in der Episodenliste zu zeigen.
 
 ---
 

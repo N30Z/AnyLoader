@@ -325,6 +325,8 @@
   }
   .ep-row:active { opacity: 0.7; }
   .ep-row .ep-size { margin-left: auto; flex-shrink: 0; font-family: 'Geist Mono', monospace; font-size: 10.5px; color: oklch(0.45 0.008 270); }
+  .ep-row .ep-watched { flex-shrink: 0; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.04em; text-transform: uppercase; color: oklch(0.55 0.008 270); }
+  .ep-row .ep-watched.done { color: oklch(0.78 0.16 142); }
 
   /* Video player overlay */
   #player-overlay {
@@ -513,6 +515,16 @@ var helperPort = null;
 var libData = { series: [], movies: [] };
 var activeTab = 'series';
 
+// Watch progress — key -> {current_time, duration, percentage, last_watched}.
+// Helper mode reads/writes straight against the paired Helper's own local
+// store (the AnyLoader server is unreachable by definition of this page);
+// the SPA's existing _reconcileHelperProgress (helper.jsx) syncs that back
+// to the server once the user is back online. Local mode talks to the
+// AnyLoader server directly — /api/files already proved it's reachable.
+var progressData = {};
+var currentPlaying = null;   // { path, key }
+var progressSaveInterval = null;
+
 function helperBaseUrl(port) { return 'http://127.0.0.1:' + port; }
 
 function fetchWithTimeout(url, opts, timeoutMs) {
@@ -540,6 +552,13 @@ function detectHelper() {
       return hit ? hit : null;
     });
   });
+}
+
+function helperAuthHeaders() {
+  var token = localStorage.getItem(HELPER_TOKEN_KEY);
+  var headers = { 'Content-Type': 'application/json' };
+  if (token) headers['Authorization'] = 'Bearer ' + token;
+  return headers;
 }
 
 function helperFetch(port, path) {
@@ -578,6 +597,64 @@ function fmtSize(bytes) {
   return (bytes / 1e9).toFixed(1) + ' GB';
 }
 
+function fmtTime(s) {
+  s = Math.max(0, Math.floor(s || 0));
+  var m = Math.floor(s / 60);
+  var sec = s % 60;
+  return m + ':' + (sec < 10 ? '0' : '') + sec;
+}
+
+// Mirrors _isFinishedProgress/_shouldResumeProgress in shared.jsx: last 60s
+// of duration counts as "finished" (credits window).
+function isFinishedProgress(p) {
+  return !!(p && p.duration > 0 && p.duration - p.current_time <= 60);
+}
+function shouldResumeProgress(p) {
+  return !!(p && p.current_time > 5 && !isFinishedProgress(p));
+}
+
+function progressKeyFor(path) {
+  return libSource === 'helper' ? 'helper:' + path : path;
+}
+
+function loadProgress() {
+  var req = libSource === 'helper'
+    ? helperFetch(helperPort, '/api/v1/progress').then(function (r) { return r.progress || {}; })
+    : fetchWithTimeout('/api/watch-progress', { cache: 'no-store' }, 4000)
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (r) { return (r && r.progress) || {}; });
+
+  return req.then(function (progress) {
+    progressData = progress || {};
+  }).catch(function () { /* progress is best-effort */ });
+}
+
+function saveProgressFor(path, currentTime, duration) {
+  if (!duration || currentTime < 1) return;
+  var key = progressKeyFor(path);
+  var entry = {
+    current_time: currentTime,
+    duration: duration,
+    percentage: Math.round((currentTime / duration) * 10000) / 100,
+    last_watched: Date.now() / 1000,
+  };
+  progressData[key] = entry;
+
+  if (libSource === 'helper') {
+    fetchWithTimeout(helperBaseUrl(helperPort) + '/api/v1/progress', {
+      method: 'POST',
+      headers: helperAuthHeaders(),
+      body: JSON.stringify(Object.assign({ key: key }, entry)),
+    }, 4000).catch(function () {});
+  } else {
+    fetchWithTimeout('/api/watch-progress', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ file: key, current_time: currentTime, duration: duration }),
+    }, 4000).catch(function () {});
+  }
+}
+
 function initLibrary() {
   if (window.SERVER_MODE) {
     detectHelper().then(function (helper) {
@@ -591,6 +668,7 @@ function initLibrary() {
         libData = { series: lib.series || [], movies: lib.movies || [] };
         if (libData.series.length || libData.movies.length) {
           libSource = 'helper';
+          loadProgress();
           showLibrary('Offline — showing your Helper library');
         } else {
           document.getElementById('helper-empty-hint').classList.remove('hidden');
@@ -605,6 +683,7 @@ function initLibrary() {
       libData = { series: data.series || [], movies: data.movies || [] };
       if (libData.series.length || libData.movies.length) {
         libSource = 'local';
+        loadProgress();
         showLibrary('Offline — showing your local library');
       }
     });
@@ -703,9 +782,16 @@ function openSeries(entry, title) {
       return;
     }
     files.forEach(function (f) {
+      var p = progressData[progressKeyFor(f.path)];
+      var watchedHtml = '';
+      if (isFinishedProgress(p)) {
+        watchedHtml = '<span class="ep-watched done">Watched</span>';
+      } else if (shouldResumeProgress(p)) {
+        watchedHtml = '<span class="ep-watched">Resume ' + fmtTime(p.current_time) + '</span>';
+      }
       var row = document.createElement('button');
       row.className = 'ep-row';
-      row.innerHTML = '<span>' + (f.name || '').replace(/\.[a-z0-9]+$/i, '') + '</span><span class="ep-size">' + fmtSize(f.size) + '</span>';
+      row.innerHTML = '<span>' + (f.name || '').replace(/\.[a-z0-9]+$/i, '') + '</span>' + watchedHtml + '<span class="ep-size">' + fmtSize(f.size) + '</span>';
       row.onclick = function () { playFile(f.path, f.name); };
       listEl.appendChild(row);
     });
@@ -725,11 +811,28 @@ function playFile(path, title) {
   var video = document.getElementById('player-video');
   video.src = src;
   document.getElementById('player-overlay').classList.remove('hidden');
+
+  var key = progressKeyFor(path);
+  currentPlaying = { path: path, key: key };
+  var p = progressData[key];
+  if (shouldResumeProgress(p)) {
+    video.addEventListener('loadedmetadata', function () { video.currentTime = p.current_time; }, { once: true });
+  }
   video.play().catch(function () {});
+
+  if (progressSaveInterval) clearInterval(progressSaveInterval);
+  progressSaveInterval = setInterval(function () {
+    if (video.duration && video.currentTime >= 1) saveProgressFor(path, video.currentTime, video.duration);
+  }, 5000);
 }
 
 function closePlayer() {
   var video = document.getElementById('player-video');
+  if (progressSaveInterval) { clearInterval(progressSaveInterval); progressSaveInterval = null; }
+  if (currentPlaying && video.duration) {
+    saveProgressFor(currentPlaying.path, video.currentTime, video.duration);
+  }
+  currentPlaying = null;
   video.pause();
   video.removeAttribute('src');
   video.load();
