@@ -1,0 +1,245 @@
+### 1.13.0
+
+- Episode lists in the download modal now show a "watched" indicator per episode, scoped to your own account
+
+- Watch progress now syncs with the AnyLoader Helper for fully offline playback: positions recorded while the server is unreachable are reconciled back once it's reachable again, and the offline page itself shows "Watched"/"Resume" badges
+
+### 1.12.1
+
+- Added a personal stats card to Preferences showing your minutes watched, medias downloaded, and top 3 series/animes
+
+### 1.12.0
+
+- The offline (PWA) page now shows your downloaded library instead of just a "can't reach AnyLoader" notice — in server mode it talks directly to a paired Helper over loopback, in local mode it reads the local downloads folder, both independent of the AnyLoader server's reachability; falls back to the old notice (with a hint about installing the Helper) if neither is available
+
+- Fixed the offline page not showing when a reverse proxy (e.g. Cloudflare) returns its own 502/521/523 error page for a downed origin — the service worker now treats any 5xx navigation response the same as a network failure
+
+### 1.11.0
+
+- Episode trees are now cached globally (shared across subscriptions, favourites, downloaded series, and all server-mode users) for 30 days, served instantly while a background refresh runs — fixes the download modal always showing "Loading episodes…" for previously-seen series
+
+- Push notifications are now wired up end-to-end: a Push notifications toggle in Preferences → Subscriptions (desktop & mobile) registers your browser, so new-episode and auto-download alerts for subscribed series reach your phone/tablet/laptop
+
+- The Watch/Play button is now available in local (single-user) mode as well as server mode
+
+### 1.10.1
+
+- Fixed Camoufox (s.to / playmogo.com Turnstile bypass) failing to launch on headless servers with no X server — a private Xvfb virtual display now starts automatically
+
+### 1.10.0
+
+- AniSkip integration: the in-app video player now shows a "Skip Intro" and "Skip Credits" button at the right moment for anime, powered by AniList (MAL-ID lookup) and api.aniskip.com
+
+### 1.9.0
+
+- AnyLoader Helper now periodically relays its local helper.log to the AnyLoader server via a new GET /api/v1/log endpoint, stored under the user's data directory for support/debugging
+
+### 1.8.1
+
+- HLS segments fetched through stream-proxy/helper stream-proxy are now relayed byte-for-byte (no Range-emulation/byte-splicing), and ffmpeg's HLS input is hardened against TLS/connection hiccups (-seekable 0 with reconnect flags) — fixes corrupted/aborted HLS downloads ("tls: bad record MAC", "Packet corrupt", AAC ADTS frame errors)
+
+### 1.8.0
+
+- AnyLoader Helper HLS downloads now stage the stream server-side (segments concatenated into one file) and remux it locally, avoiding intermittent connection/TLS corruption with some CDNs
+
+### 1.7.7
+
+- Fixed Continue Watching opening online-stream entries via the local file browser (404) instead of resolving the stream
+
+- Continue Watching now shows the proper series/movie title, episode, and cover art for online streams, and resumes playback position
+
+### 1.7.6
+
+- Fixed AnyLoader Helper HLS downloads sometimes saving a ~4KB stub file when the server-side remux fallback failed
+
+- Merged the desktop and mobile in-app changelogs into a single shared source
+
+### 1.7.5
+
+- Fixed duplicate subscription notifications when a manual check overlapped with the background checker
+
+### 1.7.4
+
+- Fixed Continue Watching for server mode: per-user progress, one card per series, and resumable from the homepage
+
+- Last minute of an episode/movie now counts as credits and is treated as fully watched
+
+### 1.7.3
+
+- Added a server-side ffmpeg remux fallback for Helper HLS downloads when CDNs reject proxied variant playlists
+
+### 1.7.2
+
+- Fixed Helper self-update on Windows/macOS (was installing the release zip in place of the executable, breaking the app)
+
+### 1.7.1
+
+- Helper HLS downloads now fall back to a server-side proxy when a CDN rejects the direct request (fixes 403 errors on some hosters)
+
+### 1.7.0
+
+- Library now highlights already-downloaded episodes/movies and plays them locally instead of streaming, for both local downloads and Helper library matches
+
+### 1.6.0
+
+- Opening a series/movie that isn't cached yet now falls back to live search to find its source
+
+- Mobile search results now have the same type, provider, and sort filters as desktop
+
+- Fixed disabled providers in Preferences still being queried during search
+
+- aether.mom is now disabled by default for new searches
+
+- Subscriptions, favourites, and downloaded series are now proactively cached in the background
+
+- Stale or failed episode caches are detected and refreshed automatically
+
+- New "Re-cache library" button to manually refresh cached episode lists
+
+### 1.5.0
+
+- AnyLoader Helper (optional companion app): pair a local device to build a real, structured library with resumable downloads, even in Server Mode
+
+- New Helper status badge, pairing flow, and library banner in the Library tab
+
+- "In Library herunterladen (Helper)" button in the episode/movie detail view when paired
+
+- Library tab is now available in Server Mode, showing your paired Helper's local library
+
+- Download queue now shows live progress for transfers running on the Helper
+
+- Fixed a stray console window flashing during Helper HLS downloads on Windows
+
+### 1.4.0
+
+- Episode lists are now cached for downloaded and subscribed series — the download modal opens instantly and refreshes in the background
+
+- Favourites also cache their episode list once viewed
+
+- Favourites now sync to the server, so they survive restarts and follow you across devices
+
+### 1.3.1
+
+- Downloads now save the search-result cover alongside the media so the library always has art
+
+### 1.3.0
+
+- Server-mode direct downloads are now staged on the server (download + convert) and shown in the queue
+
+- Once ready, fetch the finished MP4 to your device from the queue's download button
+
+- Up to 10 staged downloads per user; unfetched files auto-expire after 30 minutes
+
+### 1.2.4
+
+- Server-mode HLS direct downloads now show remux progress in the download queue
+
+### 1.2.3
+
+- Server-mode HLS direct downloads are now fully remuxed to MP4 before sending, fixing truncated downloads
+
+### 1.2.2
+
+- Fixed s.to streaming/downloads failing with a Playwright asyncio error
+
+- In-app HLS playback now proxies playlists and segments through the server, fixing CORS/403 failures on some CDNs
+
+- Fixed server-mode direct download producing only a few seconds of video
+
+- Hardened HLS-to-MP4 remux against timestamp/muxing errors
+
+### 1.2.0
+
+- Notification center: bell now shows a dot only with unread items, opens automatically on unread, and the modal lets you check off, delete, or jump straight into the matching download with the episode pre-selected
+
+- New notification types for new episodes, newly added preferred languages, and auto-downloaded episodes
+
+- Subscriptions now show an accurate next-check countdown driven by the configured check interval
+
+### 1.1.2
+
+- hdfilme: meinecloud.click mirror pages now unwrapped to their real hosters
+
+- Fixed protocol-relative URL handling in hdfilme link parsing
+
+- VidHide extractor now covers dr0pstream.com and supervideo.cc
+
+- Fixed MixDrop packer regex for an additional obfuscation variant
+
+### 1.1.1
+
+- DoodStream extractor: browser-based Turnstile fallback for playmogo.com
+
+### 1.1.0
+
+- New site: einschalten.in (German movies)
+
+- New site: hdfilme.win (German movies & series)
+
+### 1.0.5
+
+- New extractor: MixDrop (mixdrop.co + 10 mirror domains)
+
+- New extractor: StreamRuby, incl. moflix-stream.fans mirror
+
+- VidHide extractor generalized to cover filelions, dhtpre and more
+
+### 1.0.4
+
+- Mobile server-mode: Library tab hidden, downloads go to user device
+
+- Multi-source fallback for download-direct and stream-play
+
+- Preferred site per kind: kinoger (movie), s.to (series), aniworld (anime)
+
+- Site picker in movie modal for merged multi-provider results
+
+- Watch button uses preferred site URL for streaming
+
+### 1.0.3
+
+- Search-result filters are now functional
+
+- Pre-select preferred language in download modals
+
+- Preferred site defaults per content kind
+
+- Site picker in movie modal when multiple providers are merged
+
+### 1.0.2
+
+- Push notifications (VAPID) for subscription events
+
+- Per-episode language detection and filtering
+
+- Quick-select language buttons in download modal
+
+- Cross-site search deduplication via TMDB identity
+
+- Queue refactor — unified Live wrappers, display fixes
+
+- Mobile subscription interactions and cover fixes
+
+- Configurable episode stagger delay
+
+### 1.0.1
+
+- s.to Cloudflare DDoS-Guard workaround via Camoufox
+
+- Turnstile CAPTCHA handling improvements
+
+- Play/Stream button fixes
+
+- Kinoger, Megakino, Moflix extractor improvements
+
+- Cross-site duplicate merge by TMDB identity
+
+### 1.0.0
+
+- Server mode (--serv) with multi-user authentication
+
+- Per-user data isolation
+
+- Direct proxy downloads for server mode
+
+- HLS stream proxy support

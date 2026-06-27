@@ -176,6 +176,16 @@ The in-app changelog lives in a single shared file: `web/static/anyloader/change
 ```
 Remove the `label: "current"` from the previously-latest entry when adding a new one.
 
+**`discord_releases.md`** (repo root) mirrors the same changelog for posting to Discord, in the format:
+```md
+### Version
+
+- Changes
+
+- Changes
+```
+Whenever a new entry is added to the `CHANGELOG` constant, prepend the matching `### <version>` section (one `- ` bullet per entry, blank line between bullets) to the top of `discord_releases.md`.
+
 Current version is **1.12.0**. Recent history (see the `CHANGELOG` constant for the full list back to v1.0.0):
 - **v1.12.0** — the `/offline` PWA page now shows the downloaded library (via Helper in server mode, via the local downloads folder in local mode) instead of just a connectivity notice
 - **v1.11.0** — global 30-day episode-tree caching (instant render + background refresh), end-to-end Web Push notifications, Watch/Play button in local mode
