@@ -64,7 +64,7 @@ except Exception as e:
 
 # ── constants ─────────────────────────────────────────────────────────────────
 
-VERSION = "1.12.1"
+VERSION = "1.13.0"
 
 # Cache-busting token for static assets (?v=...). Computed once at import so the
 # browser can cache the ~330 KB of JSX between page loads within a server run;
@@ -511,6 +511,24 @@ def _save_progress(progress: dict, username: str | None = None) -> None:
     target = _user_dir(username) / "watch_progress.json" if (_SERVER_MODE and username) else PROGRESS_FILE
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(progress, indent=2), encoding="utf-8")
+
+
+def _progress_is_finished(p: dict | None) -> bool:
+    """An entry counts as fully watched once playback reached the last
+    minute of runtime — mirrors the "credits" window used for Continue
+    Watching (`_shouldResumeProgress` in shared.jsx), just inverted."""
+    if not p:
+        return False
+    duration = p.get("duration") or 0
+    current = p.get("current_time") or 0
+    pct = p.get("percentage") or 0
+    return pct > 1 and duration > 0 and (duration - current) <= 60
+
+
+def _is_watched(progress: dict, *candidate_keys: str | None) -> bool:
+    """True if any of the given watch-progress keys (local file path, hoster
+    URL, mirror URLs) for one episode/movie is marked finished."""
+    return any(_progress_is_finished(progress.get(key)) for key in candidate_keys if key)
 
 
 # ── helpers: subscriptions ────────────────────────────────────────────────────
@@ -2808,6 +2826,20 @@ def register_routes(app) -> None:
                 local = _find_local_movie(download_dir, movie.get("title", ""))
                 movie["local"] = bool(local)
                 movie["local_path"] = local
+
+            with _progress_lock:
+                progress = _load_progress(session.get("username") if server_mode else None)
+            for eps in data["episodes"].values():
+                for ep in eps:
+                    ep["watched"] = _is_watched(
+                        progress, ep.get("local_path"), ep.get("url"),
+                        *[u.get("url") for u in (ep.get("all_urls") or []) if isinstance(u, dict)],
+                    )
+            for movie in data.get("movies", []):
+                movie["watched"] = _is_watched(
+                    progress, movie.get("local_path"), movie.get("url"),
+                    *[u.get("url") for u in (movie.get("all_urls") or []) if isinstance(u, dict)],
+                )
 
             if server_mode:
                 username = session.get("username")

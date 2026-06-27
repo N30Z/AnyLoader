@@ -21,6 +21,12 @@ const HELPER_DETECT_INTERVAL_MS = 30000;
 // server (stored under the user's data directory) for support/debugging.
 const HELPER_LOG_UPLOAD_INTERVAL_MS = 10 * 60 * 1000;
 
+// How often the SPA reconciles the Helper's local watch-progress store
+// against the AnyLoader server's — catches up positions recorded while the
+// server was unreachable (offline playback of Helper-library files) and
+// pushes the server's view down to the Helper so resume works fully offline.
+const HELPER_PROGRESS_SYNC_INTERVAL_MS = 5 * 60 * 1000;
+
 class HelperClient {
   constructor() {
     this.port = Number(localStorage.getItem(HELPER_PORT_KEY)) || null;
@@ -95,6 +101,12 @@ class HelperClient {
     return `${this.baseUrl}/api/v1/library/stream?path=${encodeURIComponent(path)}&token=${encodeURIComponent(this.token)}`;
   }
 
+  /** Local watch-progress store on the Helper's device — lets playback
+   *  position survive even when the AnyLoader server itself is unreachable
+   *  (HELPER_CONCEPT.md). Mirrors the shape of GET/POST /api/watch-progress. */
+  async getProgress()              { return (await this._fetch("/api/v1/progress")).progress; }
+  async setProgress(key, entry)    { return this._fetch("/api/v1/progress", { method: "POST", body: JSON.stringify({ key, ...entry }) }); }
+
   async enqueueDownload(payload) { return this._fetch("/api/v1/downloads", { method: "POST", body: JSON.stringify(payload) }); }
   async listDownloads()          { return this._fetch("/api/v1/downloads"); }
   async cancelDownload(id)       { return this._fetch(`/api/v1/downloads/${encodeURIComponent(id)}/cancel`, { method: "POST" }); }
@@ -166,6 +178,41 @@ async function _detectHelper() {
   return { available: false, port: null, info: null, checkedAt: Date.now() };
 }
 
+/** Merge the Helper's local progress store with the AnyLoader server's: for
+ *  every key present on either side, whichever has the newer `last_watched`
+ *  wins and is pushed to the other side. This is what lets a position saved
+ *  while the AnyLoader server was unreachable (only the Helper, bound to
+ *  127.0.0.1, still was) catch up once both are reachable again — and lets
+ *  progress from *other* devices reach the Helper so offline resume still
+ *  picks up the latest position. Per HELPER_CONCEPT.md, the Helper itself
+ *  never calls the AnyLoader server — this reconciliation runs in the SPA. */
+async function _reconcileHelperProgress(client) {
+  let serverProgress, helperProgress;
+  try {
+    [serverProgress, helperProgress] = await Promise.all([
+      window.api.watchProgress(),
+      client.getProgress(),
+    ]);
+  } catch (_) {
+    return; // server or Helper unreachable right now — try again next tick
+  }
+  serverProgress = serverProgress || {};
+  helperProgress = helperProgress || {};
+
+  const keys = new Set([...Object.keys(serverProgress), ...Object.keys(helperProgress)]);
+  for (const key of keys) {
+    const onServer = serverProgress[key];
+    const onHelper = helperProgress[key];
+    const serverTime = (onServer && onServer.last_watched) || 0;
+    const helperTime = (onHelper && onHelper.last_watched) || 0;
+    if (helperTime > serverTime) {
+      window.api.saveProgress(key, onHelper.current_time, onHelper.duration).catch(() => {});
+    } else if (serverTime > helperTime) {
+      client.setProgress(key, onServer).catch(() => {});
+    }
+  }
+}
+
 /** React hook: { available, paired, libraryPath, info, client, pair, refresh, pickLibraryFolder } */
 function useHelper() {
   const [state, setState] = React.useState({ available: false, paired: false, libraryPath: null, info: null });
@@ -222,6 +269,20 @@ function useHelper() {
     };
     tick();
     const id = setInterval(tick, HELPER_LOG_UPLOAD_INTERVAL_MS);
+    return () => { cancelled = true; clearInterval(id); };
+  }, [state.paired]);
+
+  // Periodically reconcile watch progress between the Helper and the
+  // AnyLoader server (see _reconcileHelperProgress above).
+  React.useEffect(() => {
+    if (!state.paired) return;
+    let cancelled = false;
+    const tick = async () => {
+      try { await _reconcileHelperProgress(helperClient); }
+      catch (err) { if (!cancelled) console.warn("[helper] progress sync:", err.message); }
+    };
+    tick();
+    const id = setInterval(tick, HELPER_PROGRESS_SYNC_INTERVAL_MS);
     return () => { cancelled = true; clearInterval(id); };
   }, [state.paired]);
 

@@ -453,7 +453,7 @@ function V3DownloadModal({ series, onClose = () => {} }) {
     return {};
   });
   const [openSeasons, setOpenSeasons] = React.useState(() => {
-    const open = { 1: true, 2: true };
+    const open = { 1: true };
     if (s.preselect && s.preselect.length) {
       s.preselect.forEach(p => { open[p.season] = true; });
     }
@@ -696,6 +696,16 @@ function V3DownloadModal({ series, onClose = () => {} }) {
     return () => { cancelled = true; };
   }, [helper.paired, url, s.title]);
 
+  // Per-user watch progress — drives the "watched" badge below. `ep.watched`
+  // already covers server-known keys (local_path/url/mirrors); this also
+  // covers Helper-library files, which only the client can resolve.
+  const [progressMap, setProgressMap] = React.useState({});
+  React.useEffect(() => {
+    let cancelled = false;
+    window.api?.watchProgress?.().then(p => { if (!cancelled) setProgressMap(p || {}); }).catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+
   return (
     <div style={{
       position: "absolute", inset: 0, background: "rgba(0,0,0,0.6)",
@@ -861,6 +871,7 @@ function V3DownloadModal({ series, onClose = () => {} }) {
                     const checked = !!sel[key];
                     const epKey = `S${String(season.n).padStart(2,"0")}E${String(ep.n).padStart(2,"0")}`;
                     const helperPath = ep.movie ? helperMatch.moviePath : helperMatch.episodeFiles.get(epKey);
+                    const watched = ep.watched || (helperPath && _isFinishedProgress(progressMap["helper:" + helperPath]));
                     return (
                       <label key={key} style={{
                         display: "flex", alignItems: "center", gap: 14, padding: "8px 32px 8px 56px",
@@ -906,6 +917,11 @@ function V3DownloadModal({ series, onClose = () => {} }) {
                         {(ep.dl || ep.dlByUser || helperPath) && (
                           <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 9.5, color: v3.active, textTransform: "uppercase", letterSpacing: "0.08em" }}>
                             {ep.dlByUser && !ep.dl && !helperPath ? "DOWNLOADED" : "ON DISK"}
+                          </span>
+                        )}
+                        {watched && (
+                          <span title="Already watched" style={{ display: "flex", alignItems: "center", gap: 3, fontFamily: "'Geist Mono', monospace", fontSize: 9.5, color: v3.textMute, textTransform: "uppercase", letterSpacing: "0.08em" }}>
+                            <Icon name="check" size={10} /> WATCHED
                           </span>
                         )}
                         <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10.5, color: v3.textMute }}>

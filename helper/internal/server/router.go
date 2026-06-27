@@ -12,6 +12,7 @@ import (
 
 	"github.com/N30Z/AnyLoader/helper/internal/auth"
 	"github.com/N30Z/AnyLoader/helper/internal/downloads"
+	"github.com/N30Z/AnyLoader/helper/internal/progress"
 )
 
 // APIVersion is the Helper's API version, reported in GET /api/v1/info and
@@ -25,6 +26,7 @@ type Options struct {
 	Pairing       *auth.Manager
 	Downloads     *downloads.Queue
 	Bus           *downloads.EventBus
+	Progress      *progress.Store
 	HelperVersion string
 	Platform      string
 	Capabilities  []string
@@ -43,6 +45,7 @@ type Server struct {
 	pairing       *auth.Manager
 	downloads     *downloads.Queue
 	bus           *downloads.EventBus
+	progress      *progress.Store
 	helperVersion string
 	platform      string
 	capabilities  []string
@@ -60,6 +63,9 @@ func New(opts Options) http.Handler {
 	if opts.Capabilities == nil {
 		opts.Capabilities = []string{"downloads", "library"}
 	}
+	if opts.Progress == nil {
+		opts.Progress = progress.NewInMemory()
+	}
 
 	s := &Server{
 		cfg:           opts.Config,
@@ -67,6 +73,7 @@ func New(opts Options) http.Handler {
 		pairing:       opts.Pairing,
 		downloads:     opts.Downloads,
 		bus:           opts.Bus,
+		progress:      opts.Progress,
 		helperVersion: opts.HelperVersion,
 		platform:      opts.Platform,
 		capabilities:  opts.Capabilities,
@@ -103,6 +110,9 @@ func New(opts Options) http.Handler {
 			r.Post("/downloads/{id}/cancel", s.handleCancelDownload)
 			r.Get("/downloads/ws", s.handleDownloadsWS)
 			r.Get("/log", s.handleLog)
+
+			r.Get("/progress", s.handleGetProgress)
+			r.Post("/progress", s.handleSetProgress)
 		})
 	})
 
