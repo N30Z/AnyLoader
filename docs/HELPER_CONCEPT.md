@@ -445,8 +445,7 @@ OS-spezifische Dateien per Go-Build-Tags (`//go:build windows` / `//go:build dar
   - Windows (amd64/arm64): `ffmpeg.exe` aus dem `BtbN/FFmpeg-Builds`-LGPL-Static-Build des jeweiligen Arch.
   - macOS (darwin-universal): `ffmpeg` + `libs/*.dylib` via Homebrew + `dylibbundler` auf dem (Apple-Silicon-)CI-Runner — arm64-only; auf Intel-Macs fällt `FindFFmpeg` auf `PATH` zurück.
   - Lizenzhinweis: FFmpeg ist LGPL/GPL-lizenziert (je nach Build-Variante); der Helper ruft es als separaten Subprozess auf (keine Verlinkung), Quelltext/Lizenztexte siehe ffmpeg.org.
-
----
+- **Windows Defender / SmartScreen:** Das `AnyLoaderHelper.exe` in den Releases ist aktuell **nicht Authenticode-signiert** — daher "Unbekannter Herausgeber" in SmartScreen und ein erhöhtes Risiko, dass Defenders Verhaltenserkennung die Kombination aus unsigniertem Binary + `HKCU Run`-Key-Persistenz (§1) + selbst-ersetzendem Update (§9) als `Behavior:Win32/DefenseEvasion.A!ml` einstuft. Mittelfristige, kostenlose Lösung für ein Open-Source-Projekt ohne eigenes Zertifikat: [SignPath.io](https://signpath.io/) bietet OSS-Projekten ein kostenloses OV-Zertifikat samt Signier-Workflow, der sich als zusätzlicher Step in `.github/workflows/helper-release.yml` einhängen lässt (Projekt bei SignPath registrieren → Trust-Policy für die Artefakte hinterlegen → CI ruft `signpath` Action mit Org-/Projekt-/Signing-Policy-IDs auf, Secrets liegen beim Maintainer). Eine EV-Zertifizierung (z. B. Azure Trusted Signing, ~$10/Monat) würde SmartScreen-Reputation sofort statt erst nach Download-Volumen herstellen, ist aber nicht kostenlos. Bis eine Signierung eingerichtet ist, sollten Nutzer Fehlalarme über https://www.microsoft.com/en-us/wdsi/filesubmission als False Positive melden — das baut zusätzlich Reputation für den Hash auf.
 
 ## 14. Pairing-/Download-/Update-Sequenzen (ASCII)
 

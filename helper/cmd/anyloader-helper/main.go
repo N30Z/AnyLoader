@@ -146,6 +146,8 @@ func run(background bool, portOverride int, postUpdateCheck bool, logger *slog.L
 	queue := downloads.NewQueue(cfgStore.LibraryPath, bus, logger)
 	queue.Start(ctx, 2)
 
+	go runAutostartHealLoop(ctx, cfgStore, logger)
+
 	// --background has no tray to show the pairing Allow/Deny popup, so
 	// pairing requests are rejected outright rather than blocking for the
 	// full 60s pairing timeout.
@@ -235,6 +237,38 @@ func run(background bool, portOverride int, postUpdateCheck bool, logger *slog.L
 	defer cancel()
 	_ = httpServer.Shutdown(shutdownCtx)
 	return nil
+}
+
+// autostartHealInterval is how often runAutostartHealLoop re-asserts the
+// Run-key entry while autostart is enabled. Windows Defender's behavioral
+// heuristics (Behavior:Win32/DefenseEvasion.A!ml) can flag an unsigned
+// binary that writes a Run key and treat the entry itself as malware
+// persistence, silently deleting it as "remediation" — re-writing it
+// periodically recovers from that without requiring the user to notice and
+// re-toggle the tray checkbox.
+const autostartHealInterval = 30 * time.Minute
+
+// runAutostartHealLoop re-applies platform.SetAutostart(true) on an interval
+// for as long as the user's autostart preference remains enabled, healing a
+// Run-key entry that an AV product removed after the initial write at
+// startup (see autostartHealInterval).
+func runAutostartHealLoop(ctx context.Context, cfgStore *server.ConfigStore, logger *slog.Logger) {
+	ticker := time.NewTicker(autostartHealInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if !cfgStore.AutostartEnabled() {
+				continue
+			}
+			if err := platform.SetAutostart(true); err != nil {
+				logger.Warn("re-assert autostart", "error", err)
+			}
+		}
+	}
 }
 
 // listen binds 127.0.0.1:<preferred>, falling back to the next
