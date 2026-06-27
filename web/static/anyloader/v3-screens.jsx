@@ -453,7 +453,7 @@ function V3DownloadModal({ series, onClose = () => {} }) {
     return {};
   });
   const [openSeasons, setOpenSeasons] = React.useState(() => {
-    const open = { 1: true, 2: true };
+    const open = { 1: true };
     if (s.preselect && s.preselect.length) {
       s.preselect.forEach(p => { open[p.season] = true; });
     }
