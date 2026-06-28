@@ -85,15 +85,20 @@ function isSmartphone() {
   // "Auto-redirect mobile" preference (Preferences → General) lets a user
   // opt out of the forced mobile layout entirely.
   if (window.PREFS?.general?.autoRedirectMobile === false) return false;
-  // Primary check: touch device with narrow viewport (covers all major mobile browsers)
-  if (window.matchMedia("(pointer: coarse) and (max-width: 767px)").matches
-      && !/iPad/i.test(navigator.userAgent)) {
+  // Use the smaller of the two viewport dimensions rather than just the
+  // width — width and height swap on device rotation, so checking width
+  // alone flips the mobile/desktop layout (and unmounts the video player)
+  // when a phone is rotated to landscape for fullscreen playback.
+  const isTablet = /iPad/i.test(navigator.userAgent);
+  const minDim = Math.min(window.innerWidth, window.innerHeight);
+  // Primary check: touch device with a narrow screen (covers all major mobile browsers)
+  if (window.matchMedia("(pointer: coarse)").matches && minDim <= 767 && !isTablet) {
     return true;
   }
-  // Fallback: explicit mobile UA on any narrow viewport (no "Mobile" — too broad, matches desktop Chromium)
-  return window.innerWidth <= 767
+  // Fallback: explicit mobile UA on any narrow screen (no "Mobile" — too broad, matches desktop Chromium)
+  return minDim <= 767
     && /Android|iPhone|iPod/i.test(navigator.userAgent)
-    && !/iPad/i.test(navigator.userAgent);
+    && !isTablet;
 }
 
 // Hydrate server-side preferences onto the shared PREFS object so the

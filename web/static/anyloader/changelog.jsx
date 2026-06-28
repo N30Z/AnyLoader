@@ -2,8 +2,14 @@
 // (desktop: v3-screens-2.jsx, mobile: v3-mobile-screens.jsx).
 const CHANGELOG = [
   {
-    version: "1.13.0",
+    version: "1.13.1",
     label: "current",
+    entries: [
+      "Fixed the in-app video player and movie/series modal closing when rotating a phone to landscape for fullscreen playback — mobile detection now uses the screen's smaller dimension instead of the viewport width, which used to flip past the breakpoint on rotation",
+    ],
+  },
+  {
+    version: "1.13.0",
     entries: [
       "Episode lists in the download modal now show a \"watched\" indicator per episode, scoped to your own account",
       "Watch progress now syncs with the AnyLoader Helper for fully offline playback: positions recorded while the server is unreachable are reconciled back once it's reachable again, and the offline page itself shows \"Watched\"/\"Resume\" badges",
