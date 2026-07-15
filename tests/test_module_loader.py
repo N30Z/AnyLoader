@@ -35,6 +35,18 @@ def extract(url):
     return "https://direct.example.com/video.mp4"
 '''
 
+_FAKE_SITE_WITH_MIRRORS = '''
+NAME = "mirroredsite.test"
+BASE_URL = "https://mirroredsite.test"
+MIRROR_DOMAINS = ["mirroredsite-alt.test", "192.0.2.1"]
+
+def search(query):
+    return []
+
+def get_links(url):
+    return []
+'''
+
 
 class ModuleLoaderTests(unittest.TestCase):
     def setUp(self):
@@ -94,6 +106,27 @@ class ModuleLoaderTests(unittest.TestCase):
                 module = module_loader.get_site_module_for_url("https://fakesite.test/show/123")
                 self.assertIsNotNone(module)
                 self.assertEqual(module.NAME, "fakesite.test")
+                self.assertIsNone(module_loader.get_site_module_for_url("https://unrelated.test/x"))
+
+    def test_get_site_module_for_url_matches_mirror_domains(self):
+        with tempfile.TemporaryDirectory() as sites_dir, tempfile.TemporaryDirectory() as extractors_dir:
+            self._write(Path(sites_dir), "mirroredsite.py", _FAKE_SITE_WITH_MIRRORS)
+            with patch.object(module_loader, "_SITES_DIR", Path(sites_dir)), \
+                 patch.object(module_loader, "_EXTRACTORS_DIR", Path(extractors_dir)):
+                module_loader.reload_modules()
+                # primary BASE_URL still matches
+                primary = module_loader.get_site_module_for_url("https://mirroredsite.test/x")
+                self.assertIsNotNone(primary)
+                self.assertEqual(primary.NAME, "mirroredsite.test")
+                # a domain-name mirror matches
+                mirror = module_loader.get_site_module_for_url("https://mirroredsite-alt.test/x")
+                self.assertIsNotNone(mirror)
+                self.assertEqual(mirror.NAME, "mirroredsite.test")
+                # a bare-IP mirror matches
+                ip_mirror = module_loader.get_site_module_for_url("http://192.0.2.1/x")
+                self.assertIsNotNone(ip_mirror)
+                self.assertEqual(ip_mirror.NAME, "mirroredsite.test")
+                # an unrelated domain still doesn't match
                 self.assertIsNone(module_loader.get_site_module_for_url("https://unrelated.test/x"))
 
     def test_extractor_lookup_strips_www_and_keys_each_domain(self):

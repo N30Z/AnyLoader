@@ -107,24 +107,24 @@ def _shutdown() -> None:
     _camoufox_ctx = None
 
 
-def _session_cookies(session) -> list[dict]:
+def _session_cookies(session, domain: str = TARGET_DOMAIN) -> list[dict]:
     if session is None:
         return []
     try:
         return [
-            {"name": name, "value": str(value), "domain": "s.to", "path": "/"}
+            {"name": name, "value": str(value), "domain": domain, "path": "/"}
             for name, value in session.cookies.items()
         ]
     except Exception:
         return []
 
 
-def _sync_browser_cookies(ctx, session) -> None:
+def _sync_browser_cookies(ctx, session, origin: str = BASE_URL) -> None:
     """Copy DDoS-Guard cookies from the browser context back into the curl_cffi session."""
     if session is None:
         return
     try:
-        for cookie in ctx.cookies(BASE_URL):
+        for cookie in ctx.cookies(origin):
             name = cookie.get("name", "")
             if name.startswith("__ddg") or name in ("PHPSESSID", "laravel_session"):
                 session.cookies.set(name, cookie["value"])
@@ -140,7 +140,10 @@ def _extract_t_param(play_url: str) -> str:
     return tokens[0] if tokens else ""
 
 
-_BLOCKED_HOSTS = {"s.to", "www.s.to", "cloudflare.com", "challenges.cloudflare.com"}
+# s.to has known mirror domains (serienstream.to/.cx, a bare IP) that a play_url
+# may live on — third-party hosts that always indicate a blocked/challenge
+# redirect regardless of which mirror is active.
+_BLOCKED_THIRD_PARTY_HOSTS = {"cloudflare.com", "challenges.cloudflare.com"}
 
 def _try_http_resolve(play_url: str, session) -> str | None:
     """
@@ -152,11 +155,16 @@ def _try_http_resolve(play_url: str, session) -> str | None:
     if session is None:
         return None
     full = play_url if play_url.startswith("http") else BASE_URL + play_url
+    own_host = urlparse(full).hostname or ""
     try:
         resp = session.get(full, timeout=10, allow_redirects=True)
         final = resp.url
         host = urlparse(final).hostname or ""
-        if host in _BLOCKED_HOSTS or host.endswith(".s.to"):
+        if (
+            host == own_host
+            or (own_host and host.endswith(f".{own_host}"))
+            or host in _BLOCKED_THIRD_PARTY_HOSTS
+        ):
             logger.debug("[sto_resolve] HTTP fast-path blocked (landed on %s)", host)
             return None
         # Sanity-check: challenge pages are HTML; a real hoster embed is also HTML,
@@ -204,23 +212,34 @@ def resolve_link(play_url: str, session=None, episode_url: str | None = None) ->
     if fast:
         return fast
 
+    # play_url may be on s.to or one of its mirrors — derive the origin to use
+    # for the browser flow (homepage visit, cookie domain) from it directly,
+    # rather than assuming the primary s.to domain.
+    full_play_url = play_url if play_url.startswith("http") else BASE_URL + play_url
+    parsed_play = urlparse(full_play_url)
+    play_origin = f"{parsed_play.scheme}://{parsed_play.netloc}"
+
     # Fast path blocked — submit to dedicated browser thread.
     # Concurrent callers queue here; when their turn arrives they retry the
     # fast path first (a previous resolve may have already synced cookies).
     logger.debug("[sto_resolve] Fast path blocked — queuing for browser resolve")
     future = _browser_executor.submit(
-        _browser_resolve, play_url, session, episode_url or BASE_URL
+        _browser_resolve, play_url, session, episode_url or play_origin, play_origin
     )
     return future.result()
 
 
-def _browser_resolve(play_url: str, session, load_url: str) -> str:
+def _browser_resolve(play_url: str, session, load_url: str, play_origin: str = BASE_URL) -> str:
     """
     Runs in the dedicated browser thread (single-thread executor).
 
     Called after the HTTP fast path fails.  May run immediately or after
     waiting while a previous browser resolve was in progress.  Always retries
     the fast path first before launching the full browser session.
+
+    play_origin is the scheme+netloc play_url actually lives on (s.to or one
+    of its mirrors) — DDoS-Guard/Turnstile cookies are issued per-domain, so
+    the homepage visit and cookie injection/sync must target that same origin.
     """
     # Retry fast path — the browser resolve that ran just before us may have
     # synced valid DDoS-Guard cookies into the shared session already.
@@ -230,7 +249,8 @@ def _browser_resolve(play_url: str, session, load_url: str) -> str:
         return fast
 
     t_param = _extract_t_param(play_url)
-    cookies = _session_cookies(session)
+    play_host = urlparse(play_origin).hostname or TARGET_DOMAIN
+    cookies = _session_cookies(session, domain=play_host)
 
     _ensure_browser()
     ctx = _browser.new_context(viewport={"width": 1280, "height": 720})
@@ -248,7 +268,7 @@ def _browser_resolve(play_url: str, session, load_url: str) -> str:
             return
         url = frame.url
         if (
-            TARGET_DOMAIN not in url
+            play_host not in url
             and "cloudflare.com" not in url
             and url.startswith("http")
             and hoster_url is None
@@ -262,13 +282,13 @@ def _browser_resolve(play_url: str, session, load_url: str) -> str:
         # Visit homepage to satisfy DDoS-Guard JS challenge
         logger.debug("[sto_resolve] Visiting homepage ...")
         try:
-            page.goto(BASE_URL, wait_until="domcontentloaded", timeout=30_000)
+            page.goto(play_origin, wait_until="domcontentloaded", timeout=30_000)
         except Exception:
             pass
 
         # Sync cookies earned from DDoS-Guard challenge back to curl_cffi session
         # so future calls can use the HTTP fast path instead of Camoufox.
-        _sync_browser_cookies(ctx, session)
+        _sync_browser_cookies(ctx, session, origin=play_origin)
 
         # Load episode page — player-iframe fires frameBridge → modal or auto-submit
         logger.debug("[sto_resolve] Loading episode page: %s", load_url)

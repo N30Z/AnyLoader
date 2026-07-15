@@ -2,8 +2,14 @@
 // (desktop: v3-screens-2.jsx, mobile: v3-mobile-screens.jsx).
 const CHANGELOG = [
   {
-    version: "1.13.1",
+    version: "1.13.2",
     label: "current",
+    entries: [
+      "s.to now automatically fails over to its mirror domains (serienstream.to, serienstream.cx, and a raw IP) when the primary domain is blocked or unreachable",
+    ],
+  },
+  {
+    version: "1.13.1",
     entries: [
       "Fixed the in-app video player and movie/series modal closing when rotating a phone to landscape for fullscreen playback — mobile detection now uses the screen's smaller dimension instead of the viewport width, which used to flip past the breakpoint on rotation",
     ],

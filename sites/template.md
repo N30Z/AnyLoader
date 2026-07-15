@@ -89,6 +89,21 @@ def get_links(url: str) -> list[dict]:
     ...
 ```
 
+### Optional: mirror domains
+
+If the site has known alternate/mirror domains (common for sites that get
+blocked by ISPs at the DNS level), declare them so URLs fetched from a mirror
+still resolve back to this module and `core.module_loader.get_site_module_for_url`
+doesn't lose track of them:
+
+```python
+MIRROR_DOMAINS = ["mirror-one.example", "mirror-two.example", "203.0.113.5"]
+```
+
+See `sites/s_to.py` for a full example: it probes `BASE_URL` and each mirror
+in order, caches whichever one answered, and re-probes the primary
+periodically so it self-heals once reachable again.
+
 ### Optional interface
 
 These functions are called by the API routes when present. Implement them

@@ -5,12 +5,24 @@ import threading
 import time
 from bs4 import BeautifulSoup
 from curl_cffi import requests as cffi_requests
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 logger = logging.getLogger(__name__)
 
 NAME = "s.to"
 BASE_URL = "https://s.to"
+
+# s.to is periodically blocked by German ISPs at the DNS/domain level; these
+# mirrors serve the same site under different domains (and one bare IP) as a
+# workaround. MIRROR_DOMAINS is read by core.module_loader.get_site_module_for_url
+# so URLs fetched from a mirror still resolve back to this module.
+MIRROR_DOMAINS = ["serienstream.to", "serienstream.cx", "186.2.175.5"]
+_CANDIDATE_BASE_URLS = [
+    BASE_URL,
+    "https://serienstream.to",
+    "https://serienstream.cx",
+    "http://186.2.175.5",
+]
 
 _IMPERSONATE = "chrome124"
 _LANG_MAP = {"1": "de-dub", "2": "en-sub", "3": "de-sub"}
@@ -19,6 +31,66 @@ _LANGKEY_TO_LABEL = {"1": "German Dub", "2": "English Sub", "3": "German Sub"}
 _EP_LANG_CACHE: dict = {}   # episode_url -> (langs: list[str], ts: float)
 _EP_LANG_LOCK = threading.Lock()
 _EP_LANG_TTL = 1800  # 30 min
+
+# Which candidate domain last answered successfully — re-probed every
+# _BASE_TTL seconds so the module keeps retrying the primary domain first and
+# self-heals once s.to is reachable again, instead of sticking to a mirror
+# forever.
+_active_base = {"url": BASE_URL, "ts": 0.0}
+_BASE_LOCK = threading.Lock()
+_BASE_TTL = 600  # 10 min
+
+
+def _strip_www(host: str) -> str:
+    return host[4:] if host.startswith("www.") else host
+
+
+def is_sto_redirect(url: str) -> bool:
+    """True if url is an s.to-style /r?t=... redirect stub, on s.to or a mirror."""
+    if not url or "?t=" not in url:
+        return False
+    parsed = urlparse(url)
+    if parsed.path != "/r":
+        return False
+    host = _strip_www((parsed.hostname or "").lower())
+    return host == "s.to" or host in MIRROR_DOMAINS
+
+
+def _swap_netloc(url: str, new_base: str) -> str:
+    """Rebuild url with new_base's scheme+netloc, keeping path/query/fragment."""
+    parsed = urlparse(url)
+    new_parsed = urlparse(new_base)
+    return parsed._replace(scheme=new_parsed.scheme, netloc=new_parsed.netloc).geturl()
+
+
+def _probe_candidates() -> str:
+    """Return the first candidate base URL that answers without a connection error."""
+    for candidate in _CANDIDATE_BASE_URLS:
+        try:
+            _session.get(candidate, timeout=8)
+            return candidate
+        except Exception:
+            continue
+    return BASE_URL
+
+
+def _current_base() -> str:
+    """Return the currently-active base URL, re-probing candidates if stale."""
+    now = time.time()
+    with _BASE_LOCK:
+        if (now - _active_base["ts"]) < _BASE_TTL:
+            return _active_base["url"]
+    base = _probe_candidates()
+    with _BASE_LOCK:
+        _active_base["url"] = base
+        _active_base["ts"] = now
+    return base
+
+
+def _page_base(resp) -> str:
+    """Return the scheme+netloc a response actually landed on (post-redirect/failover)."""
+    parsed = urlparse(resp.url)
+    return f"{parsed.scheme}://{parsed.netloc}"
 
 
 def _fetch_ep_langs(ep_url: str) -> list[str]:
@@ -31,11 +103,26 @@ def _fetch_ep_langs(ep_url: str) -> list[str]:
     try:
         # Use a fresh session per probe to avoid shared-state concurrency issues
         sess = cffi_requests.Session(impersonate=_IMPERSONATE)
+        origin = f"{urlparse(ep_url).scheme}://{urlparse(ep_url).netloc}"
         sess.headers.update({
             "accept-language": "de-DE,de;q=0.9,en;q=0.8",
-            "referer": BASE_URL,
+            "referer": origin,
         })
-        resp = sess.get(ep_url, timeout=10)
+        try:
+            resp = sess.get(ep_url, timeout=10)
+        except Exception:
+            resp = None
+            for candidate in _CANDIDATE_BASE_URLS:
+                retry_url = _swap_netloc(ep_url, candidate)
+                if retry_url == ep_url:
+                    continue
+                try:
+                    resp = sess.get(retry_url, timeout=10)
+                    break
+                except Exception:
+                    continue
+            if resp is None:
+                raise
         resp.raise_for_status()
         soup = BeautifulSoup(resp.text, "html.parser")
         seen: set = set()
@@ -65,14 +152,36 @@ _session.headers.update({
 
 
 def _get(url: str, **kwargs):
-    return _session.get(url, timeout=15, **kwargs)
+    """Fetch url, resolving a root-relative path against the active mirror and
+    retrying other mirrors on a connection-level failure."""
+    if url.startswith("/"):
+        url = _current_base() + url
+    try:
+        return _session.get(url, timeout=15, **kwargs)
+    except Exception as first_exc:
+        last_exc = first_exc
+        for candidate in _CANDIDATE_BASE_URLS:
+            retry_url = _swap_netloc(url, candidate)
+            if retry_url == url:
+                continue
+            try:
+                resp = _session.get(retry_url, timeout=15, **kwargs)
+            except Exception as exc:
+                last_exc = exc
+                continue
+            with _BASE_LOCK:
+                _active_base["url"] = candidate
+                _active_base["ts"] = time.time()
+            return resp
+        raise last_exc
 
 
 
 def search(query: str) -> list[dict]:
     try:
-        resp = _get(f"{BASE_URL}/suche?term={quote(query)}")
+        resp = _get(f"/suche?term={quote(query)}")
         resp.raise_for_status()
+        base = _page_base(resp)
         soup = BeautifulSoup(resp.text, "html.parser")
 
         container = soup.select_one("div.search-results-list > div > div.row.g-3")
@@ -104,7 +213,7 @@ def search(query: str) -> list[dict]:
             if img:
                 src = img.get("data-src") or img.get("src") or ""
                 if src and not src.startswith("data:"):
-                    cover = src if src.startswith("http") else BASE_URL + src
+                    cover = src if src.startswith("http") else base + src
 
             year = None
             if col:
@@ -114,7 +223,7 @@ def search(query: str) -> list[dict]:
 
             results.append({
                 "title": name,
-                "url": f"{BASE_URL}/serie/{slug}",
+                "url": f"{base}/serie/{slug}",
                 "type": "series",
                 "site": NAME,
                 "cover": cover or None,
@@ -132,8 +241,10 @@ def get_links(url: str) -> list[dict]:
     # before passing the URL to an extractor (see core/routes.py's
     # _resolve_direct_url and core/download_manager.py for the special-casing).
     try:
-        resp = _get(url, headers={"Referer": BASE_URL})
+        origin = f"{urlparse(url).scheme}://{urlparse(url).netloc}"
+        resp = _get(url, headers={"Referer": origin})
         resp.raise_for_status()
+        base = _page_base(resp)
         soup = BeautifulSoup(resp.text, "html.parser")
 
         links = []
@@ -151,7 +262,7 @@ def get_links(url: str) -> list[dict]:
             if not hoster:
                 continue
 
-            fallback = raw_play if raw_play.startswith("http") else BASE_URL + raw_play
+            fallback = raw_play if raw_play.startswith("http") else base + raw_play
 
             if fallback in seen:
                 continue
@@ -204,6 +315,7 @@ def get_episodes(series_url: str) -> dict:
         try:
             s_resp = _get(season_url, headers={"Referer": series_url})
             s_resp.raise_for_status()
+            season_base = _page_base(s_resp)
             s_soup = BeautifulSoup(s_resp.text, "html.parser")
         except Exception:
             continue
@@ -222,7 +334,7 @@ def get_episodes(series_url: str) -> dict:
             ep_num = int(m.group(1))
             if ep_num in ep_links:
                 continue
-            ep_links[ep_num] = href if href.startswith("http") else BASE_URL + href
+            ep_links[ep_num] = href if href.startswith("http") else season_base + href
 
         de_tags = s_soup.select("strong.episode-title-ger")
         en_tags = s_soup.select("span.episode-title-eng")
@@ -285,12 +397,13 @@ def get_episodes(series_url: str) -> dict:
 
 def get_popular() -> dict:
     """Fetch trending and new series from the s.to homepage."""
-    resp = _get(BASE_URL)
+    resp = _get("/")
     resp.raise_for_status()
+    base = _page_base(resp)
     soup = BeautifulSoup(resp.text, "html.parser")
 
     def _abs(href: str) -> str:
-        return BASE_URL + href if href.startswith("/") else href
+        return base + href if href.startswith("/") else href
 
     popular: list[dict] = []
     for card in soup.select("article.trend-card"):
