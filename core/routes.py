@@ -64,7 +64,7 @@ except Exception as e:
 
 # ── constants ─────────────────────────────────────────────────────────────────
 
-VERSION = "1.13.1"
+VERSION = "1.13.2"
 
 # Cache-busting token for static assets (?v=...). Computed once at import so the
 # browser can cache the ~330 KB of JSX between page loads within a server run;
@@ -808,13 +808,12 @@ def _resolve_direct_url(links: list[dict], episode_url: str) -> str | None:
         hoster_url = link.get("url", "")
         if not hoster_url:
             continue
-        if "s.to/r" in hoster_url and "?t=" in hoster_url:
+        if _site_sto.is_sto_redirect(hoster_url):
             try:
                 from sites.sto_resolve import resolve_link as _sto_resolve
-                from sites import s_to as _s_to_mod
                 hoster_url = _sto_resolve(
                     hoster_url,
-                    session=_s_to_mod._session,
+                    session=_site_sto._session,
                     episode_url=link.get("_episode_url") or episode_url,
                 )
             except Exception as exc:
@@ -2366,13 +2365,12 @@ def register_routes(app) -> None:
             hoster_url = link.get("url", "")
             if not hoster_url:
                 continue
-            if "s.to/r" in hoster_url and "?t=" in hoster_url:
+            if _site_sto.is_sto_redirect(hoster_url):
                 try:
                     from sites.sto_resolve import resolve_link as _sto_resolve
-                    from sites import s_to as _s_to_mod
                     hoster_url = _sto_resolve(
                         hoster_url,
-                        session=_s_to_mod._session,
+                        session=_site_sto._session,
                         episode_url=link.get("_episode_url") or episode_url,
                     )
                 except Exception as exc:

@@ -35,10 +35,13 @@ def get_site_module(name: str):
 
 
 def get_site_module_for_url(url: str):
-    """Look up the site module whose BASE_URL domain matches the given URL."""
-    netloc = _netloc(url)
+    """Look up the site module whose BASE_URL (or MIRROR_DOMAINS) matches the given URL."""
+    netloc = _strip_www(_netloc(url))
     for module in _load_sites().values():
-        if _netloc(getattr(module, "BASE_URL", "")) == netloc:
+        if netloc == _strip_www(_netloc(getattr(module, "BASE_URL", ""))):
+            return module
+        mirrors = getattr(module, "MIRROR_DOMAINS", [])
+        if any(netloc == _strip_www(m.lower()) for m in mirrors):
             return module
     return None
 

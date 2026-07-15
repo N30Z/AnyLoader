@@ -83,6 +83,27 @@ class TestTryHttpResolve(unittest.TestCase):
         result = _try_http_resolve(PLAY_URL, session)
         self.assertIsNone(result)
 
+    def test_rejects_landing_back_on_mirror_domain(self):
+        # The block check must be relative to play_url's own host, not a
+        # hardcoded "s.to" — otherwise a mirror-domain play_url would never
+        # be recognized as "still on the source site".
+        mirror_play_url = "https://serienstream.to/r?t=eyJpdiI6IkZBS0VUT0tFTiJ9"
+        session = _mock_session()
+        session.get.return_value = _mock_response(
+            "https://serienstream.to/r?t=FAKE", content_type="text/html", text="something"
+        )
+        result = _try_http_resolve(mirror_play_url, session)
+        self.assertIsNone(result)
+
+    def test_accepts_hoster_redirect_from_mirror_domain(self):
+        mirror_play_url = "https://serienstream.to/r?t=eyJpdiI6IkZBS0VUT0tFTiJ9"
+        session = _mock_session()
+        session.get.return_value = _mock_response(
+            HOSTER_URL, content_type="text/html", text="<html>VOE player</html>"
+        )
+        result = _try_http_resolve(mirror_play_url, session)
+        self.assertEqual(result, HOSTER_URL)
+
     def test_rejects_ddosguard_challenge_page(self):
         session = _mock_session()
         # Server redirected us off s.to but the body is a DDoS-Guard challenge
@@ -187,6 +208,12 @@ class TestSessionCookies(unittest.TestCase):
             self.assertEqual(c["domain"], "s.to")
             self.assertEqual(c["path"], "/")
 
+    def test_domain_param_overrides_default(self):
+        session = MagicMock()
+        session.cookies.items.return_value = [("__ddg2_", "tok")]
+        result = _session_cookies(session, domain="serienstream.to")
+        self.assertEqual(result[0]["domain"], "serienstream.to")
+
 
 # ---------------------------------------------------------------------------
 # resolve_link — fast-path short-circuits Camoufox
@@ -206,6 +233,24 @@ class TestResolveLinkFastPath(unittest.TestCase):
     def test_raises_on_missing_t_param(self):
         with self.assertRaises(ValueError):
             resolve_link("https://s.to/r?foo=bar")
+
+    @patch("sites.sto_resolve._try_http_resolve", return_value=None)
+    def test_queues_browser_resolve_with_mirror_play_origin(self, mock_fast):
+        # When the fast path is blocked, resolve_link must derive play_origin
+        # from play_url's own host — not assume the primary s.to domain —
+        # so cookie injection/homepage-visit target the right mirror.
+        mirror_play_url = "https://serienstream.to/r?t=eyJpdiI6IkZBS0VUT0tFTiJ9"
+        with patch.object(sto_resolve, "_browser_executor") as mock_executor:
+            mock_future = MagicMock()
+            mock_future.result.return_value = HOSTER_URL
+            mock_executor.submit.return_value = mock_future
+            result = resolve_link(mirror_play_url, session=_mock_session())
+        self.assertEqual(result, HOSTER_URL)
+        args, _ = mock_executor.submit.call_args
+        # args: (_browser_resolve, play_url, session, load_url, play_origin)
+        self.assertEqual(args[0], sto_resolve._browser_resolve)
+        self.assertEqual(args[1], mirror_play_url)
+        self.assertEqual(args[4], "https://serienstream.to")
 
 
 if __name__ == "__main__":

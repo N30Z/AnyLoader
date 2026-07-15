@@ -537,9 +537,9 @@ def _extract_one(
 
     # Resolve s.to /r?t=... redirect tokens (Camoufox-based, may be slow).
     resolved_url = hoster_url
-    if "s.to/r" in hoster_url and "?t=" in hoster_url:
+    from sites import s_to as _s_to_module
+    if _s_to_module.is_sto_redirect(hoster_url):
         from sites.sto_resolve import resolve_link as _sto_resolve
-        from sites import s_to as _s_to_module
         episode_url = link.get("_episode_url") or base_url
         _set(download_id, status="resolving")
         try:
