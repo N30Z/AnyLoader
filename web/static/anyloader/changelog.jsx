@@ -2,8 +2,14 @@
 // (desktop: v3-screens-2.jsx, mobile: v3-mobile-screens.jsx).
 const CHANGELOG = [
   {
-    version: "1.13.2",
+    version: "1.13.3",
     label: "current",
+    entries: [
+      "Fixed the Push notifications toggle in Preferences silently doing nothing (with no explanation) when notifications are blocked, unsupported, or the app isn't served over HTTPS — it now shows the reason underneath the switch, on both desktop and mobile",
+    ],
+  },
+  {
+    version: "1.13.2",
     entries: [
       "s.to now automatically fails over to its mirror domains (serienstream.to, serienstream.cx, and a raw IP) when the primary domain is blocked or unreachable",
     ],

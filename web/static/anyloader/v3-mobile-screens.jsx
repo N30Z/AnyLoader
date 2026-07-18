@@ -409,6 +409,8 @@ function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
 
   // "checking" | "unsupported" | "denied" | "off" | "on"
   const [pushState, setPushState] = React.useState("checking");
+  const [pushBusy, setPushBusy] = React.useState(false);
+  const [pushError, setPushError] = React.useState(null);
 
   React.useEffect(() => {
     window.api?.info?.().then(d => { if (d?.version) setAppVersion(d.version); }).catch(() => {});
@@ -416,6 +418,7 @@ function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
 
   React.useEffect(() => {
     (async () => {
+      if (!window.isSecureContext) { setPushState("unsupported"); setPushError("Requires HTTPS — ask your admin to enable it (see Settings → HTTPS)."); return; }
       if (!("serviceWorker" in navigator) || !("PushManager" in window)) { setPushState("unsupported"); return; }
       if (Notification.permission === "denied") { setPushState("denied"); return; }
       try {
@@ -429,7 +432,9 @@ function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
   }, []);
 
   const togglePush = async (wantOn) => {
-    if (pushState === "unsupported" || pushState === "denied" || pushState === "checking") return;
+    if (pushBusy || pushState === "unsupported" || pushState === "denied" || pushState === "checking") return;
+    setPushBusy(true);
+    setPushError(null);
     try {
       const reg = await navigator.serviceWorker.ready;
       if (!wantOn) {
@@ -452,8 +457,19 @@ function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
       }
     } catch (err) {
       console.warn("[mobile-prefs] push toggle:", err.message);
+      setPushError(err.message || "Failed to enable push notifications.");
+    } finally {
+      setPushBusy(false);
     }
   };
+
+  const pushCaption = pushState === "unsupported"
+    ? (pushError || "Not supported in this browser.")
+    : pushState === "denied"
+    ? "Notifications are blocked — allow them in your browser/OS settings to enable."
+    : pushError
+    ? pushError
+    : null;
 
   React.useEffect(() => {
     if (!liveProviders) return;
@@ -585,6 +601,14 @@ function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
           }} />
           <MobilePrefRowToggle label="Push notifications" on={pushState === "on"}
             onChange={togglePush} />
+          {pushCaption && (
+            <div style={{
+              padding: "0 14px 13px", fontFamily: "Geist, sans-serif", fontSize: 11.5,
+              color: v3.textMute, lineHeight: 1.4,
+            }}>
+              {pushCaption}
+            </div>
+          )}
         </MobilePrefGroup>
 
         <MobilePrefGroup label={liveProviders ? `Providers · ${providers.length} loaded` : "Providers"}>
