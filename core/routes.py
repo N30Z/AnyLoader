@@ -3255,31 +3255,6 @@ def register_routes(app) -> None:
         reload_modules()
         return jsonify({"success": True})
 
-    @app.route("/api/admin/test-notification", methods=["POST"])
-    @admin_required
-    def api_admin_test_notification():
-        """Send a custom notification to the admin's own notification center
-        and broadcast it as a push notification, so the pipeline can be
-        verified end-to-end from the Admin panel."""
-        body = request.get_json(force=True, silent=True) or {}
-        title = (body.get("title") or "Test Notification").strip()[:200] or "Test Notification"
-        message = (body.get("body") or "This is a test notification from the AnyLoader admin panel.").strip()[:500]
-
-        username = session.get("username") if server_mode else None
-        notif = _add_notification({"type": "test", "title": title, "body": message}, username=username)
-
-        push_result = {"sent": 0, "total": 0}
-        if _push:
-            try:
-                push_result["total"] = len(_push.load_subscriptions())
-                push_result["sent"] = _push.send_push_to_all({
-                    "title": title, "body": message, "tag": "admin-test", "url": "/",
-                })
-            except Exception:
-                logger.exception("Test push notification failed")
-
-        return jsonify({"success": True, "notification": notif, "push": push_result})
-
     @app.route("/api/debug/links", methods=["POST"])
     @login_required
     def api_debug_links():
@@ -3333,12 +3308,14 @@ def register_routes(app) -> None:
             return jsonify({"success": False, "error": str(exc)}), 500
 
     @app.route("/api/push/subscribe", methods=["POST"])
+    @login_required
     def api_push_subscribe():
         if not _push:
             return jsonify({"success": False, "error": "Push not available"}), 503
         sub = request.get_json(force=True, silent=True) or {}
         if not sub.get("endpoint") or not sub.get("keys"):
             return jsonify({"success": False, "error": "Invalid subscription object"}), 400
+        sub["username"] = session.get("username") if server_mode else None
         try:
             _push.add_subscription(sub)
             return jsonify({"success": True})
@@ -3347,6 +3324,7 @@ def register_routes(app) -> None:
             return jsonify({"success": False, "error": str(exc)}), 500
 
     @app.route("/api/push/unsubscribe", methods=["POST"])
+    @login_required
     def api_push_unsubscribe():
         if not _push:
             return jsonify({"success": False, "error": "Push not available"}), 503
@@ -3355,6 +3333,35 @@ def register_routes(app) -> None:
         if endpoint:
             _push.remove_subscription(endpoint)
         return jsonify({"success": True})
+
+    @app.route("/api/notifications/test", methods=["POST"])
+    @login_required
+    def api_test_notification():
+        """Send a one-off notification to the caller's own notification center
+        and their own push-subscribed device(s) — lets any user verify both
+        delivery paths themselves without waiting for a real event."""
+        if not _push:
+            return jsonify({"success": False, "error": "Push not available"}), 503
+        body = request.get_json(force=True, silent=True) or {}
+        title = (body.get("title") or "Test Notification").strip()[:200] or "Test Notification"
+        message = (body.get("body") or "This is a test notification from AnyLoader.").strip()[:500]
+
+        username = session.get("username") if server_mode else None
+        notif = _add_notification({"type": "test", "title": title, "body": message}, username=username)
+
+        push_result = {"sent": 0, "total": 0}
+        try:
+            subs = _push.load_subscriptions()
+            if username is not None:
+                subs = [s for s in subs if s.get("username") == username]
+            push_result["total"] = len(subs)
+            push_result["sent"] = _push.send_push_to_user(username, {
+                "title": title, "body": message, "tag": "test-notification", "url": "/",
+            })
+        except Exception:
+            logger.exception("Test push notification failed")
+
+        return jsonify({"success": True, "notification": notif, "push": push_result})
 
     # ── API: subscriptions ────────────────────────────────────────────────────
 

@@ -121,6 +121,7 @@ const api = {
   async setNotificationRead(id, read) { return _fetch("PUT", `/api/notifications/${id}`, { read }); },
   async markAllNotificationsRead()    { return _fetch("POST", "/api/notifications/read-all"); },
   async deleteNotification(id)        { return _fetch("DELETE", `/api/notifications/${id}`); },
+  async sendTestNotification(title, body) { return _fetch("POST", "/api/notifications/test", { title, body }); },
 
   /* ── Favourites ─────────────────────────────────────────────────── */
   async getFavourites()           { return (await _fetch("GET",  "/api/favourites")).picks; },
@@ -128,7 +129,6 @@ const api = {
 
   /* ── Admin ──────────────────────────────────────────────────────── */
   async reloadModules()           { return _fetch("POST", "/api/admin/reload"); },
-  async sendTestNotification(title, body) { return _fetch("POST", "/api/admin/test-notification", { title, body }); },
 
   /* ── Server mode auth ───────────────────────────────────────────── */
   async authStatus()              { return _fetch("GET", "/api/auth/status"); },

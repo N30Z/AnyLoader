@@ -172,6 +172,8 @@ function NotificationRow({ n, onOpen, onToggleRead, onDelete }) {
 
 function V3NotificationModal({ mobile = false, onClose = () => {}, onOpenSeries = () => {} }) {
   const [items, setItems] = React.useState(() => window.notificationsStore?.getAll() || []);
+  const [testBusy, setTestBusy] = React.useState(false);
+  const [testMsg, setTestMsg]   = React.useState(null);
 
   React.useEffect(() => {
     const handler = () => setItems(window.notificationsStore?.getAll() || []);
@@ -187,6 +189,24 @@ function V3NotificationModal({ mobile = false, onClose = () => {}, onOpenSeries 
     if (n.series_url || n.sub_id) {
       onOpenSeries(_notifToItem(n));
       onClose();
+    }
+  };
+
+  const sendTest = async () => {
+    setTestBusy(true);
+    setTestMsg(null);
+    try {
+      const res = await window.api.sendTestNotification("Test Notification", "This is a test notification just for you.");
+      const push = res?.push || { sent: 0, total: 0 };
+      setTestMsg(push.total > 0
+        ? `Sent — push delivered to ${push.sent}/${push.total} of your device(s)`
+        : "Sent — no push subscription found; enable push in Preferences → Subscriptions to test that path too");
+      window.notificationsStore?.refresh();
+    } catch (err) {
+      setTestMsg(err.message || "Failed to send test notification");
+    } finally {
+      setTestBusy(false);
+      setTimeout(() => setTestMsg(null), 6000);
     }
   };
 
@@ -212,6 +232,19 @@ function V3NotificationModal({ mobile = false, onClose = () => {}, onOpenSeries 
           </div>
         </div>
         <button
+          onClick={sendTest}
+          disabled={testBusy}
+          title="Send yourself a test notification (in-app + push)"
+          style={{
+            background: "transparent", border: `1px solid ${v3.borderSoft}`,
+            color: v3.textDim, width: 32, height: 32, borderRadius: 6, flexShrink: 0,
+            cursor: testBusy ? "default" : "pointer", opacity: testBusy ? 0.5 : 1,
+            display: "flex", alignItems: "center", justifyContent: "center",
+          }}
+        >
+          <Icon name="bell" size={13} />
+        </button>
+        <button
           onClick={() => window.notificationsStore?.markAllRead()}
           disabled={unread === 0}
           style={{
@@ -230,6 +263,15 @@ function V3NotificationModal({ mobile = false, onClose = () => {}, onOpenSeries 
           </button>
         )}
       </div>
+
+      {testMsg && (
+        <div style={{
+          padding: mobile ? "10px 20px" : "10px 24px", borderBottom: `1px solid ${v3.borderSoft}`,
+          fontFamily: "Geist, sans-serif", fontSize: 11.5, color: v3.textMute, flexShrink: 0,
+        }}>
+          {testMsg}
+        </div>
+      )}
 
       <div style={{ flex: 1, overflow: "auto" }}>
         {items.length === 0 && (
