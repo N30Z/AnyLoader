@@ -1,3 +1,7 @@
+### 1.13.5
+
+- Admin panel now has a "Test notifications" card to send a custom title/message to your own notification center and broadcast it as a push notification in one go, to verify both delivery paths without waiting for a real subscription event
+
 ### 1.13.4
 
 - Fixed failed API requests (including push notification setup) showing a generic "HTTP 500" instead of the server's actual error message — the frontend now reads the error detail from the response body instead of discarding it, and push subscribe/vapid-key failures are now logged server-side too

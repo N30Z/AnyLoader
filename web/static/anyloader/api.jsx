@@ -128,6 +128,7 @@ const api = {
 
   /* ── Admin ──────────────────────────────────────────────────────── */
   async reloadModules()           { return _fetch("POST", "/api/admin/reload"); },
+  async sendTestNotification(title, body) { return _fetch("POST", "/api/admin/test-notification", { title, body }); },
 
   /* ── Server mode auth ───────────────────────────────────────────── */
   async authStatus()              { return _fetch("GET", "/api/auth/status"); },

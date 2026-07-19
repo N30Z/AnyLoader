@@ -18,6 +18,7 @@ function _notifIcon(type) {
   switch (type) {
     case "auto_download": return "download";
     case "lang_added":    return "sparkle";
+    case "test":          return "bell";
     case "new_episode":
     default:              return "film";
   }
@@ -32,6 +33,8 @@ function _notifText(n) {
       return `${count} ${epWord} of "${title}" downloaded automatically`;
     case "lang_added":
       return `${n.language || "Preferred language"} now available for ${count} ${epWord} of "${title}"`;
+    case "test":
+      return title;
     case "new_episode":
     default:
       return `${count} new ${epWord} of "${title}"`;
@@ -39,6 +42,7 @@ function _notifText(n) {
 }
 
 function _notifSubtext(n) {
+  if (n.type === "test") return n.body || "";
   const eps = n.episodes || [];
   if (!eps.length) return "";
   const labels = eps.slice(0, 3).map(ep => ep.movie ? (ep.title || "Film") : `S${ep.season}E${ep.episode}`);

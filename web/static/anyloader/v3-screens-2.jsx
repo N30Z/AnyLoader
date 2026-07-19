@@ -1907,6 +1907,9 @@ function V3PrefAdmin() {
   const [msg, setMsg]             = React.useState(null);
   const [changePw, setChangePw]   = React.useState({});
   const [expanded, setExpanded]   = React.useState(null);
+  const [testTitle, setTestTitle] = React.useState("Test Notification");
+  const [testBody, setTestBody]   = React.useState("This is a test notification from the AnyLoader admin panel.");
+  const [testBusy, setTestBusy]   = React.useState(false);
 
   React.useEffect(() => {
     window.api?.getUsers?.().then(u => { setUsers(u || []); setLoading(false); }).catch(() => setLoading(false));
@@ -1948,6 +1951,18 @@ function V3PrefAdmin() {
       setChangePw(p => { const c = {...p}; delete c[username]; return c; });
       showMsg(`Password updated for "${username}"`);
     } catch (err) { showMsg(err.message || "Update failed", false); }
+  };
+
+  const handleSendTest = async (e) => {
+    e.preventDefault();
+    if (!testTitle.trim()) return;
+    setTestBusy(true);
+    try {
+      const res = await window.api.sendTestNotification(testTitle.trim(), testBody.trim());
+      const push = res?.push || { sent: 0, total: 0 };
+      showMsg(`Sent — in-app notification added, push delivered to ${push.sent}/${push.total} subscription(s)`);
+    } catch (err) { showMsg(err.message || "Failed to send test notification", false); }
+    finally { setTestBusy(false); }
   };
 
   return (
@@ -2066,6 +2081,43 @@ function V3PrefAdmin() {
             opacity: busy || !newUser.trim() || !newPass ? 0.5 : 1,
           }}>
             {busy ? "Creating…" : "Create User"}
+          </button>
+        </div>
+      </form>
+
+      {/* Test notifications */}
+      <form onSubmit={handleSendTest} style={{ background: v3.bgRaised, border: `1px solid ${v3.borderSoft}`, borderRadius: 8, padding: "18px 20px", marginTop: 20 }}>
+        <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, textTransform: "uppercase", letterSpacing: "0.1em", color: v3.textMute, marginBottom: 6 }}>
+          Test notifications
+        </div>
+        <div style={{ fontFamily: "Geist, sans-serif", fontSize: 12, color: v3.textDim, marginBottom: 14, lineHeight: 1.5 }}>
+          Sends a custom notification to your own notification center and broadcasts it as a push notification to every registered subscription — use this to verify both delivery paths work end-to-end.
+        </div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            <label style={{ fontFamily: "Geist, sans-serif", fontSize: 11.5, color: v3.textDim }}>Title</label>
+            <input
+              type="text" value={testTitle} onChange={e => setTestTitle(e.target.value)}
+              placeholder="Test Notification" required maxLength={200}
+              style={{ ...inputStyle, width: 220 }}
+            />
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 4, flex: 1, minWidth: 220 }}>
+            <label style={{ fontFamily: "Geist, sans-serif", fontSize: 11.5, color: v3.textDim }}>Message</label>
+            <input
+              type="text" value={testBody} onChange={e => setTestBody(e.target.value)}
+              placeholder="Notification body…" maxLength={500}
+              style={{ ...inputStyle, width: "100%" }}
+            />
+          </div>
+          <button type="submit" disabled={testBusy || !testTitle.trim()} style={{
+            background: v3.text, color: v3.bg, border: "none", borderRadius: 6,
+            padding: "8px 18px", fontFamily: "Geist, sans-serif", fontSize: 12.5, fontWeight: 600,
+            cursor: testBusy || !testTitle.trim() ? "default" : "pointer",
+            opacity: testBusy || !testTitle.trim() ? 0.5 : 1,
+            display: "flex", alignItems: "center", gap: 6, whiteSpace: "nowrap",
+          }}>
+            <Icon name="bell" size={13} /> {testBusy ? "Sending…" : "Send Test Notification"}
           </button>
         </div>
       </form>

@@ -64,7 +64,7 @@ except Exception as e:
 
 # ── constants ─────────────────────────────────────────────────────────────────
 
-VERSION = "1.13.4"
+VERSION = "1.13.5"
 
 # Cache-busting token for static assets (?v=...). Computed once at import so the
 # browser can cache the ~330 KB of JSX between page loads within a server run;
@@ -3254,6 +3254,31 @@ def register_routes(app) -> None:
     def api_admin_reload():
         reload_modules()
         return jsonify({"success": True})
+
+    @app.route("/api/admin/test-notification", methods=["POST"])
+    @admin_required
+    def api_admin_test_notification():
+        """Send a custom notification to the admin's own notification center
+        and broadcast it as a push notification, so the pipeline can be
+        verified end-to-end from the Admin panel."""
+        body = request.get_json(force=True, silent=True) or {}
+        title = (body.get("title") or "Test Notification").strip()[:200] or "Test Notification"
+        message = (body.get("body") or "This is a test notification from the AnyLoader admin panel.").strip()[:500]
+
+        username = session.get("username") if server_mode else None
+        notif = _add_notification({"type": "test", "title": title, "body": message}, username=username)
+
+        push_result = {"sent": 0, "total": 0}
+        if _push:
+            try:
+                push_result["total"] = len(_push.load_subscriptions())
+                push_result["sent"] = _push.send_push_to_all({
+                    "title": title, "body": message, "tag": "admin-test", "url": "/",
+                })
+            except Exception:
+                logger.exception("Test push notification failed")
+
+        return jsonify({"success": True, "notification": notif, "push": push_result})
 
     @app.route("/api/debug/links", methods=["POST"])
     @login_required
