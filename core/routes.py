@@ -64,7 +64,7 @@ except Exception as e:
 
 # ── constants ─────────────────────────────────────────────────────────────────
 
-VERSION = "1.13.3"
+VERSION = "1.13.4"
 
 # Cache-busting token for static assets (?v=...). Computed once at import so the
 # browser can cache the ~330 KB of JSX between page loads within a server run;
@@ -3304,6 +3304,7 @@ def register_routes(app) -> None:
         try:
             return jsonify({"success": True, "public_key": _push.get_vapid_public_key()})
         except Exception as exc:
+            logger.exception("Failed to load/generate VAPID key")
             return jsonify({"success": False, "error": str(exc)}), 500
 
     @app.route("/api/push/subscribe", methods=["POST"])
@@ -3317,6 +3318,7 @@ def register_routes(app) -> None:
             _push.add_subscription(sub)
             return jsonify({"success": True})
         except Exception as exc:
+            logger.exception("Failed to store push subscription")
             return jsonify({"success": False, "error": str(exc)}), 500
 
     @app.route("/api/push/unsubscribe", methods=["POST"])

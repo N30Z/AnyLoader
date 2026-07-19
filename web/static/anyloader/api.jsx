@@ -22,15 +22,17 @@ async function _fetch(method, path, body) {
   if (body !== undefined) opts.body = JSON.stringify(body);
 
   const res = await fetch(API_BASE + path, opts);
-  if (!res.ok) {
-    throw new Error(`${method} ${path} → HTTP ${res.status}`);
-  }
   let json;
   try {
     json = await res.json();
   } catch (parseErr) {
+    if (!res.ok) throw new Error(`${method} ${path} → HTTP ${res.status}`);
     console.error(`Failed to parse JSON from ${method} ${path}:`, parseErr);
     throw new Error(`${method} ${path} → Failed to parse response`);
+  }
+  if (!res.ok) {
+    const reason = (json && typeof json === 'object' && json.error) || `HTTP ${res.status}`;
+    throw new Error(`${method} ${path} → ${reason}`);
   }
   if (!json || typeof json !== 'object') {
     throw new Error(`${method} ${path} → Invalid response structure`);
