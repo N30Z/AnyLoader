@@ -244,3 +244,21 @@ def send_push_to_all(payload: dict) -> int:
     with ThreadPoolExecutor(max_workers=min(16, len(subs))) as pool:
         results = pool.map(lambda sub: send_push(sub, payload), list(subs))
     return sum(1 for ok in results if ok)
+
+
+def send_push_to_user(username: str | None, payload: dict) -> int:
+    """Send a push notification to just one user's subscriptions.
+
+    *username* is None in single-user (local) mode, where every stored
+    subscription belongs to the one operator, so it falls back to
+    send_push_to_all's behavior. In server mode, only subscriptions tagged
+    with a matching "username" (see add_subscription) are sent to.
+    """
+    subs = load_subscriptions()
+    if username is not None:
+        subs = [s for s in subs if s.get("username") == username]
+    if not subs:
+        return 0
+    with ThreadPoolExecutor(max_workers=min(16, len(subs))) as pool:
+        results = pool.map(lambda sub: send_push(sub, payload), list(subs))
+    return sum(1 for ok in results if ok)

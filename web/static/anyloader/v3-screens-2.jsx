@@ -1336,66 +1336,6 @@ function V3PrefSubscriptions() {
     }
   };
 
-  // "checking" | "unsupported" | "denied" | "off" | "on"
-  const [pushState, setPushState] = React.useState("checking");
-  const [pushBusy, setPushBusy] = React.useState(false);
-  const [pushError, setPushError] = React.useState(null);
-
-  React.useEffect(() => {
-    (async () => {
-      if (!window.isSecureContext) { setPushState("unsupported"); setPushError("Requires HTTPS — ask your admin to enable it (see Settings → HTTPS)."); return; }
-      if (!("serviceWorker" in navigator) || !("PushManager" in window)) { setPushState("unsupported"); return; }
-      if (Notification.permission === "denied") { setPushState("denied"); return; }
-      try {
-        const reg = await navigator.serviceWorker.ready;
-        const sub = await reg.pushManager.getSubscription();
-        setPushState(sub ? "on" : "off");
-      } catch (err) {
-        setPushState("off");
-      }
-    })();
-  }, []);
-
-  const togglePush = async () => {
-    if (pushBusy || pushState === "unsupported" || pushState === "denied" || pushState === "checking") return;
-    setPushBusy(true);
-    setPushError(null);
-    try {
-      const reg = await navigator.serviceWorker.ready;
-      if (pushState === "on") {
-        const sub = await reg.pushManager.getSubscription();
-        if (sub) {
-          await window.api.pushUnsubscribe(sub.endpoint).catch(() => {});
-          await sub.unsubscribe();
-        }
-        setPushState("off");
-      } else {
-        const perm = await Notification.requestPermission();
-        if (perm !== "granted") { setPushState("denied"); return; }
-        const publicKey = await window.api.vapidKey();
-        const sub = await reg.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: _urlBase64ToUint8Array(publicKey),
-        });
-        await window.api.pushSubscribe(sub.toJSON());
-        setPushState("on");
-      }
-    } catch (err) {
-      console.warn("[prefs] push toggle:", err.message);
-      setPushError(err.message || "Failed to enable push notifications.");
-    } finally {
-      setPushBusy(false);
-    }
-  };
-
-  const pushSub = pushState === "unsupported"
-    ? (pushError || "Not supported in this browser.")
-    : pushState === "denied"
-    ? "Notifications are blocked — allow them in your browser/OS settings to enable."
-    : pushError
-    ? pushError
-    : "Get a push notification here when a subscribed series has a new episode in your preferred language, or is auto-downloaded.";
-
   return (
     <div>
       <SectionHeader title="Subscriptions" subtitle="Controls how AnyLoader monitors subscribed series for new episodes." />
@@ -1415,9 +1355,6 @@ function V3PrefSubscriptions() {
             }}>{h}h</button>
           ))}
         </div>
-      </PrefRow>
-      <PrefRow label="Push notifications" sub={pushSub}>
-        <Toggle on={pushState === "on"} onClick={togglePush} />
       </PrefRow>
     </div>
   );

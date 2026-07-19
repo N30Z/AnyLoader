@@ -407,69 +407,9 @@ function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
   const [appVersion, setAppVersion] = React.useState(null);
   const [clExpanded, setClExpanded] = React.useState(null);
 
-  // "checking" | "unsupported" | "denied" | "off" | "on"
-  const [pushState, setPushState] = React.useState("checking");
-  const [pushBusy, setPushBusy] = React.useState(false);
-  const [pushError, setPushError] = React.useState(null);
-
   React.useEffect(() => {
     window.api?.info?.().then(d => { if (d?.version) setAppVersion(d.version); }).catch(() => {});
   }, []);
-
-  React.useEffect(() => {
-    (async () => {
-      if (!window.isSecureContext) { setPushState("unsupported"); setPushError("Requires HTTPS — ask your admin to enable it (see Settings → HTTPS)."); return; }
-      if (!("serviceWorker" in navigator) || !("PushManager" in window)) { setPushState("unsupported"); return; }
-      if (Notification.permission === "denied") { setPushState("denied"); return; }
-      try {
-        const reg = await navigator.serviceWorker.ready;
-        const sub = await reg.pushManager.getSubscription();
-        setPushState(sub ? "on" : "off");
-      } catch (err) {
-        setPushState("off");
-      }
-    })();
-  }, []);
-
-  const togglePush = async (wantOn) => {
-    if (pushBusy || pushState === "unsupported" || pushState === "denied" || pushState === "checking") return;
-    setPushBusy(true);
-    setPushError(null);
-    try {
-      const reg = await navigator.serviceWorker.ready;
-      if (!wantOn) {
-        const sub = await reg.pushManager.getSubscription();
-        if (sub) {
-          await window.api.pushUnsubscribe(sub.endpoint).catch(() => {});
-          await sub.unsubscribe();
-        }
-        setPushState("off");
-      } else {
-        const perm = await Notification.requestPermission();
-        if (perm !== "granted") { setPushState("denied"); return; }
-        const publicKey = await window.api.vapidKey();
-        const sub = await reg.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: _urlBase64ToUint8Array(publicKey),
-        });
-        await window.api.pushSubscribe(sub.toJSON());
-        setPushState("on");
-      }
-    } catch (err) {
-      console.warn("[mobile-prefs] push toggle:", err.message);
-      setPushError(err.message || "Failed to enable push notifications.");
-    } finally {
-      setPushBusy(false);
-    }
-  };
-
-  const pushCaption = pushState === "unsupported"
-    ? (pushError || "Not supported in this browser.")
-    : pushState === "denied"
-    ? "Notifications are blocked — allow them in your browser/OS settings to enable."
-    : pushError
-    ? pushError
-    : null;
 
   React.useEffect(() => {
     if (!liveProviders) return;
@@ -599,16 +539,6 @@ function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
             PREFS.subscriptions = { ...PREFS.subscriptions, checkInterval: v };
             save({ check_interval: v });
           }} />
-          <MobilePrefRowToggle label="Push notifications" on={pushState === "on"}
-            onChange={togglePush} />
-          {pushCaption && (
-            <div style={{
-              padding: "0 14px 13px", fontFamily: "Geist, sans-serif", fontSize: 11.5,
-              color: v3.textMute, lineHeight: 1.4,
-            }}>
-              {pushCaption}
-            </div>
-          )}
         </MobilePrefGroup>
 
         <MobilePrefGroup label={liveProviders ? `Providers · ${providers.length} loaded` : "Providers"}>

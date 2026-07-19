@@ -64,7 +64,7 @@ except Exception as e:
 
 # ── constants ─────────────────────────────────────────────────────────────────
 
-VERSION = "1.13.3"
+VERSION = "1.13.5"
 
 # Cache-busting token for static assets (?v=...). Computed once at import so the
 # browser can cache the ~330 KB of JSX between page loads within a server run;
@@ -3304,22 +3304,27 @@ def register_routes(app) -> None:
         try:
             return jsonify({"success": True, "public_key": _push.get_vapid_public_key()})
         except Exception as exc:
+            logger.exception("Failed to load/generate VAPID key")
             return jsonify({"success": False, "error": str(exc)}), 500
 
     @app.route("/api/push/subscribe", methods=["POST"])
+    @login_required
     def api_push_subscribe():
         if not _push:
             return jsonify({"success": False, "error": "Push not available"}), 503
         sub = request.get_json(force=True, silent=True) or {}
         if not sub.get("endpoint") or not sub.get("keys"):
             return jsonify({"success": False, "error": "Invalid subscription object"}), 400
+        sub["username"] = session.get("username") if server_mode else None
         try:
             _push.add_subscription(sub)
             return jsonify({"success": True})
         except Exception as exc:
+            logger.exception("Failed to store push subscription")
             return jsonify({"success": False, "error": str(exc)}), 500
 
     @app.route("/api/push/unsubscribe", methods=["POST"])
+    @login_required
     def api_push_unsubscribe():
         if not _push:
             return jsonify({"success": False, "error": "Push not available"}), 503
@@ -3328,6 +3333,35 @@ def register_routes(app) -> None:
         if endpoint:
             _push.remove_subscription(endpoint)
         return jsonify({"success": True})
+
+    @app.route("/api/notifications/test", methods=["POST"])
+    @login_required
+    def api_test_notification():
+        """Send a one-off notification to the caller's own notification center
+        and their own push-subscribed device(s) — lets any user verify both
+        delivery paths themselves without waiting for a real event."""
+        if not _push:
+            return jsonify({"success": False, "error": "Push not available"}), 503
+        body = request.get_json(force=True, silent=True) or {}
+        title = (body.get("title") or "Test Notification").strip()[:200] or "Test Notification"
+        message = (body.get("body") or "This is a test notification from AnyLoader.").strip()[:500]
+
+        username = session.get("username") if server_mode else None
+        notif = _add_notification({"type": "test", "title": title, "body": message}, username=username)
+
+        push_result = {"sent": 0, "total": 0}
+        try:
+            subs = _push.load_subscriptions()
+            if username is not None:
+                subs = [s for s in subs if s.get("username") == username]
+            push_result["total"] = len(subs)
+            push_result["sent"] = _push.send_push_to_user(username, {
+                "title": title, "body": message, "tag": "test-notification", "url": "/",
+            })
+        except Exception:
+            logger.exception("Test push notification failed")
+
+        return jsonify({"success": True, "notification": notif, "push": push_result})
 
     # ── API: subscriptions ────────────────────────────────────────────────────
 

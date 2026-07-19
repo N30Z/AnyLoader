@@ -18,6 +18,7 @@ function _notifIcon(type) {
   switch (type) {
     case "auto_download": return "download";
     case "lang_added":    return "sparkle";
+    case "test":          return "bell";
     case "new_episode":
     default:              return "film";
   }
@@ -32,6 +33,8 @@ function _notifText(n) {
       return `${count} ${epWord} of "${title}" downloaded automatically`;
     case "lang_added":
       return `${n.language || "Preferred language"} now available for ${count} ${epWord} of "${title}"`;
+    case "test":
+      return title;
     case "new_episode":
     default:
       return `${count} new ${epWord} of "${title}"`;
@@ -39,6 +42,7 @@ function _notifText(n) {
 }
 
 function _notifSubtext(n) {
+  if (n.type === "test") return n.body || "";
   const eps = n.episodes || [];
   if (!eps.length) return "";
   const labels = eps.slice(0, 3).map(ep => ep.movie ? (ep.title || "Film") : `S${ep.season}E${ep.episode}`);
@@ -168,6 +172,13 @@ function NotificationRow({ n, onOpen, onToggleRead, onDelete }) {
 
 function V3NotificationModal({ mobile = false, onClose = () => {}, onOpenSeries = () => {} }) {
   const [items, setItems] = React.useState(() => window.notificationsStore?.getAll() || []);
+  const [testBusy, setTestBusy] = React.useState(false);
+  const [testMsg, setTestMsg]   = React.useState(null);
+
+  // "checking" | "unsupported" | "denied" | "off" | "on"
+  const [pushState, setPushState] = React.useState("checking");
+  const [pushBusy, setPushBusy]   = React.useState(false);
+  const [pushError, setPushError] = React.useState(null);
 
   React.useEffect(() => {
     const handler = () => setItems(window.notificationsStore?.getAll() || []);
@@ -176,6 +187,61 @@ function V3NotificationModal({ mobile = false, onClose = () => {}, onOpenSeries 
     return () => window.removeEventListener("al:notifications-changed", handler);
   }, []);
 
+  React.useEffect(() => {
+    (async () => {
+      if (!window.isSecureContext) { setPushState("unsupported"); setPushError("Requires HTTPS — ask your admin to enable it."); return; }
+      if (!("serviceWorker" in navigator) || !("PushManager" in window)) { setPushState("unsupported"); return; }
+      if (Notification.permission === "denied") { setPushState("denied"); return; }
+      try {
+        const reg = await navigator.serviceWorker.ready;
+        const sub = await reg.pushManager.getSubscription();
+        setPushState(sub ? "on" : "off");
+      } catch (err) {
+        setPushState("off");
+      }
+    })();
+  }, []);
+
+  const togglePush = async () => {
+    if (pushBusy || pushState === "unsupported" || pushState === "denied" || pushState === "checking") return;
+    setPushBusy(true);
+    setPushError(null);
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      if (pushState === "on") {
+        const sub = await reg.pushManager.getSubscription();
+        if (sub) {
+          await window.api.pushUnsubscribe(sub.endpoint).catch(() => {});
+          await sub.unsubscribe();
+        }
+        setPushState("off");
+      } else {
+        const perm = await Notification.requestPermission();
+        if (perm !== "granted") { setPushState("denied"); return; }
+        const publicKey = await window.api.vapidKey();
+        const sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: _urlBase64ToUint8Array(publicKey),
+        });
+        await window.api.pushSubscribe(sub.toJSON());
+        setPushState("on");
+      }
+    } catch (err) {
+      console.warn("[notifications] push toggle:", err.message);
+      setPushError(err.message || "Failed to enable push notifications.");
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const pushCaption = pushState === "unsupported"
+    ? (pushError || "Not supported in this browser.")
+    : pushState === "denied"
+    ? "Notifications are blocked — allow them in your browser/OS settings to enable."
+    : pushError
+    ? pushError
+    : "Notified here even when AnyLoader isn't open, for new episodes and auto-downloads.";
+
   const unread = items.filter(n => !n.read).length;
 
   const onRowOpen = (n) => {
@@ -183,6 +249,24 @@ function V3NotificationModal({ mobile = false, onClose = () => {}, onOpenSeries 
     if (n.series_url || n.sub_id) {
       onOpenSeries(_notifToItem(n));
       onClose();
+    }
+  };
+
+  const sendTest = async () => {
+    setTestBusy(true);
+    setTestMsg(null);
+    try {
+      const res = await window.api.sendTestNotification("Test Notification", "This is a test notification just for you.");
+      const push = res?.push || { sent: 0, total: 0 };
+      setTestMsg(push.total > 0
+        ? `Sent — push delivered to ${push.sent}/${push.total} of your device(s)`
+        : "Sent — turn on push above to also test that delivery path");
+      window.notificationsStore?.refresh();
+    } catch (err) {
+      setTestMsg(err.message || "Failed to send test notification");
+    } finally {
+      setTestBusy(false);
+      setTimeout(() => setTestMsg(null), 6000);
     }
   };
 
@@ -208,6 +292,19 @@ function V3NotificationModal({ mobile = false, onClose = () => {}, onOpenSeries 
           </div>
         </div>
         <button
+          onClick={sendTest}
+          disabled={testBusy}
+          title="Send yourself a test notification (in-app + push)"
+          style={{
+            background: "transparent", border: `1px solid ${v3.borderSoft}`,
+            color: v3.textDim, width: 32, height: 32, borderRadius: 6, flexShrink: 0,
+            cursor: testBusy ? "default" : "pointer", opacity: testBusy ? 0.5 : 1,
+            display: "flex", alignItems: "center", justifyContent: "center",
+          }}
+        >
+          <Icon name="bell" size={13} />
+        </button>
+        <button
           onClick={() => window.notificationsStore?.markAllRead()}
           disabled={unread === 0}
           style={{
@@ -226,6 +323,30 @@ function V3NotificationModal({ mobile = false, onClose = () => {}, onOpenSeries 
           </button>
         )}
       </div>
+
+      <div style={{
+        padding: mobile ? "12px 20px" : "14px 24px", borderBottom: `1px solid ${v3.borderSoft}`,
+        display: "flex", alignItems: "center", gap: 10, flexShrink: 0,
+      }}>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontFamily: "Geist, sans-serif", fontSize: 13, fontWeight: 500, color: v3.text }}>
+            Push notifications
+          </div>
+          <div style={{ fontFamily: "Geist, sans-serif", fontSize: 11.5, color: v3.textDim, marginTop: 2, lineHeight: 1.4 }}>
+            {pushCaption}
+          </div>
+        </div>
+        <Toggle on={pushState === "on"} onClick={togglePush} />
+      </div>
+
+      {testMsg && (
+        <div style={{
+          padding: mobile ? "10px 20px" : "10px 24px", borderBottom: `1px solid ${v3.borderSoft}`,
+          fontFamily: "Geist, sans-serif", fontSize: 11.5, color: v3.textMute, flexShrink: 0,
+        }}>
+          {testMsg}
+        </div>
+      )}
 
       <div style={{ flex: 1, overflow: "auto" }}>
         {items.length === 0 && (

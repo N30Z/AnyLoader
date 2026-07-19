@@ -1,3 +1,11 @@
+### 1.13.5
+
+- Moved the Push notifications switch into the notification center itself, next to the new test-notification bell — works for any user in any mode, and in server mode only reaches your own devices, never other users'; push delivers even when AnyLoader isn't open (that's the whole point of it)
+
+### 1.13.4
+
+- Fixed failed API requests (including push notification setup) showing a generic "HTTP 500" instead of the server's actual error message — the frontend now reads the error detail from the response body instead of discarding it, and push subscribe/vapid-key failures are now logged server-side too
+
 ### 1.13.3
 
 - Fixed the Push notifications toggle in Preferences silently doing nothing (with no explanation) when notifications are blocked, unsupported, or the app isn't served over HTTPS — it now shows the reason underneath the switch, on both desktop and mobile
