@@ -1339,9 +1339,11 @@ function V3PrefSubscriptions() {
   // "checking" | "unsupported" | "denied" | "off" | "on"
   const [pushState, setPushState] = React.useState("checking");
   const [pushBusy, setPushBusy] = React.useState(false);
+  const [pushError, setPushError] = React.useState(null);
 
   React.useEffect(() => {
     (async () => {
+      if (!window.isSecureContext) { setPushState("unsupported"); setPushError("Requires HTTPS — ask your admin to enable it (see Settings → HTTPS)."); return; }
       if (!("serviceWorker" in navigator) || !("PushManager" in window)) { setPushState("unsupported"); return; }
       if (Notification.permission === "denied") { setPushState("denied"); return; }
       try {
@@ -1357,6 +1359,7 @@ function V3PrefSubscriptions() {
   const togglePush = async () => {
     if (pushBusy || pushState === "unsupported" || pushState === "denied" || pushState === "checking") return;
     setPushBusy(true);
+    setPushError(null);
     try {
       const reg = await navigator.serviceWorker.ready;
       if (pushState === "on") {
@@ -1379,15 +1382,18 @@ function V3PrefSubscriptions() {
       }
     } catch (err) {
       console.warn("[prefs] push toggle:", err.message);
+      setPushError(err.message || "Failed to enable push notifications.");
     } finally {
       setPushBusy(false);
     }
   };
 
   const pushSub = pushState === "unsupported"
-    ? "Not supported in this browser."
+    ? (pushError || "Not supported in this browser.")
     : pushState === "denied"
     ? "Notifications are blocked — allow them in your browser/OS settings to enable."
+    : pushError
+    ? pushError
     : "Get a push notification here when a subscribed series has a new episode in your preferred language, or is auto-downloaded.";
 
   return (
