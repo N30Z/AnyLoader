@@ -1,6 +1,6 @@
 ### 1.13.5
 
-- Added a bell icon in the notification center to send yourself a test notification (in-app + push) — works for any user in any mode, and in server mode only reaches your own devices, never other users'
+- Moved the Push notifications switch into the notification center itself, next to the new test-notification bell — works for any user in any mode, and in server mode only reaches your own devices, never other users'; push delivers even when AnyLoader isn't open (that's the whole point of it)
 
 ### 1.13.4
 
