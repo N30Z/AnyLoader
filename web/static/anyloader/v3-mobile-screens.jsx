@@ -471,6 +471,22 @@ function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
     ? pushError
     : null;
 
+  const [testBusy, setTestBusy] = React.useState(false);
+  const [testMsg, setTestMsg]   = React.useState(null);
+  const sendTest = async () => {
+    setTestBusy(true);
+    setTestMsg(null);
+    try {
+      const res = await window.api.sendTestNotification("Test Notification", "This is a test notification from AnyLoader.");
+      const push = res?.push || { sent: 0, total: 0 };
+      setTestMsg(`Sent — in-app notification added, push delivered to ${push.sent}/${push.total} subscription(s)`);
+    } catch (err) {
+      setTestMsg(err.message || "Failed to send test notification");
+    } finally {
+      setTestBusy(false);
+    }
+  };
+
   React.useEffect(() => {
     if (!liveProviders) return;
     setProviders(liveProviders.map(p => {
@@ -608,6 +624,20 @@ function V3MobilePrefs({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
             }}>
               {pushCaption}
             </div>
+          )}
+          {!isServerMode && (
+            <>
+              <MobilePrefRow label="Test notifications" value={testBusy ? "Sending…" : "Send"}
+                onClick={testBusy ? undefined : sendTest} action />
+              {testMsg && (
+                <div style={{
+                  padding: "0 14px 13px", fontFamily: "Geist, sans-serif", fontSize: 11.5,
+                  color: v3.textMute, lineHeight: 1.4,
+                }}>
+                  {testMsg}
+                </div>
+              )}
+            </>
           )}
         </MobilePrefGroup>
 

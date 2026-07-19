@@ -1329,10 +1329,27 @@ function V3PrefDownloads() {
 }
 
 function V3PrefSubscriptions() {
+  const isServerMode = !!window.SERVER_MODE;
   const [interval, setInterval] = React.useState(PREFS.subscriptions?.checkInterval ?? 6);
   const save = (updates) => {
     if (window.api?.savePreferences) {
       window.api.savePreferences(updates).catch(err => console.warn("[prefs] save:", err.message));
+    }
+  };
+
+  const [testBusy, setTestBusy] = React.useState(false);
+  const [testMsg, setTestMsg]   = React.useState(null);
+  const sendTest = async () => {
+    setTestBusy(true);
+    setTestMsg(null);
+    try {
+      const res = await window.api.sendTestNotification("Test Notification", "This is a test notification from AnyLoader.");
+      const push = res?.push || { sent: 0, total: 0 };
+      setTestMsg({ text: `Sent — in-app notification added, push delivered to ${push.sent}/${push.total} subscription(s)`, ok: true });
+    } catch (err) {
+      setTestMsg({ text: err.message || "Failed to send test notification", ok: false });
+    } finally {
+      setTestBusy(false);
     }
   };
 
@@ -1419,6 +1436,18 @@ function V3PrefSubscriptions() {
       <PrefRow label="Push notifications" sub={pushSub}>
         <Toggle on={pushState === "on"} onClick={togglePush} />
       </PrefRow>
+      {!isServerMode && (
+        <PrefRow label="Test notifications" sub={testMsg ? testMsg.text : "Send a one-off notification to verify the notification center and push both work."}>
+          <button onClick={sendTest} disabled={testBusy} style={{
+            background: "transparent", border: `1px solid ${v3.borderSoft}`, color: v3.text,
+            borderRadius: 6, padding: "7px 14px", fontFamily: "Geist, sans-serif", fontSize: 12.5, fontWeight: 600,
+            cursor: testBusy ? "default" : "pointer", opacity: testBusy ? 0.5 : 1,
+            display: "flex", alignItems: "center", gap: 6, whiteSpace: "nowrap",
+          }}>
+            <Icon name="bell" size={13} /> {testBusy ? "Sending…" : "Send Test Notification"}
+          </button>
+        </PrefRow>
+      )}
     </div>
   );
 }

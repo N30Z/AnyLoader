@@ -1,6 +1,6 @@
 ### 1.13.5
 
-- Admin panel now has a "Test notifications" card to send a custom title/message to your own notification center and broadcast it as a push notification in one go, to verify both delivery paths without waiting for a real subscription event
+- Added a "Test notifications" button to send a custom title/message to your own notification center and broadcast it as a push notification in one go, to verify both delivery paths without waiting for a real subscription event — in the Admin panel (server mode) and in Preferences → Subscriptions (local mode, desktop + mobile)
 
 ### 1.13.4
 
