@@ -64,7 +64,7 @@ except Exception as e:
 
 # ── constants ─────────────────────────────────────────────────────────────────
 
-VERSION = "1.13.5"
+VERSION = "1.14.1"
 
 # Cache-busting token for static assets (?v=...). Computed once at import so the
 # browser can cache the ~330 KB of JSX between page loads within a server run;
@@ -779,8 +779,14 @@ def _user_stats_summary(username: str) -> dict:
     }
 
 
-def _resolve_hoster_links(source_urls: list[str], language: str | None = None) -> list[dict]:
-    """Gather deduped hoster links across all source URLs, preferring the requested language."""
+def _resolve_hoster_links(source_urls: list[str], language: str | None = None,
+                           preferred_hoster: str | None = None) -> list[dict]:
+    """Gather deduped hoster links across all source URLs, preferring the requested language.
+
+    ``preferred_hoster`` (domain substring, e.g. "voe") sorts matching links first
+    without discarding the rest, so extraction still falls back to another hoster
+    if the preferred one fails.
+    """
     links: list[dict] = []
     seen_hoster_urls: set[str] = set()
     for src_url in source_urls:
@@ -799,6 +805,9 @@ def _resolve_hoster_links(source_urls: list[str], language: str | None = None) -
     if language:
         preferred = [l for l in links if l.get("language") == language]
         links = preferred or links
+    if preferred_hoster:
+        ph = preferred_hoster.lower()
+        links.sort(key=lambda l: 0 if ph in (l.get("hoster") or "").lower() else 1)
     return links
 
 
@@ -2019,6 +2028,7 @@ def register_routes(app) -> None:
         season = request.args.get("season", type=int)
         episode_num = request.args.get("episode", type=int)
         series_url = request.args.get("series_url", "").strip()
+        preferred_hoster = request.args.get("hoster", "").strip()
         if not episode_url:
             return "Missing url parameter", 400
         language = _LANG_LABEL_TO_CODE.get(language_label, language_label) or None
@@ -2041,7 +2051,7 @@ def register_routes(app) -> None:
                 source_urls.append(u)
 
         try:
-            links = _resolve_hoster_links(source_urls, language)
+            links = _resolve_hoster_links(source_urls, language, preferred_hoster)
             if not links:
                 return "No hoster links found", 404
             direct_url = _resolve_direct_url(links, episode_url)
@@ -2172,6 +2182,42 @@ def register_routes(app) -> None:
             return jsonify({"success": True, "url": stream_url, "is_hls": is_hls})
         except Exception as exc:
             logger.error("stream-play error: %s", exc)
+            return jsonify({"success": False, "error": str(exc)}), 500
+
+    @app.route("/api/hosters", methods=["POST"])
+    @login_required
+    def api_hosters():
+        """List the hoster domains available for an episode/movie, so the
+        download modal can offer a per-download hoster preference.
+
+        Accepts JSON body: {url, lang?, all_urls?}. Mirrors the source-url
+        gathering used by stream-play/download but only needs `get_links()`,
+        no extraction — fast enough to call on modal open.
+        """
+        body = request.get_json(force=True, silent=True) or {}
+        episode_url = (body.get("url") or "").strip()
+        language_label = (body.get("lang") or "").strip()
+        all_url_entries = body.get("all_urls") or []
+        if not episode_url:
+            return jsonify({"success": False, "error": "Missing url"}), 400
+        language = _LANG_LABEL_TO_CODE.get(language_label, language_label) or None
+
+        source_urls = [episode_url]
+        for entry in all_url_entries:
+            u = (entry.get("url") or entry) if isinstance(entry, dict) else entry
+            if u and u != episode_url:
+                source_urls.append(u)
+
+        try:
+            links = _resolve_hoster_links(source_urls, language)
+            hosters: list[str] = []
+            for link in links:
+                h = link.get("hoster")
+                if h and h not in hosters:
+                    hosters.append(h)
+            return jsonify({"success": True, "hosters": hosters})
+        except Exception as exc:
+            logger.error("hosters error: %s", exc)
             return jsonify({"success": False, "error": str(exc)}), 500
 
     @app.route("/api/stream-proxy")
@@ -2340,6 +2386,7 @@ def register_routes(app) -> None:
         episode_url = (body.get("url") or "").strip()
         language_label = (body.get("lang") or "").strip()
         all_url_entries = body.get("all_urls") or []
+        preferred_hoster = (body.get("hoster") or "").strip()
         username = session.get("username")
         if not episode_url:
             return jsonify({"success": False, "error": "Missing url"}), 400
@@ -2353,7 +2400,7 @@ def register_routes(app) -> None:
             if u and u != episode_url:
                 source_urls.append(u)
 
-        links = _resolve_hoster_links(source_urls, language)
+        links = _resolve_hoster_links(source_urls, language, preferred_hoster)
         if not links:
             logger.log(HELPER, "helper/resolve: no hoster links found for %s", episode_url)
             return jsonify({"success": False, "error": "No hoster links found"}), 404
@@ -2873,6 +2920,7 @@ def register_routes(app) -> None:
         series_url = (body.get("series_url") or "").strip()
         site = (body.get("site") or "").strip()
         cover = (body.get("cover") or "").strip()
+        hoster = (body.get("hoster") or "").strip()
         if not episodes:
             return jsonify({"success": False, "error": "No episode URLs provided"})
 
@@ -2886,6 +2934,9 @@ def register_routes(app) -> None:
             )
 
         prefs = _load_prefs()
+        if hoster:
+            # Per-request override — doesn't touch the saved preference.
+            prefs = {**prefs, "preferred_hoster": hoster}
         ids = download_manager.enqueue(episodes, anime_title, language, prefs, series_url=series_url, site=site, cover=cover)
         return jsonify({"success": True, "ids": ids})
 

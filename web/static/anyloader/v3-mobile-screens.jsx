@@ -990,8 +990,14 @@ function V3MobileSearch({ query = "", liveResults = null, onNavigate = () => {},
 function V3MobileDownloadSheet({ series, onClose = () => {} }) {
   const s = series || SEARCH_RESULTS[0] || {};
   const langs = _sortLangsPreferred(s.langs && s.langs.length ? s.langs : ["de-dub", "en-sub", "de-sub"]);
+  const hosters = s.hosters && s.hosters.length ? s.hosters : ["VOE", "Vidoza"];
+  const sources = s.sources && s.sources.length > 1 ? s.sources : null;
+  const defaultSite = sources
+    ? (sources.find(so => so.site === _preferredSite(s.kind || "series"))?.site ?? sources[0].site)
+    : null;
   const [availLangs, setAvailLangs] = React.useState(langs);
   const [lang, setLang]           = React.useState(_matchLang(PREFS.downloads.defaultLang, langs));
+  const [selectedSite, setSelectedSite] = React.useState(defaultSite);
   const [sel, setSel]             = React.useState(() => {
     if (s.preselect && s.preselect.length) {
       return Object.fromEntries(s.preselect.map(p => [`${p.season}-${p.episode}`, true]));
@@ -1027,7 +1033,7 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
     const eps = [];
     seasons.forEach(sea => sea.episodes.forEach(ep => {
       if (!sel[`${sea.n}-${ep.n}`]) return;
-      const sortedUrls = _sortSourcesByPref(ep.allUrls, ep.movie ? "movie" : skind);
+      const sortedUrls = _sortSourcesByOverride(ep.allUrls, selectedSite, ep.movie ? "movie" : skind);
       const primaryUrl = sortedUrls && sortedUrls.length ? sortedUrls[0].url : ep.url;
       // Movies carry no season/episode so the backend files them under Movies/.
       if (ep.movie) eps.push({ url: primaryUrl, title: ep.title, movie: true, all_urls: sortedUrls });
@@ -1047,6 +1053,7 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
         if (ep.all_urls && ep.all_urls.length > 1) {
           params.set("all_urls", JSON.stringify(ep.all_urls));
         }
+        if (selectedHoster) params.set("hoster", selectedHoster);
         return params;
       });
       // Stage each download server-side — they show up in the queue with
@@ -1072,7 +1079,7 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
     }
 
     try {
-      await window.liveActions.startDownload(eps, s.title, lang, s.url || s.series_url || "", s.site || "", s.cover || "");
+      await window.liveActions.startDownload(eps, s.title, lang, s.url || s.series_url || "", s.site || "", s.cover || "", selectedHoster || "");
       onClose();
     } catch (err) {
       console.warn("[mobile sheet] download:", err.message);
@@ -1168,6 +1175,22 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
     ? liveSeasons
     : (SAMPLE_SEASONS && SAMPLE_SEASONS.length ? SAMPLE_SEASONS : []);
 
+  // Hoster picker — anchored to the first selected episode/movie (or the
+  // first episode overall if nothing is selected yet).
+  const firstEpForHosters = React.useMemo(() => {
+    for (const sea of seasons) {
+      for (const ep of sea.episodes) {
+        if (sel[`${sea.n}-${ep.n}`]) return ep;
+      }
+    }
+    return seasons[0]?.episodes?.[0] || null;
+  }, [seasons, sel]);
+  const hosterAnchorUrls = firstEpForHosters
+    ? _sortSourcesByOverride(firstEpForHosters.allUrls, selectedSite, firstEpForHosters.movie ? "movie" : (s.kind || "series"))
+    : null;
+  const hosterAnchorUrl = hosterAnchorUrls && hosterAnchorUrls.length ? hosterAnchorUrls[0].url : (firstEpForHosters?.url || null);
+  const { hosters: liveHosters, selectedHoster, setSelectedHoster } = useHosterPicker(hosterAnchorUrl, hosterAnchorUrls, lang);
+
   // Helper library "already downloaded" detection (PLAN_local_playback.md Part B).
   const [helperMatch, setHelperMatch] = React.useState({ episodeFiles: new Map(), moviePath: null });
   React.useEffect(() => {
@@ -1239,6 +1262,57 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
           );
         })}
       </div>
+
+      {/* Site + Hoster pickers */}
+      {(sources || liveHosters.length > 1) && (
+        <div style={{ padding: "12px 20px", display: "flex", flexDirection: "column", gap: 10, flexShrink: 0, borderBottom: `1px solid ${v3.borderSoft}` }}>
+          {sources && (
+            <div>
+              <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 9, letterSpacing: "0.1em", textTransform: "uppercase", color: v3.textMute, marginBottom: 6 }}>
+                Site
+              </div>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                {sources.map((so, i) => {
+                  const on = selectedSite === so.site;
+                  return (
+                    <button key={so.site} onClick={() => setSelectedSite(so.site)} style={{
+                      background: on ? v3.text : "transparent", color: on ? v3.bg : v3.text,
+                      border: `1px solid ${on ? v3.text : v3.borderSoft}`,
+                      padding: "6px 10px", borderRadius: 5,
+                      fontFamily: "'Geist Mono', monospace", fontSize: 10.5, fontWeight: 600,
+                      cursor: "pointer", display: "flex", alignItems: "center", gap: 5,
+                    }}>
+                      {so.site}
+                      {i > 0 && !on && <span style={{ fontSize: 8.5, opacity: 0.5, textTransform: "uppercase" }}>fallback</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+          {liveHosters.length > 1 && (
+            <div>
+              <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 9, letterSpacing: "0.1em", textTransform: "uppercase", color: v3.textMute, marginBottom: 6 }}>
+                Hoster
+              </div>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                {liveHosters.map(h => {
+                  const on = selectedHoster === h;
+                  return (
+                    <button key={h} onClick={() => setSelectedHoster(h)} style={{
+                      background: on ? v3.text : "transparent", color: on ? v3.bg : v3.text,
+                      border: `1px solid ${on ? v3.text : v3.borderSoft}`,
+                      padding: "6px 10px", borderRadius: 5,
+                      fontFamily: "'Geist Mono', monospace", fontSize: 10.5, fontWeight: 600,
+                      cursor: "pointer",
+                    }}>{h}</button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Quick select */}
       {seasons.length > 0 && (() => {
@@ -1380,7 +1454,7 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
                         } else if (helperPath) {
                           setPlayItem({ title: s.title, ep: epKey, helper_path: helperPath });
                         } else {
-                          const _su = _sortSourcesByPref(ep.allUrls, ep.movie ? "movie" : (s.kind || "series"));
+                          const _su = _sortSourcesByOverride(ep.allUrls, selectedSite, ep.movie ? "movie" : (s.kind || "series"));
                           setPlayItem({ title: s.title, ep: epKey, episode_url: _su && _su.length ? _su[0].url : ep.url, lang, all_urls: _su });
                         }
                       }}

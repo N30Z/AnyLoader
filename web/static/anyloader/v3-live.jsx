@@ -780,8 +780,8 @@ function LiveBadge({ label, tone = "info" }) {
 
 const liveActions = {
   /** Kick off downloads. Pass episode list + title + lang + optional series URL. Returns ids[] */
-  async startDownload(episodes, animeTitle, language, seriesUrl, site, cover) {
-    return await api.download(episodes, animeTitle, language, seriesUrl, site, cover);
+  async startDownload(episodes, animeTitle, language, seriesUrl, site, cover, hoster) {
+    return await api.download(episodes, animeTitle, language, seriesUrl, site, cover, hoster);
   },
   /** Add a subscription. Returns the created sub or throws. */
   async subscribe(seriesUrl, title, opts = {}) {

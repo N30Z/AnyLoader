@@ -276,6 +276,36 @@ function _sortLangsPreferred(list) {
 }
 
 /* ------------------------------------------------------------------ */
+/* useHosterPicker — fetches the hoster domains available for a given     */
+/* url (+ mirror all_urls), so download modals can offer a per-download   */
+/* hoster preference (e.g. VOE, Doodstream). Defaults to the globally     */
+/* preferred hoster (Preferences → Downloads) when it's among the options. */
+function useHosterPicker(url, allUrls, lang) {
+  const [hosters, setHosters] = React.useState([]);
+  const [selectedHoster, setSelectedHoster] = React.useState(null);
+
+  React.useEffect(() => {
+    if (!url || !window.api?.hosters) { setHosters([]); return; }
+    let cancelled = false;
+    window.api.hosters(url, allUrls, lang)
+      .then(list => {
+        if (cancelled) return;
+        setHosters(list);
+        const pref = (window.PREFS || PREFS)?.downloads?.preferredHoster;
+        setSelectedHoster(prev => {
+          if (prev && list.includes(prev)) return prev;
+          const match = list.find(h => pref && h.toLowerCase().includes(pref.toLowerCase()));
+          return match || null;
+        });
+      })
+      .catch(() => { if (!cancelled) setHosters([]); });
+    return () => { cancelled = true; };
+  }, [url, lang]);
+
+  return { hosters, selectedHoster, setSelectedHoster };
+}
+
+/* ------------------------------------------------------------------ */
 /* _parseEpisodeData — normalises an /api/episodes-shaped payload (or a   */
 /* cached series.json/subscription snapshot of the same shape) into       */
 /* [{n, year, episodes:[{n,title,runtime,…}]}] plus the available langs.  */

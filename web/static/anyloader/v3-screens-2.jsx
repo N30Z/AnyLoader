@@ -255,7 +255,7 @@ function HelperLibraryBanner() {
 /* browses the *paired Helper's* local library instead, via         */
 /* GET /api/v1/library/browse (HELPER_CONCEPT.md §5).               */
 /* ---------------------------------------------------------------- */
-function V3HelperLibrary({ mobile = false, onNavigate = () => {}, onOpenSeries = () => {}, onOpenQueue = () => {} }) {
+function V3HelperLibrary({ mobile = false, onNavigate = () => {}, onOpenSeries = () => {}, onOpenQueue = () => {}, onSearch = () => {} }) {
   const helper = useHelper();
   const [tab, setTab] = React.useState("series");
   const [data, setData] = React.useState({ series: [], movies: [] });
@@ -391,7 +391,7 @@ function V3HelperLibrary({ mobile = false, onNavigate = () => {}, onOpenSeries =
       fontFamily: "Geist, sans-serif", display: "flex", flexDirection: "column",
       overflow: "hidden", position: "relative",
     }}>
-      <V3Nav active="files" onNavigate={onNavigate} />
+      <V3Nav active="files" onNavigate={onNavigate} onSearch={onSearch} />
 
       <div style={{ padding: "8px 56px 0", flexShrink: 0, display: "flex", alignItems: "baseline", gap: 14 }}>
         <h1 style={{ fontFamily: "Geist, sans-serif", fontSize: 28, fontWeight: 600, letterSpacing: "-0.025em", margin: 0 }}>
@@ -563,7 +563,7 @@ function EpisodeRow({ ep, onDelete, onPlay: onPlayEp }) {
 /* ---------------------------------------------------------------- */
 /* File browser                                                     */
 /* ---------------------------------------------------------------- */
-function V3FileBrowser({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQueue = () => {} }) {
+function V3FileBrowser({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQueue = () => {}, onSearch = () => {} }) {
   const [tab, setTab]            = React.useState("series");
   const [activeSeries, setActive] = React.useState(null);
   const [episodes, setEpisodes]  = React.useState([]);
@@ -616,7 +616,7 @@ function V3FileBrowser({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQ
       fontFamily: "Geist, sans-serif", display: "flex", flexDirection: "column",
       overflow: "hidden", position: "relative",
     }}>
-      <V3Nav active="files" onNavigate={onNavigate} />
+      <V3Nav active="files" onNavigate={onNavigate} onSearch={onSearch} />
 
       <div style={{ padding: "8px 56px 0", flexShrink: 0, display: "flex", alignItems: "baseline", gap: 14 }}>
         <h1 style={{ fontFamily: "Geist, sans-serif", fontSize: 28, fontWeight: 600, letterSpacing: "-0.025em", margin: 0 }}>
@@ -773,7 +773,7 @@ function V3FileBrowser({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQ
 /* ---------------------------------------------------------------- */
 /* Subscriptions                                                    */
 /* ---------------------------------------------------------------- */
-function V3Subscriptions({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQueue = () => {} }) {
+function V3Subscriptions({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQueue = () => {}, onSearch = () => {} }) {
   const isServerMode = !!window.SERVER_MODE;
   const [subs, setSubs]       = React.useState([...SUBSCRIPTIONS]);
   const [checking, setChecking]   = React.useState(false);
@@ -848,7 +848,7 @@ function V3Subscriptions({ onNavigate = () => {}, onOpenSeries = () => {}, onOpe
       fontFamily: "Geist, sans-serif", display: "flex", flexDirection: "column",
       overflow: "hidden", position: "relative",
     }}>
-      <V3Nav active="subs" onNavigate={onNavigate} />
+      <V3Nav active="subs" onNavigate={onNavigate} onSearch={onSearch} />
 
       <div style={{ padding: "8px 56px 0", flexShrink: 0, display: "flex", alignItems: "baseline", gap: 14 }}>
         <h1 style={{ fontFamily: "Geist, sans-serif", fontSize: 28, fontWeight: 600, letterSpacing: "-0.025em", margin: 0 }}>
@@ -993,7 +993,7 @@ function V3Subscriptions({ onNavigate = () => {}, onOpenSeries = () => {}, onOpe
 /* ---------------------------------------------------------------- */
 /* Preferences                                                      */
 /* ---------------------------------------------------------------- */
-function V3Preferences({ onNavigate = () => {}, onOpenQueue = () => {}, liveProviders = null }) {
+function V3Preferences({ onNavigate = () => {}, onOpenQueue = () => {}, liveProviders = null, onSearch = () => {} }) {
   const [section, setSection] = React.useState("downloads");
 
   const isServerMode = !!window.SERVER_MODE;
@@ -1016,7 +1016,7 @@ function V3Preferences({ onNavigate = () => {}, onOpenQueue = () => {}, liveProv
       fontFamily: "Geist, sans-serif", display: "flex", flexDirection: "column",
       overflow: "hidden", position: "relative",
     }}>
-      <V3Nav active="prefs" onNavigate={onNavigate} />
+      <V3Nav active="prefs" onNavigate={onNavigate} onSearch={onSearch} />
 
       <div style={{ padding: "8px 56px 0", flexShrink: 0 }}>
         <h1 style={{ fontFamily: "Geist, sans-serif", fontSize: 28, fontWeight: 600, letterSpacing: "-0.025em", margin: 0 }}>
