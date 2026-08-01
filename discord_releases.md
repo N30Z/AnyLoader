@@ -1,3 +1,7 @@
+### 1.14.2
+
+- s.to resolving now recovers when Playwright's Firefox driver process crashes mid-resolve (an uncaught internal Playwright error can kill it outright) — the cached browser is now detected as dead and relaunched on the next attempt instead of every subsequent download failing
+
 ### 1.14.1
 
 - Fixed the desktop search bar only working on the Home tab — it now also starts a search from Library, Subscriptions, and Preferences
