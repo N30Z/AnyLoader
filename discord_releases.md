@@ -1,3 +1,7 @@
+### 1.14.3
+
+- s.to search now filters to series only (appends &tab=shows) and follows pagination to collect results across all result pages instead of just the first
+
 ### 1.14.2
 
 - s.to resolving now recovers when Playwright's Firefox driver process crashes mid-resolve (an uncaught internal Playwright error can kill it outright) — the cached browser is now detected as dead and relaunched on the next attempt instead of every subsequent download failing
