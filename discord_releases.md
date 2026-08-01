@@ -1,3 +1,7 @@
+### 1.14.1
+
+- Fixed the desktop search bar only working on the Home tab — it now also starts a search from Library, Subscriptions, and Preferences
+
 ### 1.14.0
 
 - Series/anime download modal now offers a Site picker (like movies already did) when a title was merged from multiple providers, plus a Hoster picker (VOE, Doodstream, ...) for both series and movie downloads

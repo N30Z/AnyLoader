@@ -2,8 +2,14 @@
 // (desktop: v3-screens-2.jsx, mobile: v3-mobile-screens.jsx).
 const CHANGELOG = [
   {
-    version: "1.14.0",
+    version: "1.14.1",
     label: "current",
+    entries: [
+      "Fixed the desktop search bar only working on the Home tab — it now also starts a search from Library, Subscriptions, and Preferences",
+    ],
+  },
+  {
+    version: "1.14.0",
     entries: [
       "Series/anime download modal now offers a Site picker (like movies already did) when a title was merged from multiple providers, plus a Hoster picker (VOE, Doodstream, ...) for both series and movie downloads",
       "Fixed the desktop topbar showing a stale hardcoded version number instead of the running server's actual version",
