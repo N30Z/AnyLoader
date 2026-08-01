@@ -82,7 +82,13 @@ def _clear_stray_running_loop() -> None:
 def _ensure_browser() -> None:
     global _browser, _camoufox_ctx
     if _browser is not None:
-        return
+        try:
+            if _browser.is_connected():
+                return
+        except Exception:
+            pass
+        logger.warning("[sto_resolve] Cached browser/driver is dead — restarting")
+        _shutdown()
     from camoufox.sync_api import Camoufox
 
     from core.virtual_display import ensure_virtual_display
@@ -105,6 +111,25 @@ def _shutdown() -> None:
         pass
     _browser = None
     _camoufox_ctx = None
+
+
+# Playwright's Firefox driver runs as a separate Node.js process; an uncaught
+# JS error on a page can crash that process outright (seen in the wild as a
+# Playwright-internal TypeError in coreBundle.js). Once it's dead, every call
+# against the cached _browser fails with one of these driver/connection
+# errors — detect them so _ensure_browser() relaunches instead of reusing a
+# browser handle that no longer has a process behind it.
+_DRIVER_DEAD_MARKERS = (
+    "connection closed",
+    "target page, context or browser has been closed",
+    "browser has been closed",
+    "target closed",
+)
+
+
+def _is_driver_dead_error(exc: Exception) -> bool:
+    msg = str(exc).lower()
+    return any(marker in msg for marker in _DRIVER_DEAD_MARKERS)
 
 
 def _session_cookies(session, domain: str = TARGET_DOMAIN) -> list[dict]:
@@ -253,7 +278,13 @@ def _browser_resolve(play_url: str, session, load_url: str, play_origin: str = B
     cookies = _session_cookies(session, domain=play_host)
 
     _ensure_browser()
-    ctx = _browser.new_context(viewport={"width": 1280, "height": 720})
+    try:
+        ctx = _browser.new_context(viewport={"width": 1280, "height": 720})
+    except Exception as exc:
+        if _is_driver_dead_error(exc):
+            logger.warning("[sto_resolve] Browser driver crashed creating context — will restart on next call")
+            _shutdown()
+        raise
 
     if cookies:
         ctx.add_cookies(cookies)
@@ -516,8 +547,16 @@ def _browser_resolve(play_url: str, session, load_url: str, play_origin: str = B
         logger.debug("[sto_resolve] %s → %s", play_url[:60], hoster_url)
         return hoster_url
 
+    except Exception as exc:
+        if _is_driver_dead_error(exc):
+            logger.warning("[sto_resolve] Browser driver crashed mid-resolve — will restart on next call")
+            _shutdown()
+        raise
     finally:
-        ctx.close()
+        try:
+            ctx.close()
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":

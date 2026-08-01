@@ -177,61 +177,94 @@ def _get(url: str, **kwargs):
 
 
 
+# s.to's search results are paginated (Laravel-style `?page=N`) and mix in
+# other content types unless explicitly filtered to series via `tab=shows`.
+_SEARCH_MAX_PAGES = 10
+
+
+def _parse_search_page(soup: BeautifulSoup, base: str, seen: set) -> list[dict]:
+    container = soup.select_one("div.search-results-list > div > div.row.g-3")
+    if not container:
+        return []
+
+    page_results = []
+    for a in container.find_all("a", href=re.compile(r"/serie/[^/]+")):
+        href = a.get("href", "")
+        if not href or "/serie/" not in href:
+            continue
+        slug = href.rstrip("/").split("/serie/")[-1]
+        if "/" in slug or not slug or slug in seen:
+            continue
+        seen.add(slug)
+
+        col = a.find_parent("div", class_=re.compile(r"col")) or a.parent
+
+        name = ""
+        if col:
+            h = col.find(["h6", "h5", "h4", "h3"])
+            if h:
+                name = h.get_text(strip=True)
+        name = name or a.get("title", "") or a.get_text(strip=True) or slug.replace("-", " ").title()
+
+        cover = ""
+        img = (col or a).find("img")
+        if img:
+            src = img.get("data-src") or img.get("src") or ""
+            if src and not src.startswith("data:"):
+                cover = src if src.startswith("http") else base + src
+
+        year = None
+        if col:
+            y = col.find("span", class_="year") or col.find(class_="productionYear")
+            if y:
+                year = y.get_text(strip=True) or None
+
+        page_results.append({
+            "title": name,
+            "url": f"{base}/serie/{slug}",
+            "type": "series",
+            "site": NAME,
+            "cover": cover or None,
+            "year": year,
+        })
+    return page_results
+
+
+def _next_search_page(soup: BeautifulSoup, current_page: int) -> int | None:
+    """Return the next page number if a pagination link to it exists, else None."""
+    for a in soup.find_all("a", href=re.compile(r"[?&]page=\d+")):
+        m = re.search(r"[?&]page=(\d+)", a.get("href", ""))
+        if m and int(m.group(1)) == current_page + 1:
+            return current_page + 1
+    return None
+
+
 def search(query: str) -> list[dict]:
+    results: list[dict] = []
     try:
-        resp = _get(f"/suche?term={quote(query)}")
-        resp.raise_for_status()
-        base = _page_base(resp)
-        soup = BeautifulSoup(resp.text, "html.parser")
+        seen: set = set()
+        page = 1
+        while page <= _SEARCH_MAX_PAGES:
+            path = f"/suche?term={quote(query)}&tab=shows"
+            if page > 1:
+                path += f"&page={page}"
+            resp = _get(path)
+            resp.raise_for_status()
+            base = _page_base(resp)
+            soup = BeautifulSoup(resp.text, "html.parser")
 
-        container = soup.select_one("div.search-results-list > div > div.row.g-3")
-        if not container:
-            return []
+            page_results = _parse_search_page(soup, base, seen)
+            if not page_results:
+                break
+            results.extend(page_results)
 
-        results = []
-        seen = set()
-        for a in container.find_all("a", href=re.compile(r"/serie/[^/]+")):
-            href = a.get("href", "")
-            if not href or "/serie/" not in href:
-                continue
-            slug = href.rstrip("/").split("/serie/")[-1]
-            if "/" in slug or not slug or slug in seen:
-                continue
-            seen.add(slug)
-
-            col = a.find_parent("div", class_=re.compile(r"col")) or a.parent
-
-            name = ""
-            if col:
-                h = col.find(["h6", "h5", "h4", "h3"])
-                if h:
-                    name = h.get_text(strip=True)
-            name = name or a.get("title", "") or a.get_text(strip=True) or slug.replace("-", " ").title()
-
-            cover = ""
-            img = (col or a).find("img")
-            if img:
-                src = img.get("data-src") or img.get("src") or ""
-                if src and not src.startswith("data:"):
-                    cover = src if src.startswith("http") else base + src
-
-            year = None
-            if col:
-                y = col.find("span", class_="year") or col.find(class_="productionYear")
-                if y:
-                    year = y.get_text(strip=True) or None
-
-            results.append({
-                "title": name,
-                "url": f"{base}/serie/{slug}",
-                "type": "series",
-                "site": NAME,
-                "cover": cover or None,
-                "year": year,
-            })
+            next_page = _next_search_page(soup, page)
+            if next_page is None:
+                break
+            page = next_page
         return results
     except Exception:
-        return []
+        return results
 
 
 def get_links(url: str) -> list[dict]:
