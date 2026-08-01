@@ -38,6 +38,17 @@ function _sortSourcesByPref(sources, kind) {
   return [match, ...sources.filter(s => s !== match)];
 }
 
+// Like _sortSourcesByPref, but honours a user-picked site (from the modal's
+// Site picker) before falling back to the global per-kind preference.
+function _sortSourcesByOverride(sources, override, kind) {
+  if (!sources || sources.length <= 1) return sources;
+  if (override) {
+    const match = sources.find(s => s.site === override);
+    if (match) return [match, ...sources.filter(s => s !== match)];
+  }
+  return _sortSourcesByPref(sources, kind);
+}
+
 function _qHueFor(title) {
   let h = 0;
   for (let i = 0; i < (title || "").length; i++) h = (h * 31 + title.charCodeAt(i)) >>> 0;
@@ -437,6 +448,7 @@ function V3MovieModal({ series, onClose = () => {} }) {
   }, [sources, selectedSite, m.sources]);
 
   const primaryUrl = orderedSources.length ? orderedSources[0].url : (m.url || "");
+  const { hosters: liveHosters, selectedHoster, setSelectedHoster } = useHosterPicker(primaryUrl, orderedSources, lang);
 
   React.useEffect(() => {
     const handler = () => setIsFav(window.favourites?.has(m.title) ?? false);
@@ -454,6 +466,7 @@ function V3MovieModal({ series, onClose = () => {} }) {
     if (isServerMode) {
       const params = new URLSearchParams({ url: primaryUrl, lang, title: m.title });
       if (orderedSources.length > 1) params.set("all_urls", JSON.stringify(orderedSources));
+      if (selectedHoster) params.set("hoster", selectedHoster);
       try {
         const res = await fetch(`/api/download-direct?${params}`);
         const data = await res.json().catch(() => ({}));
@@ -469,7 +482,7 @@ function V3MovieModal({ series, onClose = () => {} }) {
     try {
       const ep = { url: primaryUrl, title: m.title, kind: "movie" };
       if (orderedSources.length > 1) ep.all_urls = orderedSources;
-      await window.liveActions.startDownload([ep], m.title, lang, "", "", m.cover || "");
+      await window.liveActions.startDownload([ep], m.title, lang, "", "", m.cover || "", selectedHoster || "");
       onClose();
     } catch (err) {
       console.warn("[movie modal] download:", err.message);
@@ -571,6 +584,30 @@ function V3MovieModal({ series, onClose = () => {} }) {
               })}
             </div>
           </div>
+
+          {/* Hoster — only when more than one is available for this link */}
+          {liveHosters.length > 1 && (
+            <div>
+              <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, letterSpacing: "0.1em", textTransform: "uppercase", color: v3.textMute, marginBottom: 8 }}>
+                Hoster
+              </div>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                {liveHosters.map(h => {
+                  const on = selectedHoster === h;
+                  return (
+                    <button key={h} onClick={() => setSelectedHoster(h)} style={{
+                      background: on ? v3.text : "transparent",
+                      color: on ? v3.bg : v3.text,
+                      border: `1px solid ${on ? v3.text : v3.borderSoft}`,
+                      padding: "6px 12px", borderRadius: 5,
+                      fontFamily: "'Geist Mono', monospace", fontSize: 11, fontWeight: 600,
+                      letterSpacing: "0.04em", cursor: "pointer",
+                    }}>{h}</button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Footer */}
@@ -583,7 +620,7 @@ function V3MovieModal({ series, onClose = () => {} }) {
               One file
             </div>
             <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10.5, color: v3.textMute, marginTop: 2 }}>
-              {lang} · {selectedSite || m.site || "—"} · via {hosters[0]}
+              {lang} · {selectedSite || m.site || "—"} · via {selectedHoster || hosters[0]}
             </div>
           </div>
           <div style={{ flex: 1 }} />
@@ -764,12 +801,14 @@ function V3MobileMovieSheet({ series, onClose = () => {} }) {
   }, [sources, selectedSite, m.sources]);
 
   const primaryUrl = orderedSources.length ? orderedSources[0].url : (m.url || "");
+  const { hosters: liveHosters, selectedHoster, setSelectedHoster } = useHosterPicker(primaryUrl, orderedSources, lang);
 
   const onStartDownload = async () => {
     setDl(true);
     if (isServerMode) {
       const params = new URLSearchParams({ url: primaryUrl, lang, title: m.title });
       if (orderedSources.length > 1) params.set("all_urls", JSON.stringify(orderedSources));
+      if (selectedHoster) params.set("hoster", selectedHoster);
       try {
         const res = await fetch(`/api/download-direct?${params}`);
         const data = await res.json().catch(() => ({}));
@@ -785,7 +824,7 @@ function V3MobileMovieSheet({ series, onClose = () => {} }) {
     try {
       const ep = { url: primaryUrl, title: m.title, kind: "movie" };
       if (orderedSources.length > 1) ep.all_urls = orderedSources;
-      await window.liveActions.startDownload([ep], m.title, lang, "", "", m.cover || "");
+      await window.liveActions.startDownload([ep], m.title, lang, "", "", m.cover || "", selectedHoster || "");
       onClose();
     } catch (err) {
       console.warn("[mobile movie sheet] download:", err.message);
@@ -870,11 +909,34 @@ function V3MobileMovieSheet({ series, onClose = () => {} }) {
             </div>
           </div>
 
+          {/* Hoster — only when more than one is available for this link */}
+          {liveHosters.length > 1 && (
+            <div>
+              <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 9.5, letterSpacing: "0.1em", textTransform: "uppercase", color: v3.textMute, marginBottom: 8 }}>
+                Hoster
+              </div>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                {liveHosters.map(h => {
+                  const on = selectedHoster === h;
+                  return (
+                    <button key={h} onClick={() => setSelectedHoster(h)} style={{
+                      background: on ? v3.text : "transparent", color: on ? v3.bg : v3.text,
+                      border: `1px solid ${on ? v3.text : v3.borderSoft}`,
+                      padding: "8px 12px", borderRadius: 5,
+                      fontFamily: "'Geist Mono', monospace", fontSize: 11, fontWeight: 600,
+                      cursor: "pointer",
+                    }}>{h}</button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
         </div>
 
         <div style={{ padding: "14px 20px", paddingBottom: "max(14px, env(safe-area-inset-bottom))", borderTop: `1px solid ${v3.borderSoft}`, display: "flex", flexDirection: "column", gap: 8 }}>
           <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10.5, color: v3.textMute, textAlign: "center" }}>
-            {lang} · {selectedSite || m.site || "—"} · via {hosters[0]}
+            {lang} · {selectedSite || m.site || "—"} · via {selectedHoster || hosters[0]}
           </div>
           {primaryUrl && (
             <button onClick={() => setPlaying({ title: m.title, ep: "—", episode_url: primaryUrl, lang, all_urls: orderedSources })} style={{

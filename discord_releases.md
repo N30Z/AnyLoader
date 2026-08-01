@@ -1,3 +1,9 @@
+### 1.14.0
+
+- Series/anime download modal now offers a Site picker (like movies already did) when a title was merged from multiple providers, plus a Hoster picker (VOE, Doodstream, ...) for both series and movie downloads
+
+- Fixed the desktop topbar showing a stale hardcoded version number instead of the running server's actual version
+
 ### 1.13.5
 
 - Moved the Push notifications switch into the notification center itself, next to the new test-notification bell — works for any user in any mode, and in server mode only reaches your own devices, never other users'; push delivers even when AnyLoader isn't open (that's the whole point of it)

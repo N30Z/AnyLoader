@@ -13,6 +13,10 @@ const SAMPLE_SEASONS = [];
 function V3Nav({ active = "home", query = "", onNavigate = () => {}, onSearch = () => {} }) {
   const isServerMode = !!window.SERVER_MODE;
   const currentUser  = window.CURRENT_USER || null;
+  const [version, setVersion] = React.useState(null);
+  React.useEffect(() => {
+    window.api?.info?.().then(d => { if (d?.version) setVersion(d.version); }).catch(() => {});
+  }, []);
 
   const handleLogout = async () => {
     try { await window.api?.logout(); } catch (_) {}
@@ -38,7 +42,7 @@ function V3Nav({ active = "home", query = "", onNavigate = () => {}, onSearch = 
         </span>
         {isServerMode
           ? <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 9, color: v3.textMute, letterSpacing: "0.06em", background: "oklch(0.22 0.01 270)", border: "1px solid oklch(0.28 0.01 270)", padding: "1px 5px", borderRadius: 4 }}>SERVER</span>
-          : <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, color: v3.textMute, letterSpacing: "0.04em" }}>v0.9</span>
+          : <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, color: v3.textMute, letterSpacing: "0.04em" }}>{version ? `v${version}` : ""}</span>
         }
       </button>
 
@@ -443,9 +447,14 @@ function V3DownloadModal({ series, onClose = () => {} }) {
   const year    = s.year || "—";
   const kind    = s.kind || "series";
   const match   = s.match ?? 1;
+  const sources = s.sources && s.sources.length > 1 ? s.sources : null;
+  const defaultSite = sources
+    ? (sources.find(so => so.site === _preferredSite(kind))?.site ?? sources[0].site)
+    : null;
 
   const [availLangs, setAvailLangs] = React.useState(langs);
   const [lang, setLang]           = React.useState(_matchLang(PREFS.downloads.defaultLang, langs));
+  const [selectedSite, setSelectedSite] = React.useState(defaultSite);
   const [sel, setSel]             = React.useState(() => {
     if (s.preselect && s.preselect.length) {
       return Object.fromEntries(s.preselect.map(p => [`${p.season}-${p.episode}`, true]));
@@ -518,7 +527,7 @@ function V3DownloadModal({ series, onClose = () => {} }) {
     seasons.forEach(sea => sea.episodes.forEach(ep => {
       if (!sel[`${sea.n}-${ep.n}`]) return;
       // Sort all_urls so the preferred site for this kind comes first.
-      const sortedUrls = _sortSourcesByPref(ep.allUrls, ep.movie ? "movie" : kind);
+      const sortedUrls = _sortSourcesByOverride(ep.allUrls, selectedSite, ep.movie ? "movie" : kind);
       const primaryUrl = sortedUrls && sortedUrls.length ? sortedUrls[0].url : ep.url;
       // Movies carry no season/episode — the backend keys off their absence to
       // file them under Movies/ rather than Series/.
@@ -539,6 +548,7 @@ function V3DownloadModal({ series, onClose = () => {} }) {
         if (ep.all_urls && ep.all_urls.length > 1) {
           params.set("all_urls", JSON.stringify(ep.all_urls));
         }
+        if (selectedHoster) params.set("hoster", selectedHoster);
         return params;
       });
       // Stage each download server-side — they show up in the queue with
@@ -564,7 +574,7 @@ function V3DownloadModal({ series, onClose = () => {} }) {
     }
 
     try {
-      await window.liveActions.startDownload(eps, s.title, lang, s.url || s.series_url || "", s.site || "", s.cover || "");
+      await window.liveActions.startDownload(eps, s.title, lang, s.url || s.series_url || "", s.site || "", s.cover || "", selectedHoster || "");
       onClose();
     } catch (err) {
       console.warn("[modal] download:", err.message);
@@ -579,7 +589,7 @@ function V3DownloadModal({ series, onClose = () => {} }) {
     const eps = [];
     seasons.forEach(sea => sea.episodes.forEach(ep => {
       if (!sel[`${sea.n}-${ep.n}`]) return;
-      const sortedUrls = _sortSourcesByPref(ep.allUrls, ep.movie ? "movie" : kind);
+      const sortedUrls = _sortSourcesByOverride(ep.allUrls, selectedSite, ep.movie ? "movie" : kind);
       const primaryUrl = sortedUrls && sortedUrls.length ? sortedUrls[0].url : ep.url;
       if (ep.movie) eps.push({ url: primaryUrl, title: ep.title, movie: true, all_urls: sortedUrls });
       else eps.push({ episode: ep.n, season: sea.n, url: primaryUrl, title: ep.title, all_urls: sortedUrls });
@@ -593,7 +603,7 @@ function V3DownloadModal({ series, onClose = () => {} }) {
           const res = await fetch("/api/helper/resolve", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ url: ep.url, lang, all_urls: ep.all_urls }),
+            body: JSON.stringify({ url: ep.url, lang, all_urls: ep.all_urls, hoster: selectedHoster || "" }),
           });
           data = await res.json();
         } catch (err) {
@@ -687,6 +697,23 @@ function V3DownloadModal({ series, onClose = () => {} }) {
     ? liveSeasons
     : (SAMPLE_SEASONS && SAMPLE_SEASONS.length ? SAMPLE_SEASONS : []);
 
+  // Hoster picker — anchored to the first selected episode/movie (or the
+  // first episode overall if nothing is selected yet), so the list stays
+  // relevant to what's actually about to be downloaded.
+  const firstEpForHosters = React.useMemo(() => {
+    for (const sea of seasons) {
+      for (const ep of sea.episodes) {
+        if (sel[`${sea.n}-${ep.n}`]) return ep;
+      }
+    }
+    return seasons[0]?.episodes?.[0] || null;
+  }, [seasons, sel]);
+  const hosterAnchorUrls = firstEpForHosters
+    ? _sortSourcesByOverride(firstEpForHosters.allUrls, selectedSite, firstEpForHosters.movie ? "movie" : kind)
+    : null;
+  const hosterAnchorUrl = hosterAnchorUrls && hosterAnchorUrls.length ? hosterAnchorUrls[0].url : (firstEpForHosters?.url || null);
+  const { hosters: liveHosters, selectedHoster, setSelectedHoster } = useHosterPicker(hosterAnchorUrl, hosterAnchorUrls, lang);
+
   // Helper library "already downloaded" detection (PLAN_local_playback.md Part B).
   const [helperMatch, setHelperMatch] = React.useState({ episodeFiles: new Map(), moviePath: null });
   React.useEffect(() => {
@@ -751,19 +778,51 @@ function V3DownloadModal({ series, onClose = () => {} }) {
               })}
             </div>
 
-            {/* Hosters + site */}
-            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-              {site !== "—" && (
+            {/* Site — clickable when merged from multiple providers */}
+            {sources ? (
+              <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", marginBottom: 10 }}>
+                {sources.map((so, i) => {
+                  const on = selectedSite === so.site;
+                  return (
+                    <button key={so.site} onClick={() => setSelectedSite(so.site)} style={{
+                      background: on ? v3.text : "transparent",
+                      color: on ? v3.bg : v3.text,
+                      border: `1px solid ${on ? v3.text : v3.borderSoft}`,
+                      padding: "3px 8px", borderRadius: 4,
+                      fontFamily: "'Geist Mono', monospace", fontSize: 10, fontWeight: 600,
+                      letterSpacing: "0.06em", textTransform: "uppercase", cursor: "pointer",
+                      display: "flex", alignItems: "center", gap: 5,
+                    }}>
+                      {so.site}
+                      {i > 0 && !on && <span style={{ fontSize: 8.5, opacity: 0.5, textTransform: "uppercase" }}>fallback</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : site !== "—" && (
+              <div style={{ marginBottom: 10 }}>
                 <span style={{
                   fontFamily: "'Geist Mono', monospace", fontSize: 10, color: v3.textMute,
                   padding: "3px 8px", border: `1px solid ${v3.borderSoft}`, borderRadius: 4,
                   textTransform: "uppercase", letterSpacing: "0.06em",
                 }}>{site}</span>
-              )}
-              {hosters.length > 0 && (
-                <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, color: v3.textMute, margin: "0 2px" }}>·</span>
-              )}
-              {hosters.map(h => (
+              </div>
+            )}
+
+            {/* Hosters — clickable when more than one is available for the current pick */}
+            <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+              {liveHosters.length > 1 ? liveHosters.map(h => {
+                const on = selectedHoster === h;
+                return (
+                  <button key={h} onClick={() => setSelectedHoster(h)} style={{
+                    background: on ? v3.text : "transparent",
+                    color: on ? v3.bg : v3.textDim,
+                    border: `1px solid ${on ? v3.text : v3.borderSoft}`,
+                    padding: "3px 8px", borderRadius: 4,
+                    fontFamily: "'Geist Mono', monospace", fontSize: 10, fontWeight: 600, cursor: "pointer",
+                  }}>{h}</button>
+                );
+              }) : hosters.map(h => (
                 <span key={h} style={{
                   fontFamily: "'Geist Mono', monospace", fontSize: 10, color: v3.textDim,
                   padding: "3px 8px", border: `1px solid ${v3.borderSoft}`, borderRadius: 4,
@@ -937,7 +996,7 @@ function V3DownloadModal({ series, onClose = () => {} }) {
                               } else if (helperPath) {
                                 setPlayItem({ title: s.title, ep: epKey, helper_path: helperPath });
                               } else {
-                                const _su = _sortSourcesByPref(ep.allUrls, kind);
+                                const _su = _sortSourcesByOverride(ep.allUrls, selectedSite, kind);
                                 setPlayItem({ title: s.title, ep: epKey, episode_url: _su && _su.length ? _su[0].url : ep.url, lang, all_urls: _su });
                               }
                             }}

@@ -63,11 +63,15 @@ const api = {
   },
 
   /* ── Downloads & queue ──────────────────────────────────────────── */
-  async download(episodes, animeTitle, language, seriesUrl, site, cover) {
+  async download(episodes, animeTitle, language, seriesUrl, site, cover, hoster) {
     return (await _fetch("POST", "/api/download", {
       episodes, anime_title: animeTitle, language,
-      series_url: seriesUrl || "", site: site || "", cover: cover || "",
+      series_url: seriesUrl || "", site: site || "", cover: cover || "", hoster: hoster || "",
     })).ids;
+  },
+  async hosters(url, allUrls, lang) {
+    const data = await _fetch("POST", "/api/hosters", { url, all_urls: allUrls || [], lang: lang || "" });
+    return data.hosters || [];
   },
   async queueStatus()             { return (await _fetch("GET", "/api/queue-status")).queue; },
   async cancelDownload(id)        { return _fetch("POST", `/api/queue/cancel/${id}`); },
