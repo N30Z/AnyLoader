@@ -1,3 +1,13 @@
+### 1.15.0
+
+- Downloaded files now get their audio/subtitle language stamped in the container metadata (de-dub/en-sub/de-sub) instead of showing up as "und" (undefined) in Plex/Jellyfin/mpv/VLC
+
+- Fixed auto-download sometimes fetching the wrong language — it now uses the language configured on the subscription itself instead of the global default language preference
+
+- Fixed auto-download downloading a series' entire back-catalogue the moment it was turned on — it now only downloads episodes that appear from activation onward
+
+- Turning on auto-download for a subscription now shows a language picker so you can confirm which language to auto-download for that series
+
 ### 1.14.3
 
 - s.to search now filters to series only (appends &tab=shows) and follows pagination to collect results across all result pages instead of just the first
