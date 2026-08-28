@@ -998,6 +998,8 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
   const [availLangs, setAvailLangs] = React.useState(langs);
   const [lang, setLang]           = React.useState(_matchLang(PREFS.downloads.defaultLang, langs));
   const [selectedSite, setSelectedSite] = React.useState(defaultSite);
+  const [openEpSources, setOpenEpSources] = React.useState({});
+  const [epSourcesCache, setEpSourcesCache] = React.useState({});
   const [sel, setSel]             = React.useState(() => {
     if (s.preselect && s.preselect.length) {
       return Object.fromEntries(s.preselect.map(p => [`${p.season}-${p.episode}`, true]));
@@ -1107,6 +1109,76 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
       console.warn("[mobile sheet] subscribe:", err.message);
     } finally {
       setSubscribing(false);
+    }
+  };
+
+  const toggleEpSources = async (sea, ep, e) => {
+    e?.stopPropagation?.();
+    const key = `${sea.n}-${ep.n}`;
+    const isOpen = openEpSources[key];
+    setOpenEpSources(o => ({ ...o, [key]: !o[key] }));
+
+    // Fetch sources if not cached yet
+    if (!isOpen && !epSourcesCache[key]) {
+      setEpSourcesCache(c => ({ ...c, [key]: { loading: true, error: null, list: [] } }));
+      try {
+        const result = await window.api.hosters(ep.url, ep.allUrls, lang);
+        const sources = result.sources || [];
+        setEpSourcesCache(c => ({ ...c, [key]: { loading: false, error: null, list: sources } }));
+      } catch (err) {
+        console.warn("[mobile-sheet] toggleEpSources:", err.message);
+        setEpSourcesCache(c => ({ ...c, [key]: { loading: false, error: err.message, list: [] } }));
+      }
+    }
+  };
+
+  const onPlaySource = (sea, ep, source) => {
+    const epKey = `S${String(sea.n).padStart(2,"0")}E${String(ep.n).padStart(2,"0")}`;
+    setPlayItem({
+      title: s.title,
+      ep: epKey,
+      episode_url: source.url,
+      lang: source.language || lang,
+      all_urls: ep.allUrls,
+      hoster: source.hoster,
+    });
+  };
+
+  const onDownloadSource = async (sea, ep, source) => {
+    const isServerMode = !!window.SERVER_MODE;
+    const sourceEpisode = ep.movie
+      ? { url: source.url, title: ep.title, movie: true, all_urls: ep.allUrls }
+      : { episode: ep.n, season: sea.n, url: source.url, title: ep.title, all_urls: ep.allUrls };
+
+    if (isServerMode) {
+      const seriesUrl = s.url || s.series_url || "";
+      const params = new URLSearchParams({ url: source.url, lang: source.language || lang, title: s.title, series_url: seriesUrl });
+      if (!ep.movie) {
+        params.set("season", ep.n);
+        params.set("episode", ep.n);
+      }
+      if (ep.allUrls && ep.allUrls.length > 1) {
+        params.set("all_urls", JSON.stringify(ep.allUrls));
+      }
+      params.set("hoster", source.hoster || "");
+      try {
+        const res = await fetch(`/api/download-direct?${params}`);
+        const data = await res.json().catch(() => ({}));
+        if (!data.success) {
+          alert(data.error || "Could not start download.");
+        }
+      } catch (err) {
+        console.warn("[mobile-sheet] download-direct:", err.message);
+      }
+    } else {
+      try {
+        await window.liveActions.startDownload(
+          [sourceEpisode], s.title, source.language || lang,
+          s.url || s.series_url || "", s.site || "", s.cover || "", source.hoster || ""
+        );
+      } catch (err) {
+        console.warn("[mobile-sheet] download source:", err.message);
+      }
     }
   };
 
@@ -1394,8 +1466,11 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
               const epKey = `S${String(season.n).padStart(2,"0")}E${String(ep.n).padStart(2,"0")}`;
               const helperPath = ep.movie ? helperMatch.moviePath : helperMatch.episodeFiles.get(epKey);
               const watched = ep.watched || (helperPath && _isFinishedProgress(progressMap["helper:" + helperPath]));
+              const isSourcesOpen = openEpSources[key];
+              const sourceCache = epSourcesCache[key];
               return (
-                <label key={key} onClick={(e) => {
+                <div key={key}>
+                <label onClick={(e) => {
                   e.preventDefault();
                   setSel(s => ({ ...s, [key]: !s[key] }));
                 }} style={{
@@ -1468,7 +1543,92 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
                       <Icon name="play" size={10} />
                     </button>
                   )}
+                  <button
+                    title="Show all sources"
+                    onClick={(e) => toggleEpSources(season, ep, e)}
+                    style={{
+                      background: "transparent", border: `1px solid ${v3.borderSoft}`,
+                      color: v3.textDim, width: 24, height: 24, borderRadius: 4,
+                      display: "flex", alignItems: "center", justifyContent: "center",
+                      cursor: "pointer", flexShrink: 0, transition: "transform 0.15s",
+                      transform: isSourcesOpen ? "rotate(180deg)" : "none",
+                    }}
+                  >
+                    <Icon name="chevron-down" size={10} />
+                  </button>
                 </label>
+
+                {isSourcesOpen && (
+                  <div style={{
+                    padding: "10px 20px 10px 42px", background: `${v3.bg}cc`,
+                    display: "flex", flexDirection: "column", gap: 8,
+                  }}>
+                    {sourceCache?.loading && (
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, fontFamily: "Geist, sans-serif", fontSize: 12, color: v3.textMute }}>
+                        <V3MiniSpinner color={v3.textMute} />
+                        Loading sources…
+                      </div>
+                    )}
+                    {sourceCache?.error && (
+                      <div style={{ fontFamily: "Geist, sans-serif", fontSize: 12, color: "#ef4444" }}>
+                        Failed to load sources: {sourceCache.error}
+                      </div>
+                    )}
+                    {!sourceCache?.loading && !sourceCache?.error && (!sourceCache?.list || sourceCache.list.length === 0) && (
+                      <div style={{ fontFamily: "Geist, sans-serif", fontSize: 12, color: v3.textMute }}>
+                        No additional sources found
+                      </div>
+                    )}
+                    {sourceCache?.list && sourceCache.list.map((source, idx) => (
+                      <div key={idx} style={{
+                        display: "flex", alignItems: "center", gap: 10,
+                        padding: "8px 10px", borderRadius: 6, background: v3.bgCard || `${v3.bg}80`,
+                        border: `1px solid ${v3.borderSoft}`,
+                      }}>
+                        <span style={{
+                          flex: 1, fontFamily: "'Geist Mono', monospace", fontSize: 11,
+                          color: v3.text, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+                        }}>
+                          {source.site} · {source.hoster}
+                        </span>
+                        {source.language && (
+                          <span style={{
+                            fontFamily: "'Geist Mono', monospace", fontSize: 9, color: v3.textMute,
+                            background: v3.borderSoft, padding: "2px 6px", borderRadius: 3,
+                            textTransform: "uppercase", letterSpacing: "0.04em", flexShrink: 0,
+                          }}>
+                            {source.language}
+                          </span>
+                        )}
+                        <button
+                          title="Play this source"
+                          onClick={(e) => { e.preventDefault(); e.stopPropagation(); onPlaySource(season, ep, source); }}
+                          style={{
+                            background: "transparent", border: `1px solid ${v3.borderSoft}`,
+                            color: v3.textDim, width: 24, height: 24, borderRadius: 4,
+                            display: "flex", alignItems: "center", justifyContent: "center",
+                            cursor: "pointer", flexShrink: 0,
+                          }}
+                        >
+                          <Icon name="play" size={10} />
+                        </button>
+                        <button
+                          title="Download this source"
+                          onClick={(e) => { e.preventDefault(); e.stopPropagation(); onDownloadSource(season, ep, source); }}
+                          style={{
+                            background: "transparent", border: `1px solid ${v3.borderSoft}`,
+                            color: v3.textDim, width: 24, height: 24, borderRadius: 4,
+                            display: "flex", alignItems: "center", justifyContent: "center",
+                            cursor: "pointer", flexShrink: 0,
+                          }}
+                        >
+                          <Icon name="download" size={10} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                </div>
               );
             })}
           </div>

@@ -2,8 +2,14 @@
 // (desktop: v3-screens-2.jsx, mobile: v3-mobile-screens.jsx).
 const CHANGELOG = [
   {
-    version: "1.14.3",
+    version: "1.14.4",
     label: "current",
+    entries: [
+      "Mobile view now shows the per-episode alternate sources picker (chevron on each episode row) that desktop already had — expand to see all site/hoster/language combinations and play or download a specific one",
+    ],
+  },
+  {
+    version: "1.14.3",
     entries: [
       "s.to search now filters to series only (appends &tab=shows) and follows pagination to collect results across all result pages instead of just the first",
     ],
