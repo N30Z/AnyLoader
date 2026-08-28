@@ -528,6 +528,11 @@ def _extract_one(
     if not hoster_url:
         return None, hoster_url, False
 
+    # If the site already provided a pre-resolved direct URL, use it.
+    direct_from_link = link.get("direct") or link.get("direct_url")
+    if direct_from_link:
+        return direct_from_link, hoster_url, False
+
     # Check extraction cache before hitting the network.
     with _extraction_cache_lock:
         if hoster_url in _extraction_cache:
@@ -553,6 +558,19 @@ def _extract_one(
             return None, hoster_url, False
 
     extractor = get_extractor_for_url(resolved_url)
+    # Special-case: Filmo minted tokens (filmo.to/n/...) that reference hosters
+    # like Byse may still be on the filmo domain but need the hoster extractor.
+    if (not extractor) and "/n/" in resolved_url:
+        hoster_name = (link.get('hoster') or '').lower()
+        if 'byse' in hoster_name:
+            try:
+                ext = get_extractor_for_url('https://byse.to')
+                if ext and hasattr(ext, 'extract'):
+                    direct = ext.extract(resolved_url)
+                    if direct:
+                        return direct, resolved_url, False
+            except Exception:
+                pass
     if not extractor:
         log_unknown_provider(resolved_url)
         return None, resolved_url, True  # is_unknown — caller adds to unknown_links

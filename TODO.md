@@ -87,3 +87,10 @@
 All bugs tracked in earlier audit passes (memory leaks/crashes, response validation,
 poll/race conditions, JSON parsing, timeouts) have been fixed. See git history for
 details — this section is intentionally kept empty until new bugs are found.
+
+
+## Idea
+
+User can "open" single episodes/results, for the case, that a link is broken or a language mismatch is happening.
+within the semi-dropdown is a list of all providers, found for that episode/movie with a play and download button.
+The current structure shouldnt change, just extend it with a small triangular button, to extend the card/list-entry, to display the short list of providers.

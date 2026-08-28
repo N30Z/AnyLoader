@@ -209,6 +209,17 @@ def cmd_pipe(url: str):
         hoster = link.get("hoster", "?")
         print(f"  [{i}] {hoster} ({lang}) → {hoster_url}")
 
+        # If the link already points to an HLS playlist or other direct media URL,
+        # treat it as resolved and return immediately (no extractor required).
+        try:
+            if hoster_url and re.search(r"(\.m3u8($|\?)|/master\.m3u8)", hoster_url, re.IGNORECASE):
+                _header("Resolved media URL")
+                print(f"  {hoster_url}")
+                _hr()
+                return
+        except Exception:
+            pass
+
         extractor = get_extractor_for_url(hoster_url)
         if not extractor:
             log_unknown_provider(hoster_url)
