@@ -288,8 +288,9 @@ function useHosterPicker(url, allUrls, lang) {
     if (!url || !window.api?.hosters) { setHosters([]); return; }
     let cancelled = false;
     window.api.hosters(url, allUrls, lang)
-      .then(list => {
+      .then(result => {
         if (cancelled) return;
+        const list = result.hosters || result || [];
         setHosters(list);
         const pref = (window.PREFS || PREFS)?.downloads?.preferredHoster;
         setSelectedHoster(prev => {
@@ -603,6 +604,7 @@ function V3VideoPlayer({ item, onClose }) {
     } else if (item.episode_url) {
       const body = { url: item.episode_url, lang: item.lang || "" };
       if (item.all_urls && item.all_urls.length > 1) body.all_urls = item.all_urls;
+      if (item.hoster) body.hoster = item.hoster;
       Promise.all([
         fetch("/api/stream-play", {
           method: "POST",

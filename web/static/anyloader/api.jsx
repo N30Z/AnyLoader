@@ -71,7 +71,7 @@ const api = {
   },
   async hosters(url, allUrls, lang) {
     const data = await _fetch("POST", "/api/hosters", { url, all_urls: allUrls || [], lang: lang || "" });
-    return data.hosters || [];
+    return { hosters: data.hosters || [], sources: data.sources || [] };
   },
   async queueStatus()             { return (await _fetch("GET", "/api/queue-status")).queue; },
   async cancelDownload(id)        { return _fetch("POST", `/api/queue/cancel/${id}`); },

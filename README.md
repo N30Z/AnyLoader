@@ -25,6 +25,7 @@ A self-hosted download manager and streaming aggregator for anime, series, and m
 
 - **Multi-provider search** — AniWorld.to, S.to, Movie4k.sx, Filmpalast.to, Aether.mom, KinoGer.com, MegaKino4.org, Moflix-Stream.xyz, Einschalten.in, HDFilme.win
 - **Episode tree** — browse series → season → episode with bulk-select
+- **Per-episode alternate sources** — expand any episode to see all available providers/hosters/languages; pick a different mirror if the default link is broken or language unavailable
 - **Parallel downloads** — chunked HTTP and HLS (via yt-dlp / ffmpeg fallback)
 - **Download queue** — real-time progress, speed, ETA polling; cancel or restart entries
 - **Watch progress** — resume from where you left off, in-browser playback (HLS via hls.js)
@@ -224,6 +225,8 @@ tests/                   # pytest test suite
 | GET | `/api/popular-new-aether` | Aether.mom movies grid |
 | GET | `/api/popular-new-aether-series` | Aether.mom series grid |
 | GET | `/api/media-stats` | Library stats (series, episodes, size) |
+| POST | `/api/hosters` | List hosters for an episode + full source details (site/hoster/language/url) for per-episode provider picker |
+| GET/POST | `/api/stream-play` | Resolve hoster links and return a proxied stream URL (supports optional `hoster` param to target specific provider) |
 | GET/POST | `/api/subscriptions` | List / create subscriptions |
 | GET/PUT/DELETE | `/api/subscriptions/<id>` | Get, update, or delete a subscription |
 | GET/POST | `/api/subscriptions/check-url` | Validate a series URL for subscription |
@@ -259,7 +262,6 @@ These endpoints are only available when the server is started with `--serv`.
 | GET | `/api/user/downloads` | Current user's download history |
 | GET | `/api/download-direct` | Resolve + stage a server-side direct download (queued, converted to MP4) |
 | GET | `/api/download-direct/fetch/<id>` | Download the finished staged file, then delete it |
-| GET/POST | `/api/stream-play` | Resolve hoster links and return a proxied stream URL |
 | GET | `/api/stream-proxy` | Proxy a CDN media URL (HLS playlists rewritten, Range supported) |
 
 Staged direct downloads are capped per user (`DIRECT_DOWNLOAD_LIMIT`) and auto-expire ~30 minutes after becoming ready if not fetched.

@@ -55,6 +55,7 @@
 
 - [X] Add `reload_modules()` call to a `/api/admin/reload` endpoint for hot-reloading modules without restart
 - [X] Subscription system (`/api/subscriptions/*`) — Full implementation with auto-download using default language from preferences
+- [X] Per-episode alternate sources picker — expand any episode to see all available providers/hosters/languages with per-source play & download buttons (for broken links and language mismatches)
 - [ ] Persist queue to disk so in-progress downloads survive a server restart
 - [ ] Add per-episode title to queue entries (currently shows `anime_title` for all episodes)
 - [ ] Plex integration routes (`/api/plex/*`)
@@ -87,10 +88,3 @@
 All bugs tracked in earlier audit passes (memory leaks/crashes, response validation,
 poll/race conditions, JSON parsing, timeouts) have been fixed. See git history for
 details — this section is intentionally kept empty until new bugs are found.
-
-
-## Idea
-
-User can "open" single episodes/results, for the case, that a link is broken or a language mismatch is happening.
-within the semi-dropdown is a list of all providers, found for that episode/movie with a play and download button.
-The current structure shouldnt change, just extend it with a small triangular button, to extend the card/list-entry, to display the short list of providers.

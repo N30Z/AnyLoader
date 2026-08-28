@@ -477,6 +477,8 @@ function V3DownloadModal({ series, onClose = () => {} }) {
   const [auto, setAuto]   = React.useState(s.auto   ?? false);
   const [notify, setNotify] = React.useState(s.notify ?? true);
   const [isFav, setIsFav] = React.useState(() => window.favourites?.has(s.title) ?? false);
+  const [openEpSources, setOpenEpSources] = React.useState({});
+  const [epSourcesCache, setEpSourcesCache] = React.useState({});
   const total = Object.values(sel).filter(Boolean).length;
 
   React.useEffect(() => {
@@ -495,6 +497,76 @@ function V3DownloadModal({ series, onClose = () => {} }) {
     if (!id || !window.api?.updateSubscription) return;
     try { await window.api.updateSubscription(id, patch); }
     catch (err) { console.warn("[modal] updateSubscription:", err.message); }
+  };
+
+  const toggleEpSources = async (sea, ep, e) => {
+    e?.stopPropagation?.();
+    const key = `${sea.n}-${ep.n}`;
+    const isOpen = openEpSources[key];
+    setOpenEpSources(o => ({ ...o, [key]: !o[key] }));
+
+    // Fetch sources if not cached yet
+    if (!isOpen && !epSourcesCache[key]) {
+      setEpSourcesCache(c => ({ ...c, [key]: { loading: true, error: null, list: [] } }));
+      try {
+        const result = await window.api.hosters(ep.url, ep.allUrls, lang);
+        const sources = result.sources || [];
+        setEpSourcesCache(c => ({ ...c, [key]: { loading: false, error: null, list: sources } }));
+      } catch (err) {
+        console.warn("[modal] toggleEpSources:", err.message);
+        setEpSourcesCache(c => ({ ...c, [key]: { loading: false, error: err.message, list: [] } }));
+      }
+    }
+  };
+
+  const onPlaySource = (sea, ep, source) => {
+    const epKey = `S${String(sea.n).padStart(2,"0")}E${String(ep.n).padStart(2,"0")}`;
+    setPlayItem({
+      title: s.title,
+      ep: epKey,
+      episode_url: source.url,
+      lang: source.language || lang,
+      all_urls: ep.allUrls,
+      hoster: source.hoster,
+    });
+  };
+
+  const onDownloadSource = async (sea, ep, source) => {
+    const isServerMode = !!window.SERVER_MODE;
+    const sourceEpisode = ep.movie
+      ? { url: source.url, title: ep.title, movie: true, all_urls: ep.allUrls }
+      : { episode: ep.n, season: sea.n, url: source.url, title: ep.title, all_urls: ep.allUrls };
+
+    if (isServerMode) {
+      const seriesUrl = s.url || s.series_url || "";
+      const params = new URLSearchParams({ url: source.url, lang: source.language || lang, title: s.title, series_url: seriesUrl });
+      if (!ep.movie) {
+        params.set("season", ep.n);
+        params.set("episode", ep.n);
+      }
+      if (ep.allUrls && ep.allUrls.length > 1) {
+        params.set("all_urls", JSON.stringify(ep.allUrls));
+      }
+      params.set("hoster", source.hoster || "");
+      try {
+        const res = await fetch(`/api/download-direct?${params}`);
+        const data = await res.json().catch(() => ({}));
+        if (!data.success) {
+          alert(data.error || "Could not start download.");
+        }
+      } catch (err) {
+        console.warn("[modal] download-direct:", err.message);
+      }
+    } else {
+      try {
+        await window.liveActions.startDownload(
+          [sourceEpisode], s.title, source.language || lang,
+          s.url || s.series_url || "", s.site || "", s.cover || "", source.hoster || ""
+        );
+      } catch (err) {
+        console.warn("[modal] download source:", err.message);
+      }
+    }
   };
 
   const onSubscribe = async () => {
@@ -931,86 +1003,178 @@ function V3DownloadModal({ series, onClose = () => {} }) {
                     const epKey = `S${String(season.n).padStart(2,"0")}E${String(ep.n).padStart(2,"0")}`;
                     const helperPath = ep.movie ? helperMatch.moviePath : helperMatch.episodeFiles.get(epKey);
                     const watched = ep.watched || (helperPath && _isFinishedProgress(progressMap["helper:" + helperPath]));
+                    const isSourcesOpen = openEpSources[key];
+                    const sourceCache = epSourcesCache[key];
                     return (
-                      <label key={key} style={{
-                        display: "flex", alignItems: "center", gap: 14, padding: "8px 32px 8px 56px",
-                        cursor: "pointer", borderTop: `1px solid ${v3.borderSoft}30`,
-                        background: checked ? `${v3.text}05` : "transparent",
-                      }} onClick={(e) => {
-                        // controlled via state
-                        e.preventDefault();
-                        setSel(s => ({ ...s, [key]: !s[key] }));
-                      }}>
-                        <div style={{
-                          width: 16, height: 16, borderRadius: 3,
-                          border: `1.5px solid ${checked ? v3.text : v3.borderSoft}`,
-                          background: checked ? v3.text : "transparent",
-                          display: "flex", alignItems: "center", justifyContent: "center",
-                          flexShrink: 0,
+                      <div key={key}>
+                        <label style={{
+                          display: "flex", alignItems: "center", gap: 14, padding: "8px 32px 8px 56px",
+                          cursor: "pointer", borderTop: `1px solid ${v3.borderSoft}30`,
+                          background: checked ? `${v3.text}05` : "transparent",
+                        }} onClick={(e) => {
+                          // controlled via state
+                          e.preventDefault();
+                          setSel(s => ({ ...s, [key]: !s[key] }));
                         }}>
-                          {checked && <Icon name="check" size={11} style={{ color: v3.bg }} />}
-                        </div>
-                        <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10.5, color: v3.textMute, width: 32 }}>
-                          E{String(ep.n).padStart(2, "0")}
-                        </span>
-                        <span style={{ flex: 1, fontFamily: "Geist, sans-serif", fontSize: 12.5, color: v3.text }}>
-                          {ep.title}
-                        </span>
-                        {ep.langs && ep.langs.length > 0 && ep.langs.length !== availLangs.length && (
-                          <div style={{ display: "flex", gap: 2, flexShrink: 0 }}>
-                            {availLangs.map(l => {
-                              const has = ep.langs.includes(l);
-                              const abbr = l === "German Dub" ? "GD" : l === "German Sub" ? "GS" : l === "English Sub" ? "ES" : l === "English Dub" ? "ED" : l.slice(0,2).toUpperCase();
-                              return (
-                                <span key={l} title={has ? l : `Missing: ${l}`} style={{
-                                  fontFamily: "'Geist Mono', monospace", fontSize: 8, fontWeight: 700,
-                                  padding: "1px 3px", borderRadius: 2,
-                                  background: has ? "rgba(34,197,94,0.15)" : "rgba(239,68,68,0.15)",
-                                  color: has ? "#22c55e" : "#ef4444",
-                                  letterSpacing: "0.04em",
-                                }}>{abbr}</span>
-                              );
-                            })}
+                          <div style={{
+                            width: 16, height: 16, borderRadius: 3,
+                            border: `1.5px solid ${checked ? v3.text : v3.borderSoft}`,
+                            background: checked ? v3.text : "transparent",
+                            display: "flex", alignItems: "center", justifyContent: "center",
+                            flexShrink: 0,
+                          }}>
+                            {checked && <Icon name="check" size={11} style={{ color: v3.bg }} />}
                           </div>
-                        )}
-                        {(ep.dl || ep.dlByUser || helperPath) && (
-                          <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 9.5, color: v3.active, textTransform: "uppercase", letterSpacing: "0.08em" }}>
-                            {ep.dlByUser && !ep.dl && !helperPath ? "DOWNLOADED" : "ON DISK"}
+                          <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10.5, color: v3.textMute, width: 32 }}>
+                            E{String(ep.n).padStart(2, "0")}
                           </span>
-                        )}
-                        {watched && (
-                          <span title="Already watched" style={{ display: "flex", alignItems: "center", gap: 3, fontFamily: "'Geist Mono', monospace", fontSize: 9.5, color: v3.textMute, textTransform: "uppercase", letterSpacing: "0.08em" }}>
-                            <Icon name="check" size={10} /> WATCHED
+                          <span style={{ flex: 1, fontFamily: "Geist, sans-serif", fontSize: 12.5, color: v3.text }}>
+                            {ep.title}
                           </span>
-                        )}
-                        <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10.5, color: v3.textMute }}>
-                          {ep.runtime}
-                        </span>
-                        {(ep.localPath || helperPath || ep.url) && (
+                          {ep.langs && ep.langs.length > 0 && ep.langs.length !== availLangs.length && (
+                            <div style={{ display: "flex", gap: 2, flexShrink: 0 }}>
+                              {availLangs.map(l => {
+                                const has = ep.langs.includes(l);
+                                const abbr = l === "German Dub" ? "GD" : l === "German Sub" ? "GS" : l === "English Sub" ? "ES" : l === "English Dub" ? "ED" : l.slice(0,2).toUpperCase();
+                                return (
+                                  <span key={l} title={has ? l : `Missing: ${l}`} style={{
+                                    fontFamily: "'Geist Mono', monospace", fontSize: 8, fontWeight: 700,
+                                    padding: "1px 3px", borderRadius: 2,
+                                    background: has ? "rgba(34,197,94,0.15)" : "rgba(239,68,68,0.15)",
+                                    color: has ? "#22c55e" : "#ef4444",
+                                    letterSpacing: "0.04em",
+                                  }}>{abbr}</span>
+                                );
+                              })}
+                            </div>
+                          )}
+                          {(ep.dl || ep.dlByUser || helperPath) && (
+                            <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 9.5, color: v3.active, textTransform: "uppercase", letterSpacing: "0.08em" }}>
+                              {ep.dlByUser && !ep.dl && !helperPath ? "DOWNLOADED" : "ON DISK"}
+                            </span>
+                          )}
+                          {watched && (
+                            <span title="Already watched" style={{ display: "flex", alignItems: "center", gap: 3, fontFamily: "'Geist Mono', monospace", fontSize: 9.5, color: v3.textMute, textTransform: "uppercase", letterSpacing: "0.08em" }}>
+                              <Icon name="check" size={10} /> WATCHED
+                            </span>
+                          )}
+                          <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10.5, color: v3.textMute }}>
+                            {ep.runtime}
+                          </span>
+
+                          {/* Expand sources button */}
                           <button
-                            title="Watch now"
-                            onClick={(e) => {
-                              e.preventDefault(); e.stopPropagation();
-                              if (ep.localPath) {
-                                setPlayItem({ title: s.title, ep: epKey, file_path: ep.localPath });
-                              } else if (helperPath) {
-                                setPlayItem({ title: s.title, ep: epKey, helper_path: helperPath });
-                              } else {
-                                const _su = _sortSourcesByOverride(ep.allUrls, selectedSite, kind);
-                                setPlayItem({ title: s.title, ep: epKey, episode_url: _su && _su.length ? _su[0].url : ep.url, lang, all_urls: _su });
-                              }
-                            }}
+                            title="Show all sources"
+                            onClick={(e) => toggleEpSources(season, ep, e)}
                             style={{
                               background: "transparent", border: `1px solid ${v3.borderSoft}`,
                               color: v3.textDim, width: 24, height: 24, borderRadius: 4,
                               display: "flex", alignItems: "center", justifyContent: "center",
-                              cursor: "pointer", flexShrink: 0,
+                              cursor: "pointer", flexShrink: 0, transition: "transform 0.15s",
+                              transform: isSourcesOpen ? "rotate(180deg)" : "none",
                             }}
                           >
-                            <Icon name="play" size={10} />
+                            <Icon name="chevron-down" size={10} />
                           </button>
+
+                          {(ep.localPath || helperPath || ep.url) && (
+                            <button
+                              title="Watch now"
+                              onClick={(e) => {
+                                e.preventDefault(); e.stopPropagation();
+                                if (ep.localPath) {
+                                  setPlayItem({ title: s.title, ep: epKey, file_path: ep.localPath });
+                                } else if (helperPath) {
+                                  setPlayItem({ title: s.title, ep: epKey, helper_path: helperPath });
+                                } else {
+                                  const _su = _sortSourcesByOverride(ep.allUrls, selectedSite, kind);
+                                  setPlayItem({ title: s.title, ep: epKey, episode_url: _su && _su.length ? _su[0].url : ep.url, lang, all_urls: _su });
+                                }
+                              }}
+                              style={{
+                                background: "transparent", border: `1px solid ${v3.borderSoft}`,
+                                color: v3.textDim, width: 24, height: 24, borderRadius: 4,
+                                display: "flex", alignItems: "center", justifyContent: "center",
+                                cursor: "pointer", flexShrink: 0,
+                              }}
+                            >
+                              <Icon name="play" size={10} />
+                            </button>
+                          )}
+                        </label>
+
+                        {/* Sources expand panel */}
+                        {isSourcesOpen && (
+                          <div style={{
+                            padding: "12px 32px 12px 80px", background: `${v3.bg}cc`,
+                            borderTop: `1px solid ${v3.borderSoft}30`, display: "flex", flexDirection: "column", gap: 8,
+                          }}>
+                            {sourceCache?.loading && (
+                              <div style={{ display: "flex", alignItems: "center", gap: 8, fontFamily: "Geist, sans-serif", fontSize: 12, color: v3.textMute }}>
+                                <V3MiniSpinner color={v3.textMute} />
+                                Loading sources…
+                              </div>
+                            )}
+                            {sourceCache?.error && (
+                              <div style={{ fontFamily: "Geist, sans-serif", fontSize: 12, color: "#ef4444" }}>
+                                Failed to load sources: {sourceCache.error}
+                              </div>
+                            )}
+                            {!sourceCache?.loading && !sourceCache?.error && (!sourceCache?.list || sourceCache.list.length === 0) && (
+                              <div style={{ fontFamily: "Geist, sans-serif", fontSize: 12, color: v3.textMute }}>
+                                No additional sources found
+                              </div>
+                            )}
+                            {sourceCache?.list && sourceCache.list.map((source, idx) => (
+                              <div key={idx} style={{
+                                display: "flex", alignItems: "center", gap: 10,
+                                padding: "8px 10px", borderRadius: 6, background: v3.bgCard || `${v3.bg}80`,
+                                border: `1px solid ${v3.borderSoft}`,
+                              }}>
+                                <span style={{
+                                  flex: 1, fontFamily: "'Geist Mono', monospace", fontSize: 11,
+                                  color: v3.text,
+                                }}>
+                                  {source.site} · {source.hoster}
+                                </span>
+                                {source.language && (
+                                  <span style={{
+                                    fontFamily: "'Geist Mono', monospace", fontSize: 9, color: v3.textMute,
+                                    background: v3.borderSoft, padding: "2px 6px", borderRadius: 3,
+                                    textTransform: "uppercase", letterSpacing: "0.04em",
+                                  }}>
+                                    {source.language}
+                                  </span>
+                                )}
+                                <button
+                                  title="Play this source"
+                                  onClick={(e) => { e.preventDefault(); e.stopPropagation(); onPlaySource(season, ep, source); }}
+                                  style={{
+                                    background: "transparent", border: `1px solid ${v3.borderSoft}`,
+                                    color: v3.textDim, width: 24, height: 24, borderRadius: 4,
+                                    display: "flex", alignItems: "center", justifyContent: "center",
+                                    cursor: "pointer", flexShrink: 0,
+                                  }}
+                                >
+                                  <Icon name="play" size={10} />
+                                </button>
+                                <button
+                                  title="Download this source"
+                                  onClick={(e) => { e.preventDefault(); e.stopPropagation(); onDownloadSource(season, ep, source); }}
+                                  style={{
+                                    background: "transparent", border: `1px solid ${v3.borderSoft}`,
+                                    color: v3.textDim, width: 24, height: 24, borderRadius: 4,
+                                    display: "flex", alignItems: "center", justifyContent: "center",
+                                    cursor: "pointer", flexShrink: 0,
+                                  }}
+                                >
+                                  <Icon name="download" size={10} />
+                                </button>
+                              </div>
+                            ))}
+                          </div>
                         )}
-                      </label>
+                      </div>
                     );
                   })}
                 </div>

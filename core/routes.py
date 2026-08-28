@@ -2142,20 +2142,26 @@ def register_routes(app) -> None:
     def api_stream_play():
         """Resolve hoster links for an episode and return a proxied stream URL.
 
-        Accepts GET (?url=...&lang=...) or POST JSON body with the same fields
+        Accepts GET (?url=...&lang=...&hoster=...) or POST JSON body with the same fields
         plus an optional ``all_urls`` list ([{site, url}, ...]) so that merged
         results (episode/movie found on multiple providers) are all tried before
         giving up.
+
+        ``hoster`` (optional) is a preferred hoster name substring (e.g. "voe") that
+        sorts matching links first without discarding others — allows per-episode
+        source picker in the UI to target a specific hoster.
         """
         if request.method == "POST":
             body = request.get_json(force=True, silent=True) or {}
             episode_url = (body.get("url") or "").strip()
             language_label = (body.get("lang") or "").strip()
             all_url_entries = body.get("all_urls") or []
+            preferred_hoster = (body.get("hoster") or "").strip()
         else:
             episode_url = request.args.get("url", "").strip()
             language_label = request.args.get("lang", "").strip()
             all_url_entries = []
+            preferred_hoster = request.args.get("hoster", "").strip()
 
         if not episode_url:
             return jsonify({"success": False, "error": "Missing url"}), 400
@@ -2169,7 +2175,7 @@ def register_routes(app) -> None:
                 source_urls.append(u)
 
         try:
-            links = _resolve_hoster_links(source_urls, language)
+            links = _resolve_hoster_links(source_urls, language, preferred_hoster)
             if not links:
                 return jsonify({"success": False, "error": "No hoster links found"}), 404
             direct_url = _resolve_direct_url(links, episode_url)
@@ -2193,6 +2199,11 @@ def register_routes(app) -> None:
         Accepts JSON body: {url, lang?, all_urls?}. Mirrors the source-url
         gathering used by stream-play/download but only needs `get_links()`,
         no extraction — fast enough to call on modal open.
+
+        Returns both:
+        - hosters: list of hoster name strings (language-filtered, existing behavior)
+        - sources: full source details [{ site, hoster, language, url }] (unfiltered,
+          for per-episode source picker in the download modal)
         """
         body = request.get_json(force=True, silent=True) or {}
         episode_url = (body.get("url") or "").strip()
@@ -2209,13 +2220,45 @@ def register_routes(app) -> None:
                 source_urls.append(u)
 
         try:
-            links = _resolve_hoster_links(source_urls, language)
+            # Get all links unfiltered for the full sources list
+            all_links = _resolve_hoster_links(source_urls, language=None)
+
+            # Get language-filtered links for the hosters list (backward compat)
+            filtered_links = _resolve_hoster_links(source_urls, language)
+
+            # Build hosters list from filtered links (unchanged behavior)
             hosters: list[str] = []
-            for link in links:
+            for link in filtered_links:
                 h = link.get("hoster")
                 if h and h not in hosters:
                     hosters.append(h)
-            return jsonify({"success": True, "hosters": hosters})
+
+            # Build sources list from all links (unfiltered), mapping _episode_url back to site
+            sources: list[dict] = []
+            site_map = {entry.get("url"): entry.get("site") for entry in all_url_entries if isinstance(entry, dict)}
+
+            for link in all_links:
+                episode_url_from_link = link.get("_episode_url", "")
+                site_name = site_map.get(episode_url_from_link)
+                if not site_name and episode_url_from_link:
+                    # Fallback: extract domain from URL (e.g. "aniworld.to" from a full URL)
+                    try:
+                        site_name = urlparse(episode_url_from_link).netloc or "Unknown"
+                    except:
+                        site_name = "Unknown"
+
+                sources.append({
+                    "site": site_name or "Unknown",
+                    "hoster": link.get("hoster", "Unknown"),
+                    "language": link.get("language", ""),
+                    "url": link.get("url", ""),
+                })
+
+            return jsonify({
+                "success": True,
+                "hosters": hosters,
+                "sources": sources,
+            })
         except Exception as exc:
             logger.error("hosters error: %s", exc)
             return jsonify({"success": False, "error": str(exc)}), 500
