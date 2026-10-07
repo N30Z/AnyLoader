@@ -12,7 +12,7 @@ from bs4 import BeautifulSoup
 DOMAINS = [
     "voe.sx", "voe.pm", "voe.wtf", "voe.bar", "voe.how",
     "voe.net", "voe.run", "voe.press",
-    "bryantenunder.com",
+    "bryantenunder.com", "teresapoliticallearn.com",
 ]
 
 _UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
