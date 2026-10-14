@@ -9,7 +9,7 @@ import requests
 DOMAINS = [
     "dood.li", "dood.la", "dood.to", "dood.watch",
     "doodstream.com", "dood.wf", "dood.cx", "dood.sh",
-    "playmogo.com",
+    "playmogo.com", "vide0.net",
 ]
 
 _BASE = "https://dood.li"
@@ -58,11 +58,14 @@ def extract(url: str) -> Optional[str]:
         if stream_url:
             return stream_url
 
-        domain = urlparse(url).netloc.lower().lstrip("www.")
+        # Mirror domains (e.g. vide0.net) redirect to the real host, so judge by
+        # the final URL.
+        final_url = str(resp.url)
+        domain = urlparse(final_url).netloc.lower().lstrip("www.")
         if domain in _TURNSTILE_DOMAINS and any(m in html for m in _TURNSTILE_MARKERS):
             from extractors.playmogo_resolve import resolve_html
 
-            challenged_html = resolve_html(url)
+            challenged_html = resolve_html(final_url)
             if challenged_html:
                 return _build_stream_url(challenged_html, headers)
 
