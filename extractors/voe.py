@@ -3,6 +3,7 @@ import binascii
 import json
 import re
 from typing import Optional
+from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError, URLError
 
@@ -60,6 +61,24 @@ def _from_script(html: str) -> Optional[str]:
     return None
 
 
+def _fetch_html(redirect_url: str, parts: list, referer: str) -> Optional[str]:
+    req_headers = {"User-Agent": _UA, "Referer": referer}
+    try:
+        with urlopen(Request(redirect_url, headers=req_headers), timeout=15) as r:
+            return r.read().decode()
+    except HTTPError as err:
+        if err.code == 404 and len(parts) >= 3:
+            alt = f"{parts[0]}//{parts[2]}/e/{parts[-1]}"
+            try:
+                with urlopen(Request(alt, headers=req_headers), timeout=15) as r:
+                    return r.read().decode()
+            except Exception:
+                return None
+        return None
+    except Exception:
+        return None
+
+
 def extract(url: str) -> Optional[str]:
     try:
         headers = {"User-Agent": _UA}
@@ -77,23 +96,18 @@ def extract(url: str) -> Optional[str]:
             return None
         redirect_url = m.group(0)
 
-        # Follow redirect
+        # Follow redirect. Browsers send the page we came from (voe.sx) as Referer
+        # to the mirror; keep the mirror's own origin as a fallback.
         parts = redirect_url.strip().split("/")
-        req_headers = {"User-Agent": _UA, "Referer": f"{parts[0]}//{parts[2]}/"}
-        try:
-            with urlopen(Request(redirect_url, headers=req_headers), timeout=15) as r:
-                html = r.read().decode()
-        except HTTPError as err:
-            if err.code == 404 and len(parts) >= 3:
-                alt = f"{parts[0]}//{parts[2]}/e/{parts[-1]}"
-                try:
-                    with urlopen(Request(alt, headers=req_headers), timeout=15) as r:
-                        html = r.read().decode()
-                except Exception:
-                    return None
-            else:
-                return None
-        except (URLError, Exception):
+        own_origin = f"{parts[0]}//{parts[2]}/" if len(parts) >= 3 else None
+        src = urlparse(url)
+        referers = [f"{src.scheme}://{src.netloc}/", own_origin]
+        html = None
+        for ref in dict.fromkeys(r for r in referers if r):
+            html = _fetch_html(redirect_url, parts, ref)
+            if html:
+                break
+        if not html:
             return None
 
         # Method 1: script tag
