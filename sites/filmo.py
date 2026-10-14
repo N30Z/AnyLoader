@@ -127,6 +127,7 @@ def get_links(url: str) -> list[dict]:
             return None
 
         open_mint = _find_open_mint(soup)
+        seen_chips: set[str] = set()
         # Provider chips are rendered as interactive elements; extract from provider-chip blocks
         for chip in soup.select("[data-provider-chip], .provider-chip, .label-container.provider-chip, .provider-chip__name"):
             # The chip may be the container or the name span
@@ -135,6 +136,13 @@ def get_links(url: str) -> list[dict]:
             else:
                 # try to find enclosing provider-chip
                 container = chip.find_parent(class_=re.compile(r"provider-chip")) or chip
+
+            # Each chip is rendered twice (two layouts) and its name span matches the
+            # selector again; mint every hoster link only once.
+            chip_key = container.get('data-movie-link-id') or container.get('data-p') or str(id(container))
+            if chip_key in seen_chips:
+                continue
+            seen_chips.add(chip_key)
 
             name_tag = container.select_one('.provider-chip__name') or container
             hoster_name = name_tag.get_text(strip=True)
