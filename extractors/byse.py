@@ -47,18 +47,32 @@ def _b64url(data: str) -> bytes:
 
 
 def _decrypt_playback(pb: dict) -> Optional[str]:
-    """Decrypt the AES-256-GCM `playback` object of /api/videos/<code>/embed/playback."""
+    """Decrypt the AES-256-GCM `playback` object of /api/videos/<code>/embed/playback.
+
+    `key_parts` holds ~30 base64url strings, almost all 24-byte decoys. The real
+    key is the two 16-byte parts; the order is not fixed, so try both.
+    """
+    from itertools import permutations
+
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-    key = b"".join(_b64url(p) for p in pb["key_parts"])
-    plain = AESGCM(key).decrypt(_b64url(pb["iv"]), _b64url(pb["payload"]), None)
-    data = json.loads(plain.decode("utf-8", errors="ignore"))
-    sources = data.get("sources") or []
-    # Prefer HLS, otherwise first source; sources look like {"url": ..., "label": ...}
-    for src in sources:
-        if ".m3u8" in str(src.get("url", "")):
-            return src["url"]
-    return sources[0].get("url") if sources else None
+    parts = [_b64url(p) for p in pb["key_parts"]]
+    real = [p for p in parts if len(p) == 16]
+    keys = [a + b for a, b in permutations(real, 2)] if len(real) >= 2 else [b"".join(parts)]
+    iv, payload = _b64url(pb["iv"]), _b64url(pb["payload"])
+    for key in keys:
+        try:
+            plain = AESGCM(key).decrypt(iv, payload, None)
+        except Exception:
+            continue
+        data = json.loads(plain.decode("utf-8", errors="ignore"))
+        sources = data.get("sources") or []
+        # Prefer HLS, otherwise first source; sources look like {"url": ..., "label": ...}
+        for src in sources:
+            if ".m3u8" in str(src.get("url", "")):
+                return src["url"]
+        return sources[0].get("url") if sources else None
+    return None
 
 
 def _extract_api(url: str) -> Optional[str]:
