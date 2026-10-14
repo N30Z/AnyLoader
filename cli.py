@@ -64,7 +64,7 @@ def _fmt_eta(seconds: int | None) -> str:
 
 def cmd_search(query: str, site: str | None, verbose: bool = False):
     from core.search_manager import search, _safe_search
-    from core.module_loader import get_all_site_modules, get_site_module
+    from core.module_loader import get_all_site_modules
 
     modules = get_all_site_modules()
     if not modules:
@@ -74,8 +74,14 @@ def cmd_search(query: str, site: str | None, verbose: bool = False):
     loaded = [m.NAME for m in modules]
     print(f"[*] Loaded site modules: {', '.join(loaded)}")
 
-    target_modules = [get_site_module(site)] if site else modules
-    target_modules = [m for m in target_modules if m is not None]
+    if site:
+        needle = site.lower()
+        target_modules = [m for m in modules if needle in m.NAME.lower()]
+        if not target_modules:
+            print(f"[!] No site module matches {site!r}. Loaded: {', '.join(loaded)}")
+            sys.exit(1)
+    else:
+        target_modules = modules
 
     # ── Show raw per-site results before merging ──────────────────────────────
     _header(f"Raw results per site: {query!r}")
@@ -557,7 +563,7 @@ def main():
     p_search = sub.add_parser("search", help="Search site modules")
     p_search.add_argument("query", help="Search query")
     p_search.add_argument("--site", metavar="NAME", default=None,
-                          help="Restrict to a specific site module (e.g. filmpalast.to)")
+                          help="Restrict to site module(s) whose name contains NAME (e.g. filmpalast)")
     p_search.add_argument("--tmdb", action="store_true", default=False,
                           help="Show TMDB/cover resolution log lines (hidden by default)")
 
