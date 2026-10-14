@@ -1,7 +1,7 @@
 import re
 from bs4 import BeautifulSoup
 from curl_cffi import requests
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 NAME = "filmpalast.to"
 BASE_URL = "https://filmpalast.to"
@@ -71,7 +71,7 @@ def _fetch_raw(query: str) -> list[dict]:
     for base in _ordered_bases(_active):
         try:
             resp = requests.get(
-                f"{base}/search/title/{query.replace(' ', '+')}",
+                f"{base}/search/title/{quote(query, safe='')}",
                 impersonate=_IMPERSONATE,
                 timeout=10,
             )
