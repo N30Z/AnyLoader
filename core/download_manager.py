@@ -540,21 +540,16 @@ def _extract_one(
             if time.time() < exp:
                 return cached_url, hoster_url, False
 
-    # Resolve s.to /r?t=... redirect tokens (Camoufox-based, may be slow).
+    # Resolve s.to-platform /r?t=... redirect tokens (Camoufox-based, may be slow).
     resolved_url = hoster_url
-    from sites import s_to as _s_to_module
-    if _s_to_module.is_sto_redirect(hoster_url):
-        from sites.sto_resolve import resolve_link as _sto_resolve
+    from sites.sto_resolve import is_redirect_stub, resolve_redirect
+    if is_redirect_stub(hoster_url):
         episode_url = link.get("_episode_url") or base_url
         _set(download_id, status="resolving")
         try:
-            resolved_url = _sto_resolve(
-                hoster_url,
-                session=_s_to_module._session,
-                episode_url=episode_url,
-            )
+            resolved_url = resolve_redirect(hoster_url, episode_url=episode_url)
         except Exception as exc:
-            logger.warning("s.to resolve_link failed for %s: %s", hoster_url[:60], exc)
+            logger.warning("s.to-platform resolve_link failed for %s: %s", hoster_url[:60], exc)
             return None, hoster_url, False
 
     extractor = get_extractor_for_url(resolved_url)

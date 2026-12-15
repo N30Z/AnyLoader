@@ -25,7 +25,7 @@
 - [X] `sites/filmpalast.py` — filmpalast.to
 - [X] `sites/einschalten.py` — einschalten.in (German movies)
 - [X] `sites/hdfilme.py` — hdfilme.win (German movies & series)
-- [X] `sites/aether.py` — aether.mom
+- [X] `sites/aether.py` — aether.mom (removed: domain no longer resolves)
 - [X] `sites/kinoger.py` — kinoger.com
 - [X] `sites/megakino.py` — megakino4.org
 - [X] `sites/moflix.py` — moflix-stream.xyz
@@ -45,7 +45,7 @@
 - [X] `extractors/luluvdo.py` — luluvdo.com
 - [X] `extractors/playmogo_resolve.py` — playmogo.com (camoufox-based Turnstile fallback)
 - [X] `extractors/speedfiles.py` — speedfiles.net
-- [X] `extractors/tik_aether.py` — aether.mom direct links
+- [X] `extractors/devideosrc.py` — devideosrc.co (hdfilme.win's embed backend; resolve-response shape unverified, see module docstring)
 - [X] `extractors/veev.py` — veev hoster
 - [X] `extractors/vidara.py` — vidara.so
 - [X] `extractors/vidmoly.py` — vidmoly.to

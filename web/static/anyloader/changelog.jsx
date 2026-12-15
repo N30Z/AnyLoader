@@ -2,8 +2,20 @@
 // (desktop: v3-screens-2.jsx, mobile: v3-mobile-screens.jsx).
 const CHANGELOG = [
   {
-    version: "1.15.0",
+    version: "1.16.0",
     label: "current",
+    entries: [
+      "aniworld.to rewritten end-to-end after its backend moved onto s.to's platform — search, episodes, and hoster links all work again",
+      "kinoger.com and moflix-stream.xyz search now bypasses the Cloudflare challenges their search endpoints picked up, via a headless-browser fallback (same Camoufox approach already used for s.to)",
+      "megakino4.org fixed after its domain moved to megakino32.com (and started gating pages behind a cookie challenge); movie links now resolve too, not just series",
+      "movie4k.sx search fixed — it now calls the same JSON API the homepage grid already used instead of scraping an empty client-rendered page",
+      "hdfilme.win updated for its new hd-filme.stream domain and redesigned site — search and episode listing work again",
+      "Removed aether.mom — the domain no longer resolves",
+      "Fixed a hoster-domain truncation bug (affecting megakino, aniworld, kinoger, hdfilme, moflix, movie4k, filmpalast, einschalten, and the doodstream extractor) that could mangle a hoster's domain into an unrecognized one",
+    ],
+  },
+  {
+    version: "1.15.0",
     entries: [
       "Downloaded files now get their audio/subtitle language stamped in the container metadata (de-dub/en-sub/de-sub) instead of showing up as \"und\" (undefined) in Plex/Jellyfin/mpv/VLC",
       "Fixed auto-download sometimes fetching the wrong language — it now uses the language configured on the subscription itself instead of the global default language preference",

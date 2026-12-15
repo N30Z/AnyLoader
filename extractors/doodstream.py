@@ -57,7 +57,7 @@ def extract(url: str) -> Optional[str]:
         # the final URL. A Cloudflare challenge answers 403, which must not abort
         # before the browser fallback below.
         final_url = str(resp.url)
-        domain = urlparse(final_url).netloc.lower().lstrip("www.")
+        domain = urlparse(final_url).netloc.lower().removeprefix("www.")
         challenged = domain in _TURNSTILE_DOMAINS and any(m in html for m in _TURNSTILE_MARKERS)
         if not challenged:
             resp.raise_for_status()

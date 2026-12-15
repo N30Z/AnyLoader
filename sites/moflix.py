@@ -44,16 +44,30 @@ _LANG_MAP = {
 
 
 def search(query: str) -> list[dict]:
+    search_url = f"{_API}/search/{quote(query)}?loader=searchPage"
+    data = None
     try:
         resp = requests.get(
-            f"{_API}/search/{quote(query)}?loader=searchPage",
+            search_url,
             impersonate=_IMPERSONATE,
             headers={"Referer": _REFERER},
             timeout=12,
         )
         resp.raise_for_status()
         data = resp.json()
+    except Exception:
+        data = None
 
+    if data is None:
+        # /search is the one moflix endpoint behind a real Cloudflare JS
+        # challenge (title/episode routes answer curl_cffi fine) — fall
+        # back to resolving it through a real browser.
+        from sites.moflix_resolve import fetch_json
+        data = fetch_json(search_url)
+        if data is None:
+            return []
+
+    try:
         results = []
         seen: set[int] = set()
         for item in data.get("results", []):
@@ -158,7 +172,7 @@ def _videos_to_links(videos: list) -> list[dict]:
         seen.add(src)
         lang_raw = v.get("language", "de")
         language = _LANG_MAP.get(lang_raw, "de-dub")
-        domain = urlparse(src).netloc.lstrip("www.")
+        domain = urlparse(src).netloc.removeprefix("www.")
         links.append({"hoster": domain, "url": src, "language": language})
     return links
 

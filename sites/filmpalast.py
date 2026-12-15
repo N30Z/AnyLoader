@@ -150,7 +150,7 @@ def _get_links_from(url: str) -> list[dict]:
             if not hoster_url or hoster_url == "#":
                 continue
 
-            domain = urlparse(hoster_url).netloc.lstrip("www.")
+            domain = urlparse(hoster_url).netloc.removeprefix("www.")
             links.append({
                 "hoster": domain,
                 "url": hoster_url,

@@ -288,7 +288,7 @@ def get_links(url: str) -> list[dict]:
             if not hoster_url.startswith("http"):
                 hoster_url = BASE_URL + hoster_url
             from urllib.parse import urlparse
-            hoster_domain = urlparse(hoster_url).netloc.lstrip("www.")
+            hoster_domain = urlparse(hoster_url).netloc.removeprefix("www.")
             lang_key = item.get("data-lang", "")            # ← replace with actual attribute
             links.append({
                 "hoster": hoster_domain,

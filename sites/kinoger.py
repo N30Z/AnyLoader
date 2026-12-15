@@ -30,6 +30,17 @@ BASE_URL = "https://kinoger.com"
 
 _IMPERSONATE = "chrome120"
 
+# Only the search endpoint is gated behind a Cloudflare Turnstile challenge —
+# detail/episode pages (/stream/...) answer plain requests fine, so only
+# search() reaches into sites/kinoger_resolve.py's camoufox fallback.
+def _is_challenge(resp) -> bool:
+    if resp.status_code == 403:
+        return True
+    if resp.headers.get("cf-mitigated"):
+        return True
+    return "Just a moment" in resp.text[:2000]
+
+
 # Regex to extract the JS array argument from pw.show(N, [...]) or fsst.show(N, [...])
 _SHOW_RE = re.compile(
     r'(?:pw|fsst)\.show\s*\(\s*\d+\s*,\s*(\[\s*\[.*?\]\s*\])\s*\)',
@@ -102,8 +113,17 @@ def search(query: str) -> list[dict]:
             impersonate=_IMPERSONATE,
             timeout=12,
         )
-        resp.raise_for_status()
-        soup = BeautifulSoup(resp.text, "html.parser")
+        if _is_challenge(resp):
+            from sites.kinoger_resolve import resolve_search
+
+            html = resolve_search(query)
+            if html is None:
+                return []
+        else:
+            resp.raise_for_status()
+            html = resp.text
+
+        soup = BeautifulSoup(html, "html.parser")
 
         results = []
         seen: set[str] = set()
@@ -211,7 +231,7 @@ def get_links(url: str) -> list[dict]:
             embed_url = embed_url.strip()
             if not embed_url or embed_url in seen:
                 return
-            domain = urlparse(embed_url).netloc.lstrip("www.")
+            domain = urlparse(embed_url).netloc.removeprefix("www.")
             if domain:
                 seen.add(embed_url)
                 links.append({"hoster": domain, "url": embed_url, "language": "de-dub"})

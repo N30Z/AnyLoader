@@ -79,16 +79,12 @@ def _safe_search(module, query: str) -> list[dict]:
 
 # ── title normalisation & merging ─────────────────────────────────────────────
 
-# Metadata reliability per source. Sources backed by TMDB (aether) or a clean
-# JSON API (moflix) report accurate type/year/cover; scraped HTML sites (e.g.
+# Metadata reliability per source. Sources backed by a clean JSON API
+# (moflix) report accurate type/year/cover; scraped HTML sites (e.g.
 # kinoger, which lists movies as single-season "series") are least reliable.
 _META_PRIORITY: dict[str, int] = {
-    "aether.mom": 3,
     "moflix-stream.xyz": 2,
 }
-
-# aether.mom URLs carry the canonical TMDB id directly: /movie/{id} or /tv/{id}.
-_AETHER_ID_RE = re.compile(r'/(movie|tv)/(\d+)')
 
 
 def _strip_accents(text: str) -> str:
@@ -132,17 +128,6 @@ def _tmdb_hint(members: list[dict]) -> str | None:
     return None  # mixed/unknown → let the resolver try both
 
 
-def _aether_identity(members: list[dict]) -> tuple[str, int] | None:
-    """Read the canonical TMDB id straight off an aether.mom source URL, if any."""
-    for m in members:
-        if m.get("site") == "aether.mom":
-            mm = _AETHER_ID_RE.search(m.get("url", ""))
-            if mm:
-                mt = "movie" if mm.group(1) == "movie" else "tv"
-                return (mt, int(mm.group(2)))
-    return None
-
-
 def _finalise_group(members: list[dict], tmdb_poster: str | None = None) -> dict:
     """Collapse a group of same-identity results into one display entry."""
     primary = members[0]  # first-seen — pins url/site for backward compatibility
@@ -182,8 +167,8 @@ def merge_results(results: list[dict], resolver=resolve_tmdb) -> list[dict]:
     Strategy:
       1. Bucket by (normalised title, explicit year) — cheap, and keeps
          same-title/different-year entries apart up front.
-      2. Resolve each bucket to a canonical ``(media_type, tmdb_id)`` — for
-         free from aether.mom URLs, otherwise one TMDB lookup per bucket.
+      2. Resolve each bucket to a canonical ``(media_type, tmdb_id)`` via one
+         TMDB lookup per bucket.
       3. Merge buckets that resolve to the same id. Buckets TMDB can't place
          (obscure titles, lookup failure) fall back to their own
          title+year key, so they dedup among themselves but never collapse
@@ -209,9 +194,6 @@ def merge_results(results: list[dict], resolver=resolve_tmdb) -> list[dict]:
     # ── Pass 2: resolve a canonical identity per bucket (parallel TMDB lookups).
     def _identity(bkey: tuple[str, str]) -> tuple | None:
         members = buckets[bkey]
-        ident = _aether_identity(members)
-        if ident:
-            return (*ident, None)  # (media_type, id, poster)
         title = max((m.get("title", "") for m in members), key=len)
         year = bkey[1] or None
         try:

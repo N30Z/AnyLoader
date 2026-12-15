@@ -165,6 +165,43 @@ def _extract_t_param(play_url: str) -> str:
     return tokens[0] if tokens else ""
 
 
+# Hosts sharing this redirect-stub shape (path == "/r", a `t` query token) —
+# s.to itself, its known mirrors, and aniworld.to, which runs on the exact
+# same backend platform (same markup, same /r?t=... stub, same player-iframe).
+# Keyed explicitly here rather than guessed from the path alone, so an
+# unrelated site's own "/r" route is never misidentified as this flow.
+_REDIRECT_STUB_HOSTS = {"s.to", "serienstream.to", "serienstream.cx", "186.2.175.5", "aniworld.to"}
+
+
+def is_redirect_stub(url: str) -> bool:
+    """True if url is a /r?t=... redirect stub on a known s.to-platform host."""
+    if not url or "?t=" not in url:
+        return False
+    parsed = urlparse(url)
+    if parsed.path != "/r":
+        return False
+    host = (parsed.hostname or "").lower()
+    if host.startswith("www."):
+        host = host[4:]
+    return host in _REDIRECT_STUB_HOSTS
+
+
+def resolve_redirect(play_url: str, episode_url: str | None = None) -> str:
+    """
+    Resolve a /r?t=... stub, picking the right curl_cffi session (for
+    DDoS-Guard cookie reuse) for whichever s.to-platform host play_url
+    actually lives on — s.to/mirrors use sites.s_to's session, aniworld.to
+    uses sites.aniworld's.
+    """
+    full = play_url if play_url.startswith("http") else BASE_URL + play_url
+    host = (urlparse(full).hostname or "").lower()
+    if "aniworld" in host:
+        from sites import aniworld as _mod
+    else:
+        from sites import s_to as _mod
+    return resolve_link(play_url, session=_mod._session, episode_url=episode_url)
+
+
 # s.to has known mirror domains (serienstream.to/.cx, a bare IP) that a play_url
 # may live on — third-party hosts that always indicate a blocked/challenge
 # redirect regardless of which mirror is active.

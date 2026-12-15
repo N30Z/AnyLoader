@@ -26,54 +26,39 @@ def _movie_id_from_url(url: str) -> str | None:
 
 
 def search(query: str) -> list[dict]:
+    # /browse is a client-rendered SPA shell with no content server-side —
+    # use the same /data/browse/ JSON API get_popular() relies on, with the
+    # keyword param filled in.
     try:
         resp = requests.get(
-            f"{BASE_URL}/browse?keyword={quote(query)}&type=movies",
+            f"{BASE_URL}/data/browse/",
+            params={
+                "lang": "2", "keyword": query, "year": "", "rating": "", "votes": "",
+                "genre": "", "country": "", "cast": "", "directors": "", "type": "movies",
+                "order_by": "trending", "page": "1", "limit": "20",
+            },
             impersonate=_IMPERSONATE,
+            headers={"Referer": f"{BASE_URL}/browse?keyword={quote(query)}&type=movies"},
             timeout=10,
         )
         resp.raise_for_status()
-        soup = BeautifulSoup(resp.text, "html.parser")
+        data = resp.json()
 
         results = []
-        seen = set()
-        for a in soup.find_all("a", href=re.compile(r"/watch/[^/]+/[a-f0-9]+")):
-            href = a.get("href", "")
-            parts = href.strip("/").split("/")
-            if len(parts) < 3 or parts[0] != "watch":
+        for m in data.get("movies", []):
+            title = m.get("title", "")
+            movie_id = m.get("_id", "")
+            if not title or not movie_id:
                 continue
-            slug, movie_id = parts[1], parts[2]
-            if slug in seen:
-                continue
-            seen.add(slug)
-
-            parent = a.find_parent(["div", "article", "li"])
-            name = ""
-            if parent:
-                h = parent.find(["h1", "h2", "h3", "h4", "h5"])
-                if h:
-                    name = h.get_text(strip=True)
-            name = name or a.get("title", "") or a.get_text(strip=True) or slug.replace("-", " ").title()
-
-            cover = ""
-            img = (parent or a).find("img") if parent else a.find("img")
-            if img:
-                src = img.get("data-src") or img.get("src") or ""
-                cover = src if src.startswith("http") else (BASE_URL + src if src else "")
-
-            year = None
-            if parent:
-                m_year = re.search(r"\((\d{4})\)", parent.get_text())
-                if m_year:
-                    year = m_year.group(1)
-
+            poster_path = m.get("poster_path", "")
+            cover = f"https://image.tmdb.org/t/p/w342{poster_path}" if poster_path else None
             results.append({
-                "title": name,
-                "url": f"{BASE_URL}/watch/{slug}/{movie_id}",
+                "title": title,
+                "url": f"{BASE_URL}/watch/{_slug(title)}/{movie_id}",
                 "type": "movie",
                 "site": NAME,
-                "cover": cover or None,
-                "year": year,
+                "cover": cover,
+                "year": m.get("year"),
             })
         return results
     except Exception:
@@ -101,7 +86,7 @@ def get_links(url: str) -> list[dict]:
                 continue
             if not hoster_url.startswith("http"):
                 hoster_url = "https:" + hoster_url
-            domain = urlparse(hoster_url).netloc.lstrip("www.")
+            domain = urlparse(hoster_url).netloc.removeprefix("www.")
             lang_raw = str(stream.get("lang", "")) or str(stream.get("language", ""))
             language = _LANG_MAP.get(lang_raw)
             links.append({"hoster": domain, "url": hoster_url, "language": language})

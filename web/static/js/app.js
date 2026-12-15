@@ -2778,17 +2778,12 @@ document.addEventListener('DOMContentLoaded', function() {
         if (stoContent) stoContent.style.display = 'none';
         const btn = document.getElementById('refresh-sto');
         if (btn) { btn.disabled = true; btn.querySelector('i').classList.add('fa-spin'); }
-        Promise.all([
-            fetch('/api/popular-new-sto' + qs).then(r => r.json()).catch(() => null),
-            fetch('/api/popular-new-aether-series' + qs).then(r => r.json()).catch(() => null),
-        ])
-            .then(([stoData, aetherData]) => {
+        fetch('/api/popular-new-sto' + qs).then(r => r.json()).catch(() => null)
+            .then((stoData) => {
                 const stoPopular = (stoData && stoData.success) ? (stoData.popular || []) : [];
                 const stoNew = (stoData && stoData.success) ? (stoData.new || []) : [];
-                const aetherPopular = (aetherData && aetherData.success) ? (aetherData.popular || []) : [];
-                const aetherNew = (aetherData && aetherData.success) ? (aetherData.new || []) : [];
-                const popular = _mergeProviderResults(stoPopular, aetherPopular, 8);
-                const newItems = _mergeProviderResults(stoNew, aetherNew, 8);
+                const popular = stoPopular.slice(0, 8);
+                const newItems = stoNew.slice(0, 8);
                 if (popular.length === 0 && newItems.length === 0 && stoData && !stoData.success) {
                     if (stoContent) {
                         stoContent.innerHTML = `<div class="provider-error-state">
@@ -2837,15 +2832,12 @@ document.addEventListener('DOMContentLoaded', function() {
         Promise.all([
             fetch('/api/popular-new-movie4k' + qs).then(r => r.json()).catch(() => null),
             fetch('/api/popular-new-filmpalast' + qs).then(r => r.json()).catch(() => null),
-            fetch('/api/popular-new-aether' + qs).then(r => r.json()).catch(() => null),
         ])
-            .then(([movie4kData, filmpalastData, aetherData]) => {
+            .then(([movie4kData, filmpalastData]) => {
                 const m4kPopular = (movie4kData && movie4kData.success) ? (movie4kData.popular || []) : [];
                 const fpNew = (filmpalastData && filmpalastData.success) ? (filmpalastData.new || []) : [];
-                const aetherPopular = (aetherData && aetherData.success) ? (aetherData.popular || []) : [];
-                const aetherNew = (aetherData && aetherData.success) ? (aetherData.new || []) : [];
-                const popular = _mergeProviderResults(m4kPopular, aetherPopular, 8);
-                const newItems = _mergeProviderResults(fpNew, aetherNew, 8);
+                const popular = m4kPopular.slice(0, 8);
+                const newItems = fpNew.slice(0, 8);
                 _cacheSet(cacheKey, { popular, new: newItems });
                 displayProviderContent(popular, newItems, popularMovie4kGrid, newMovie4kGrid);
             })

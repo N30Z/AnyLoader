@@ -23,7 +23,7 @@ A self-hosted download manager and streaming aggregator for anime, series, and m
 
 ## Features
 
-- **Multi-provider search** — AniWorld.to, S.to, Movie4k.sx, Filmpalast.to, Aether.mom, KinoGer.com, MegaKino4.org, Moflix-Stream.xyz, Einschalten.in, HDFilme.win
+- **Multi-provider search** — AniWorld.to, S.to, Movie4k.sx, Filmpalast.to, KinoGer.com, MegaKino4.org, Moflix-Stream.xyz, Einschalten.in, HDFilme.win
 - **Episode tree** — browse series → season → episode with bulk-select
 - **Per-episode alternate sources** — expand any episode to see all available providers/hosters/languages; pick a different mirror if the default link is broken or language unavailable
 - **Parallel downloads** — chunked HTTP and HLS (via yt-dlp / ffmpeg fallback)
@@ -128,17 +128,18 @@ core/
 └── log_levels.py        # Custom logging levels (TMDB, COVER, SEARCH, EXTRACT)
 
 sites/                   # One file per supported site
-    aniworld.py          # aniworld.to       (anime)
+    aniworld.py          # aniworld.to       (anime; shares s.to's backend)
     s_to.py              # s.to              (series)
-    sto_resolve.py       # s.to redirect resolver (Camoufox/DDoS-Guard bypass)
+    sto_resolve.py       # s.to + aniworld.to redirect resolver (Camoufox/DDoS-Guard bypass)
     movie4k.py           # movie4k.sx        (movies)
     filmpalast.py        # filmpalast.to     (movies / series)
-    aether.py            # aether.mom        (TMDB-powered frontend)
     kinoger.py           # kinoger.com       (German streaming)
+    kinoger_resolve.py   # kinoger.com search Cloudflare Turnstile fallback (Camoufox-based)
     megakino.py          # megakino4.org     (German streaming)
     moflix.py            # moflix-stream.xyz (JSON API)
+    moflix_resolve.py    # moflix-stream.xyz search Cloudflare fallback (Camoufox-based)
     einschalten.py       # einschalten.in    (German movies)
-    hdfilme.py           # hdfilme.win       (German movies & series)
+    hdfilme.py           # hdfilme.win       (German movies & series, now on hd-filme.stream)
 
 extractors/              # One file per hoster
     voe.py               # voe.sx
@@ -153,11 +154,11 @@ extractors/              # One file per hoster
     loadx.py             # loadx.ws / .net / .to
     speedfiles.py        # speedfiles.net / .cc
     fsst.py              # fsst.online + moflix CDN mirrors
-    tik_aether.py        # tik.aether.mom
     mixdrop.py           # mixdrop.co + mirror domains
     streamruby.py        # streamruby.com + stmruby/rubystm/rubyvid/moflix-stream.fans
     vidhide.py           # vidhide family (filelions, dhtpre, supervideo, dr0pstream, ...)
     playmogo_resolve.py  # playmogo.com Turnstile fallback (Camoufox-based)
+    devideosrc.py        # devideosrc.co (hdfilme.win's embed backend)
 
 web/
 ├── static/
@@ -222,8 +223,6 @@ tests/                   # pytest test suite
 | GET | `/api/popular-new-sto` | S.to homepage grid |
 | GET | `/api/popular-new-movie4k` | Movie4k.sx homepage grid |
 | GET | `/api/popular-new-filmpalast` | Filmpalast.to homepage grid |
-| GET | `/api/popular-new-aether` | Aether.mom movies grid |
-| GET | `/api/popular-new-aether-series` | Aether.mom series grid |
 | GET | `/api/media-stats` | Library stats (series, episodes, size) |
 | POST | `/api/hosters` | List hosters for an episode + full source details (site/hoster/language/url) for per-episode provider picker |
 | GET/POST | `/api/stream-play` | Resolve hoster links and return a proxied stream URL (supports optional `hoster` param to target specific provider) |

@@ -49,10 +49,6 @@ try:
     import sites.moflix as _site_moflix
 except ImportError:
     _site_moflix = None
-try:
-    import sites.aether as _site_aether
-except ImportError:
-    _site_aether = None
 
 logger = logging.getLogger(__name__)
 
@@ -64,7 +60,7 @@ except Exception as e:
 
 # ── constants ─────────────────────────────────────────────────────────────────
 
-VERSION = "1.15.0"
+VERSION = "1.16.0"
 
 # Cache-busting token for static assets (?v=...). Computed once at import so the
 # browser can cache the ~330 KB of JSX between page loads within a server run;
@@ -482,7 +478,7 @@ def _save_prefs(prefs: dict) -> None:
 
 # Providers that are loaded but opted out of by default (user can re-enable
 # them in Preferences → Providers).
-DEFAULT_DISABLED_PROVIDERS: set[str] = {"aether.mom"}
+DEFAULT_DISABLED_PROVIDERS: set[str] = set()
 
 
 def _enabled_site_names(prefs: dict | None = None) -> list[str]:
@@ -812,21 +808,20 @@ def _resolve_hoster_links(source_urls: list[str], language: str | None = None,
 
 
 def _resolve_direct_url(links: list[dict], episode_url: str) -> str | None:
-    """Try each hoster link in order (resolving s.to redirects first); return the first successfully extracted direct media URL."""
+    """Try each hoster link in order (resolving s.to-platform redirects first); return the first successfully extracted direct media URL."""
     for link in links:
         hoster_url = link.get("url", "")
         if not hoster_url:
             continue
-        if _site_sto.is_sto_redirect(hoster_url):
+        from sites.sto_resolve import is_redirect_stub, resolve_redirect
+        if is_redirect_stub(hoster_url):
             try:
-                from sites.sto_resolve import resolve_link as _sto_resolve
-                hoster_url = _sto_resolve(
+                hoster_url = resolve_redirect(
                     hoster_url,
-                    session=_site_sto._session,
                     episode_url=link.get("_episode_url") or episode_url,
                 )
             except Exception as exc:
-                logger.debug("s.to resolve_link failed: %s", exc)
+                logger.debug("s.to-platform resolve_link failed: %s", exc)
                 continue
         extractor = get_extractor_for_url(hoster_url)
         if not extractor:
@@ -2461,16 +2456,15 @@ def register_routes(app) -> None:
             hoster_url = link.get("url", "")
             if not hoster_url:
                 continue
-            if _site_sto.is_sto_redirect(hoster_url):
+            from sites.sto_resolve import is_redirect_stub, resolve_redirect
+            if is_redirect_stub(hoster_url):
                 try:
-                    from sites.sto_resolve import resolve_link as _sto_resolve
-                    hoster_url = _sto_resolve(
+                    hoster_url = resolve_redirect(
                         hoster_url,
-                        session=_site_sto._session,
                         episode_url=link.get("_episode_url") or episode_url,
                     )
                 except Exception as exc:
-                    logger.log(HELPER, "helper/resolve: s.to resolve_link failed: %s", exc)
+                    logger.log(HELPER, "helper/resolve: s.to-platform resolve_link failed: %s", exc)
                     continue
             extractor = get_extractor_for_url(hoster_url)
             if not extractor:
@@ -3292,24 +3286,6 @@ def register_routes(app) -> None:
     def api_popular_new_filmpalast():
         force = request.args.get("force") == "true"
         data = _cached("filmpalast", _site_filmpalast.get_popular, force)
-        return jsonify({"success": True, **data})
-
-    @app.route("/api/popular-new-aether")
-    @login_required
-    def api_popular_new_aether():
-        if not _site_aether:
-            return jsonify({"success": False, "popular": [], "new": []})
-        force = request.args.get("force") == "true"
-        data = _cached("aether", _site_aether.get_popular, force)
-        return jsonify({"success": True, **data})
-
-    @app.route("/api/popular-new-aether-series")
-    @login_required
-    def api_popular_new_aether_series():
-        if not _site_aether:
-            return jsonify({"success": False, "popular": [], "new": []})
-        force = request.args.get("force") == "true"
-        data = _cached("aether-series", _site_aether.get_popular_series, force)
         return jsonify({"success": True, **data})
 
     # ── API: media stats ──────────────────────────────────────────────────────

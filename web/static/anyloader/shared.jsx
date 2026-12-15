@@ -256,10 +256,10 @@ function _matchLang(pref, list) {
 
 /* ------------------------------------------------------------------ */
 /* Provider enable/disable — PREFS.providers is keyed by the provider's */
-/* NAME (e.g. "aniworld.to", "aether.mom"). Providers default to        */
+/* NAME (e.g. "aniworld.to", "kinoger.com"). Providers default to       */
 /* enabled, except those listed in _PROVIDER_DEFAULT_DISABLED.          */
 /* ------------------------------------------------------------------ */
-const _PROVIDER_DEFAULT_DISABLED = ["aether.mom"];
+const _PROVIDER_DEFAULT_DISABLED = [];
 
 function _providerEnabled(key) {
   const prefs = (window.PREFS || PREFS)?.providers || {};

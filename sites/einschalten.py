@@ -110,7 +110,7 @@ def get_links(url: str) -> list[dict]:
         if not stream_url:
             return []
 
-        domain = urlparse(stream_url).netloc.lower().lstrip("www.")
+        domain = urlparse(stream_url).netloc.lower().removeprefix("www.")
         return [{"hoster": domain, "url": stream_url, "language": None}]
     except Exception:
         return []

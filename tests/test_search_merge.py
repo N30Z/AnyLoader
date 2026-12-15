@@ -63,18 +63,6 @@ class TestMergeByTmdbIdentity(unittest.TestCase):
                          {"moflix-stream.xyz", "kinoger.com", "filmpalast.to"})
         self.assertIn("Alles", rush["title"])  # most descriptive title kept
 
-    def test_aether_url_id_merges_without_a_lookup(self):
-        results = [
-            {"title": "Rush – Alles für den Sieg", "url": "https://aether.mom/movie/75619",
-             "type": "movie", "site": "aether.mom", "cover": "tmdb.jpg", "year": "2013"},
-            {"title": "Rush", "url": "https://moflix-stream.xyz/titles/1/rush",
-             "type": "movie", "site": "moflix-stream.xyz", "cover": None, "year": "2013"},
-        ]
-        merged = merge_results(results, resolver=fake_resolver)
-        self.assertEqual(len(merged), 1)
-        self.assertEqual({s["site"] for s in merged[0]["sources"]},
-                         {"aether.mom", "moflix-stream.xyz"})
-
     def test_same_title_different_year_stays_distinct(self):
         results = [
             {"title": "Rush", "url": "u1", "type": "movie", "site": "a", "cover": None, "year": "1991"},
