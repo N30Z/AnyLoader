@@ -826,7 +826,10 @@ function V3DownloadModal({ series, onClose = () => {} }) {
             <div style={{ display: "flex", alignItems: "center", gap: 8, fontFamily: "'Geist Mono', monospace", fontSize: 10, letterSpacing: "0.14em", textTransform: "uppercase", color: v3.textMute, marginBottom: 10 }}>
               {kind} · {site} · {year}
               {(epStatus.loading || epStatus.refreshing) && seasons.length > 0 && (
-                <V3MiniSpinner color={v3.textMute} title="Refreshing episode list…" />
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 5, color: v3.textDim }}>
+                  <V3MiniSpinner color={v3.textDim} />
+                  Checking for new episodes…
+                </span>
               )}
             </div>
             <div style={{ fontFamily: "Geist, sans-serif", fontSize: 28, fontWeight: 600, letterSpacing: "-0.025em", lineHeight: 1.1, marginBottom: 16 }}>

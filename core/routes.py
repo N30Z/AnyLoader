@@ -1100,6 +1100,14 @@ def start_subscription_checker() -> None:
                 else:
                     _check_subscriptions_once()
                     _recache_library_once()
+                try:
+                    # Run once per cycle (not once per user) and only once every
+                    # user's library has been accounted for above, so pruning
+                    # sees the full picture of still-referenced series — see
+                    # `_prune_stale_episode_cache_entries` for why.
+                    _prune_stale_episode_cache_entries()
+                except Exception as e:
+                    logging.error("Episode cache pruning failed: %s", e)
             except Exception as e:
                 logging.error("Subscription checker error: %s", e)
             interval = _check_interval_seconds()
@@ -1387,18 +1395,44 @@ def _episode_cache_payload(data: dict) -> dict:
 _CACHE_MAX_AGE_SECONDS = 30 * 24 * 3600
 
 
+# In-process memoized copy of the episode-cache store, so the (potentially
+# large) JSON file is read and parsed from disk at most once per process,
+# instead of on every single `_get_global_episode_cache`/`_set_global_episode_cache`
+# call (which previously meant one full file read+parse per subscribed/
+# favourite series on every `/api/subscriptions` or `/api/favourites` request).
+# `None` means "not loaded yet"; every read/write of this goes through
+# `_load_episode_cache_store`/`_save_episode_cache_store`, and every caller of
+# those two functions already holds `_episode_cache_lock`, so no extra
+# synchronization is needed here.
+_episode_cache_store_memo: dict | None = None
+
+
 def _load_episode_cache_store() -> dict:
+    """Return the parsed episode-cache store, reading it from disk only the
+    first time this process calls it. Callers must hold `_episode_cache_lock`."""
+    global _episode_cache_store_memo
+    if _episode_cache_store_memo is not None:
+        return _episode_cache_store_memo
     if not EPISODE_CACHE_FILE.exists():
-        return {}
+        _episode_cache_store_memo = {}
+        return _episode_cache_store_memo
     try:
-        return json.loads(EPISODE_CACHE_FILE.read_text(encoding="utf-8"))
+        _episode_cache_store_memo = json.loads(EPISODE_CACHE_FILE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {}
+        _episode_cache_store_memo = {}
+    return _episode_cache_store_memo
 
 
 def _save_episode_cache_store(store: dict) -> None:
+    """Write-through: update the in-memory copy immediately, then persist to
+    disk atomically (write to a temp file + replace) so a crash mid-write
+    can't corrupt `episode_cache.json`. Callers must hold `_episode_cache_lock`."""
+    global _episode_cache_store_memo
+    _episode_cache_store_memo = store
     try:
-        EPISODE_CACHE_FILE.write_text(json.dumps(store, ensure_ascii=False), encoding="utf-8")
+        tmp_path = EPISODE_CACHE_FILE.with_suffix(f".{uuid.uuid4().hex}.tmp")
+        tmp_path.write_text(json.dumps(store, ensure_ascii=False), encoding="utf-8")
+        tmp_path.replace(EPISODE_CACHE_FILE)
     except OSError as exc:
         logger.debug("Could not write episode cache store: %s", exc)
 
@@ -1484,11 +1518,10 @@ def _refresh_episode_cache(title: str, series_url: str = "", site: str = "",
     return _episode_cache_payload(merged)
 
 
-def _recache_library_once(username: str | None = None, force: bool = False) -> None:
-    """Refresh the global episode cache for every series referenced by this
-    user's subscriptions/favourites and by downloaded series, where the
-    cache is missing, empty, or stale (or unconditionally, if `force` is
-    set — e.g. for a user-triggered "re-cache" action)."""
+def _collect_candidate_series(username: str | None = None) -> dict[str, dict]:
+    """Return {series_url: {title, site}} for every series referenced by
+    `username`'s (or the single local library's, if `username` is None)
+    subscriptions, favourites, and downloaded series."""
     candidates: dict[str, dict] = {}
 
     with _subs_lock:
@@ -1522,6 +1555,16 @@ def _recache_library_once(username: str | None = None, force: bool = False) -> N
             if url:
                 candidates.setdefault(url, {"title": meta.get("title") or d.name, "site": meta.get("site", "")})
 
+    return candidates
+
+
+def _recache_library_once(username: str | None = None, force: bool = False) -> None:
+    """Refresh the global episode cache for every series referenced by this
+    user's subscriptions/favourites and by downloaded series, where the
+    cache is missing, empty, or stale (or unconditionally, if `force` is
+    set — e.g. for a user-triggered "re-cache" action)."""
+    candidates = _collect_candidate_series(username)
+
     for url, info in candidates.items():
         entry = _get_global_episode_cache(url)
         if not force and not _cache_entry_is_stale(entry):
@@ -1530,6 +1573,48 @@ def _recache_library_once(username: str | None = None, force: bool = False) -> N
         if payload is None:
             continue
         _set_global_episode_cache(url, info["site"], info["title"], payload)
+
+
+def _prune_stale_episode_cache_entries() -> None:
+    """Bound the on-disk/in-memory episode-cache store, which otherwise only
+    ever grows: evict entries that are BOTH stale (per `_cache_entry_is_stale`,
+    i.e. untouched for `_CACHE_MAX_AGE_SECONDS`) AND no longer referenced by
+    any subscription, favourite, or downloaded series for ANY user.
+
+    We require both conditions rather than pruning everything outside the
+    current candidate set, because `_set_global_episode_cache` is also called
+    from `/api/episodes` for plain search-result lookups (any series a user
+    opens, subscribed or not) — pruning on "not a candidate" alone would
+    evict a recently-viewed, still-fresh entry the user is likely to reopen.
+    Requiring staleness too means only genuinely cold, orphaned entries (an
+    unsubscribed/undownloaded series nobody has looked at in 30+ days) get
+    removed, which is the actual source of unbounded growth.
+
+    Must be called with a full picture of every user's library (not a single
+    user's `candidates`, which — in server mode — only ever reflects that one
+    user and would otherwise cause this to wrongly evict cache entries still
+    relevant to a different user's subscriptions)."""
+    known_urls: set[str] = set()
+    if _SERVER_MODE:
+        with _users_lock:
+            usernames = [u["username"] for u in _load_users()]
+        for uname in usernames:
+            known_urls.update(_collect_candidate_series(uname).keys())
+    else:
+        known_urls.update(_collect_candidate_series(None).keys())
+
+    with _episode_cache_lock:
+        store = _load_episode_cache_store()
+        to_drop = [
+            url for url, entry in store.items()
+            if url not in known_urls and _cache_entry_is_stale(entry)
+        ]
+        if not to_drop:
+            return
+        for url in to_drop:
+            del store[url]
+        _save_episode_cache_store(store)
+    logger.debug("Pruned %d stale/orphaned episode cache entries", len(to_drop))
 
 
 def _run_direct_download(queue_id: str, direct_url: str, is_hls: bool, user_agent: str,

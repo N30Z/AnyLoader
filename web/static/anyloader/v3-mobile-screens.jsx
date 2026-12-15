@@ -1299,16 +1299,20 @@ function V3MobileDownloadSheet({ series, onClose = () => {} }) {
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 6, fontFamily: "'Geist Mono', monospace", fontSize: 9, letterSpacing: "0.14em", textTransform: "uppercase", color: v3.textMute, marginBottom: 6 }}>
             {s.kind} · {s.site || "aniworld.to"} · {s.year || "2024"}
-            {(epStatus.loading || epStatus.refreshing) && seasons.length > 0 && (
-              <V3MiniSpinner size={10} color={v3.textMute} title="Refreshing episode list…" />
-            )}
           </div>
           <div style={{ fontFamily: "Geist, sans-serif", fontSize: 18, fontWeight: 600, letterSpacing: "-0.02em", lineHeight: 1.15, marginBottom: 10 }}>
             {s.title}
           </div>
-          <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, color: v3.textDim }}>
-            {(s.hosters || ["VOE","Vidoza"]).length} hosters · {langs.length} languages
-          </div>
+          {(epStatus.loading || epStatus.refreshing) && seasons.length > 0 ? (
+            <div style={{ display: "flex", alignItems: "center", gap: 6, fontFamily: "'Geist Mono', monospace", fontSize: 10, color: v3.textDim }}>
+              <V3MiniSpinner size={10} color={v3.textDim} />
+              Checking for new episodes…
+            </div>
+          ) : (
+            <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 10, color: v3.textDim }}>
+              {(s.hosters || ["VOE","Vidoza"]).length} hosters · {langs.length} languages
+            </div>
+          )}
         </div>
         <button onClick={onClose} style={{
           background: "transparent", border: "none", color: v3.textDim, padding: 4, marginTop: -4, marginRight: -4, cursor: "pointer",
