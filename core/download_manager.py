@@ -796,6 +796,86 @@ def _run_ffmpeg_progress(download_id: str, cmd: list[str], dest: Path) -> tuple[
     return False, "\n".join(stderr_tail[-10:])
 
 
+# ── language metadata tagging ───────────────────────────────────────────────
+#
+# The language AnyLoader downloaded ("de-dub" / "en-sub" / "de-sub") is known
+# from the site module's link metadata, but the hoster's own file almost never
+# carries it — players/libraries (Plex, Jellyfin, mpv, VLC) then show the
+# audio/subtitle tracks as "und" (undefined) instead of the correct language.
+# After a download finishes, stamp the container's stream language tags to
+# match what was actually requested.
+#
+# "-sub" variants pair foreign-language audio with German subtitles (that's
+# what these sites mean by "German Sub" / "English Sub"), so only the
+# subtitle track's language is known for "de-sub"; the audio's original
+# language isn't reported and is left untouched.
+_AUDIO_LANG_FOR_CODE: dict[str, str] = {
+    "de-dub": "deu",
+    "en-sub": "eng",
+}
+_SUB_LANG_FOR_CODE: dict[str, str] = {
+    "en-sub": "deu",
+    "de-sub": "deu",
+}
+
+
+def tag_language_metadata(dest: Path, language: str | None) -> None:
+    """Best-effort: stamp `dest`'s audio/subtitle stream language tags to match
+    `language` ("de-dub" / "en-sub" / "de-sub"). No-op if the language is
+    unknown, the container isn't one ffmpeg can remux in place, or nothing
+    needs tagging. Never raises — a tagging failure shouldn't fail the
+    download that already succeeded.
+    """
+    if not language or dest.suffix.lower() not in (".mp4", ".m4v", ".mkv"):
+        return
+    audio_lang = _AUDIO_LANG_FOR_CODE.get(language)
+    sub_lang = _SUB_LANG_FOR_CODE.get(language)
+    if not audio_lang and not sub_lang:
+        return
+
+    try:
+        probe = subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "a,s",
+             "-show_entries", "stream=index,codec_type", "-of", "csv=p=0", str(dest)],
+            capture_output=True, text=True, timeout=30,
+        )
+        if probe.returncode != 0:
+            return
+        rows = [line.split(",") for line in probe.stdout.strip().splitlines() if line]
+    except Exception as exc:
+        logger.debug("tag_language_metadata: ffprobe failed for %s: %s", dest, exc)
+        return
+
+    metadata_args: list[str] = []
+    audio_i = sub_i = 0
+    for row in rows:
+        codec_type = row[-1] if row else ""
+        if codec_type == "audio":
+            if audio_lang:
+                metadata_args += [f"-metadata:s:a:{audio_i}", f"language={audio_lang}"]
+            audio_i += 1
+        elif codec_type == "subtitle":
+            if sub_lang:
+                metadata_args += [f"-metadata:s:s:{sub_i}", f"language={sub_lang}"]
+            sub_i += 1
+    if not metadata_args:
+        return
+
+    tmp = dest.with_name(dest.name + ".langtag.tmp")
+    cmd = ["ffmpeg", "-y", "-i", str(dest), "-map", "0", "-c", "copy", *metadata_args, str(tmp)]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, timeout=1800)
+        if proc.returncode == 0 and tmp.exists() and tmp.stat().st_size > 0:
+            tmp.replace(dest)
+        else:
+            logger.debug("tag_language_metadata: ffmpeg remux failed for %s: %s",
+                         dest, proc.stderr.decode("utf-8", errors="replace")[-500:])
+            _safe_unlink(tmp)
+    except Exception as exc:
+        logger.debug("tag_language_metadata: ffmpeg remux errored for %s: %s", dest, exc)
+        _safe_unlink(tmp)
+
+
 # ── internal helpers ──────────────────────────────────────────────────────────
 
 def _make_entry(url: str, anime_title: str, language: str | None,
@@ -1159,6 +1239,7 @@ def _download_file(download_id: str, url: str, preferences: dict) -> None:
         title = entry.get("anime_title", download_id)
         season = entry.get("season")
         episode = entry.get("episode")
+        language = entry.get("language")
 
     safe_title = _sanitize_path_component(title)
     is_series = season is not None and episode is not None
@@ -1179,10 +1260,20 @@ def _download_file(download_id: str, url: str, preferences: dict) -> None:
         _save_cover_if_missing(download_id, dest_dir, filename_base, safe_title, "movie")
 
     if ".m3u8" in url:
-        _download_m3u8(download_id, url, dest_dir / f"{filename_base}.mp4", preferences)
+        dest = dest_dir / f"{filename_base}.mp4"
+        _download_m3u8(download_id, url, dest, preferences)
     else:
         ext = Path(urlparse(url).path).suffix or ".mp4"
-        _download_direct(download_id, url, dest_dir / f"{filename_base}{ext}", preferences)
+        dest = dest_dir / f"{filename_base}{ext}"
+        _download_direct(download_id, url, dest, preferences)
+
+    if _download_succeeded(download_id):
+        # yt-dlp (one of _download_m3u8's fallbacks) may have picked a
+        # different container extension than `dest` — the queue entry's
+        # file_path always reflects the file actually written, so prefer it.
+        with _lock:
+            actual_path = _queue.get(download_id, {}).get("file_path")
+        tag_language_metadata(Path(actual_path) if actual_path else dest, language)
 
 
 def _download_direct(download_id: str, url: str, dest: Path, preferences: dict) -> None:

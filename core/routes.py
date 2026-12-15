@@ -64,7 +64,7 @@ except Exception as e:
 
 # ── constants ─────────────────────────────────────────────────────────────────
 
-VERSION = "1.14.4"
+VERSION = "1.15.0"
 
 # Cache-busting token for static assets (?v=...). Computed once at import so the
 # browser can cache the ~330 KB of JSX between page loads within a server run;
@@ -930,9 +930,13 @@ def _check_subscriptions_once_inner(username: str | None = None) -> None:
 
             # ── auto-download with language filtering (disabled in server mode) ──
             if sub.get("auto_download") and not _SERVER_MODE:
-                # Load preferences to get default language for auto-download
+                # Each subscription remembers its own language (chosen when
+                # subscribing / when auto-download was turned on) — use that
+                # instead of the global default_language preference, which
+                # may differ per series and can drift after the subscription
+                # was created, silently auto-downloading the wrong language.
                 prefs = _load_prefs()
-                lang_label = prefs.get("default_language", "")
+                lang_label = sub.get("language") or prefs.get("default_language", "")
                 lang_code = _LANG_LABEL_TO_CODE.get(lang_label, lang_label) or None
 
                 if "auto_downloaded_keys" not in sub:
@@ -1534,7 +1538,8 @@ def _recache_library_once(username: str | None = None, force: bool = False) -> N
 
 
 def _run_direct_download(queue_id: str, direct_url: str, is_hls: bool, user_agent: str,
-                          tmp_dir: Path, filename_stem: str, username: str) -> None:
+                          tmp_dir: Path, filename_stem: str, username: str,
+                          language: str | None = None) -> None:
     """Background worker for a staged server-mode direct download.
 
     Downloads `direct_url` into `tmp_dir` (a per-user temp directory),
@@ -1583,6 +1588,7 @@ def _run_direct_download(queue_id: str, direct_url: str, is_hls: bool, user_agen
                         download_manager.finish_direct_download(queue_id, False, error="Conversion to MP4 failed")
                         logger.error("download-direct: mp4 conversion failed for %s\n%s", direct_url, detail)
                     return
+        download_manager.tag_language_metadata(tmp_path, language)
         download_manager.mark_ready(queue_id, tmp_path, filename)
     except Exception as exc:
         tmp_path.unlink(missing_ok=True)
@@ -2095,7 +2101,7 @@ def register_routes(app) -> None:
             is_hls = ".m3u8" in direct_url
             threading.Thread(
                 target=_run_direct_download,
-                args=(queue_id, direct_url, is_hls, _ua, tmp_dir, filename_stem, username),
+                args=(queue_id, direct_url, is_hls, _ua, tmp_dir, filename_stem, username, language),
                 daemon=True,
             ).start()
             return jsonify({"success": True, "id": queue_id})
@@ -3481,17 +3487,23 @@ def register_routes(app) -> None:
                     "title": title,
                     "cover": data.get("cover") or "",
                     "site": data.get("site") or "",
-                    "language": data.get("language") or "German Sub",
+                    "language": data.get("language") or "de-sub",
                     "notify": bool(data.get("notify", True)),
                     "auto_download": bool(data.get("auto_download", False)),
                     "last_episode_count": max(episode_count, 0),
-                    "auto_downloaded_keys": [],
-                    "pending_lang_keys": {},
+                    # auto_downloaded_keys/pending_lang_keys are intentionally
+                    # left unset — the subscription checker's first pass seeds
+                    # them from the episodes that exist at that moment (see
+                    # _check_subscriptions_once_inner), so auto-download only
+                    # ever fires for episodes that show up *after* activation,
+                    # never the existing back-catalogue.
                     "last_checked": datetime.now().isoformat(),
                     "created_at": datetime.now().isoformat(),
                 }
                 subs.append(new_sub)
                 _save_subs(subs, username)
+            if new_sub["auto_download"] and not _SERVER_MODE:
+                threading.Thread(target=_check_subscriptions_once, args=(username,), daemon=True).start()
             return jsonify({"success": True, "subscription": new_sub})
         # GET
         with _subs_lock:
@@ -3605,17 +3617,30 @@ def register_routes(app) -> None:
             return jsonify({"success": True})
         if request.method == "PUT":
             data = request.get_json(force=True, silent=True) or {}
+            newly_activated = False
             with _subs_lock:
                 subs = _load_subs(username)
                 for s in subs:
                     if s.get("id") == sub_id:
+                        if "language" in data:
+                            s["language"] = data["language"]
                         if "notify" in data:
                             s["notify"] = bool(data["notify"])
                         if "auto_download" in data:
-                            s["auto_download"] = bool(data["auto_download"])
-                        if "language" in data:
-                            s["language"] = data["language"]
+                            new_auto = bool(data["auto_download"])
+                            if new_auto and not s.get("auto_download"):
+                                newly_activated = True
+                                # Re-arm the baseline so the checker re-seeds it from
+                                # scratch on its next pass — only episodes that appear
+                                # from this activation onward (in the language just
+                                # chosen above) get auto-downloaded, never the
+                                # existing back-catalogue.
+                                s.pop("auto_downloaded_keys", None)
+                                s.pop("pending_lang_keys", None)
+                            s["auto_download"] = new_auto
                         _save_subs(subs, username)
+                        if newly_activated and not _SERVER_MODE:
+                            threading.Thread(target=_check_subscriptions_once, args=(username,), daemon=True).start()
                         return jsonify({"success": True, "subscription": s})
             return jsonify({"success": False, "error": "Not found"}), 404
         # GET

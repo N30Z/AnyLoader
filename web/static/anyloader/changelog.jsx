@@ -2,10 +2,13 @@
 // (desktop: v3-screens-2.jsx, mobile: v3-mobile-screens.jsx).
 const CHANGELOG = [
   {
-    version: "1.14.4",
+    version: "1.15.0",
     label: "current",
     entries: [
-      "Mobile view now shows the per-episode alternate sources picker (chevron on each episode row) that desktop already had — expand to see all site/hoster/language combinations and play or download a specific one",
+      "Downloaded files now get their audio/subtitle language stamped in the container metadata (de-dub/en-sub/de-sub) instead of showing up as \"und\" (undefined) in Plex/Jellyfin/mpv/VLC",
+      "Fixed auto-download sometimes fetching the wrong language — it now uses the language configured on the subscription itself instead of the global default language preference",
+      "Fixed auto-download downloading a series' entire back-catalogue the moment it was turned on — it now only downloads episodes that appear from activation onward",
+      "Turning on auto-download for a subscription now shows a language picker so you can confirm which language to auto-download for that series",
     ],
   },
   {

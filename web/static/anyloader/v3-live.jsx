@@ -389,6 +389,7 @@ function LiveV3Subscriptions({ mobile = false, ...props }) {
             kind: s.type || s.kind || "series",
             auto: !!s.auto_download,
             notify: !!s.notify,
+            language: s.language || "",
             lastChecked,
             latest: `${s.last_episode_count || 0} eps tracked`,
             missed: 0,

@@ -773,6 +773,59 @@ function V3FileBrowser({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQ
 /* ---------------------------------------------------------------- */
 /* Subscriptions                                                    */
 /* ---------------------------------------------------------------- */
+
+// Confirms (or picks) the per-series auto-download language before turning
+// auto-download on. Auto-download otherwise has no language context of its
+// own here — without this, enabling it would silently reuse whatever
+// language the subscription happened to be created with (or fall back to
+// the global default), which is often not what the user wants for this
+// particular series.
+function V3SubLanguagePopup({ title, initial, onConfirm = () => {}, onClose = () => {} }) {
+  const [choice, setChoice] = React.useState(initial || "de-sub");
+  return (
+    <div style={{
+      position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)",
+      display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1000,
+      backdropFilter: "blur(6px)",
+    }} onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div style={{
+        width: 360, background: v3.bgRaised, border: `1px solid ${v3.border}`,
+        borderRadius: 10, padding: 24, boxShadow: "0 30px 80px rgba(0,0,0,0.6)",
+      }}>
+        <div style={{ fontFamily: "Geist, sans-serif", fontSize: 15, fontWeight: 600, color: v3.text, marginBottom: 4 }}>
+          Auto-download language
+        </div>
+        <div style={{ fontFamily: "Geist, sans-serif", fontSize: 12, color: v3.textMute, marginBottom: 16, lineHeight: 1.4 }}>
+          Only new episodes of <strong style={{ color: v3.text }}>{title}</strong> that appear in this language from now on will be downloaded automatically — the existing back-catalogue is left alone.
+        </div>
+        <div style={{ display: "flex", gap: 6, marginBottom: 20 }}>
+          {["de-dub", "en-sub", "de-sub"].map(l => (
+            <button key={l} onClick={() => setChoice(l)} style={{
+              flex: 1,
+              background: l === choice ? v3.text : "transparent",
+              color: l === choice ? v3.bg : v3.text,
+              border: `1px solid ${l === choice ? v3.text : v3.borderSoft}`,
+              padding: "8px 0", borderRadius: 5,
+              fontFamily: "'Geist Mono', monospace", fontSize: 11, fontWeight: 600,
+              letterSpacing: "0.06em", textTransform: "uppercase", cursor: "pointer",
+            }}>{l}</button>
+          ))}
+        </div>
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+          <button onClick={onClose} style={{
+            background: "transparent", border: `1px solid ${v3.borderSoft}`, color: v3.textDim,
+            padding: "8px 16px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 12.5, cursor: "pointer",
+          }}>Cancel</button>
+          <button onClick={() => onConfirm(choice)} style={{
+            background: v3.active, border: `1px solid ${v3.active}`, color: "#fff",
+            padding: "8px 16px", borderRadius: 5, fontFamily: "Geist, sans-serif", fontSize: 12.5, fontWeight: 600, cursor: "pointer",
+          }}>Enable auto-download</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function V3Subscriptions({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQueue = () => {}, onSearch = () => {} }) {
   const isServerMode = !!window.SERVER_MODE;
   const [subs, setSubs]       = React.useState([...SUBSCRIPTIONS]);
@@ -780,6 +833,7 @@ function V3Subscriptions({ onNavigate = () => {}, onOpenSeries = () => {}, onOpe
   const [checkDone, setCheckDone] = React.useState(false);
   const [recaching, setRecaching]   = React.useState(false);
   const [recacheDone, setRecacheDone] = React.useState(false);
+  const [langPopup, setLangPopup] = React.useState(null); // { id, title, language }
 
   // Re-sync when the LiveV3Subscriptions wrapper re-mounts us with fresh data.
   React.useEffect(() => { setSubs([...SUBSCRIPTIONS]); }, [SUBSCRIPTIONS.length]);
@@ -818,8 +872,9 @@ function V3Subscriptions({ onNavigate = () => {}, onOpenSeries = () => {}, onOpe
 
   const patchSub = async (id, uiPatch) => {
     const apiPatch = {};
-    if ('auto'   in uiPatch) apiPatch.auto_download = uiPatch.auto;
-    if ('notify' in uiPatch) apiPatch.notify        = uiPatch.notify;
+    if ('auto'     in uiPatch) apiPatch.auto_download = uiPatch.auto;
+    if ('notify'   in uiPatch) apiPatch.notify        = uiPatch.notify;
+    if ('language' in uiPatch) apiPatch.language      = uiPatch.language;
     setSubs(prev => prev.map(s => s.id === id ? { ...s, ...uiPatch } : s));
     try { await window.api.updateSubscription(id, apiPatch); }
     catch (err) { console.warn("[subs] patch:", err.message); }
@@ -934,7 +989,10 @@ function V3Subscriptions({ onNavigate = () => {}, onOpenSeries = () => {}, onOpe
               {/* Options */}
               <div onClick={e => e.stopPropagation()} style={{ display: "flex", alignItems: "center", gap: 10, fontFamily: "Geist, sans-serif", fontSize: 11.5 }}>
                 {!isServerMode && (
-                <label onClick={() => patchSub(s.id, { auto: !s.auto })} style={{ display: "flex", alignItems: "center", gap: 6, color: s.auto ? v3.text : v3.textMute, cursor: "pointer" }}>
+                <label onClick={() => {
+                  if (s.auto) { patchSub(s.id, { auto: false }); return; }
+                  setLangPopup({ id: s.id, title: s.title, language: s.language || "de-sub" });
+                }} style={{ display: "flex", alignItems: "center", gap: 6, color: s.auto ? v3.text : v3.textMute, cursor: "pointer" }}>
                   <div style={{
                     width: 26, height: 14, borderRadius: 10, background: s.auto ? v3.active : v3.borderSoft,
                     position: "relative", transition: "background 0.15s",
@@ -986,6 +1044,15 @@ function V3Subscriptions({ onNavigate = () => {}, onOpenSeries = () => {}, onOpe
       </div>
 
       <V3QueuePillFloating onClick={onOpenQueue} />
+
+      {langPopup && (
+        <V3SubLanguagePopup
+          title={langPopup.title}
+          initial={langPopup.language}
+          onConfirm={(language) => { patchSub(langPopup.id, { auto: true, language }); setLangPopup(null); }}
+          onClose={() => setLangPopup(null)}
+        />
+      )}
     </div>
   );
 }
