@@ -722,14 +722,16 @@ function _startHelperQueuePoll(setItems) {
   const poll = async () => {
     const client = window.helperClient;
     if (!client?.port || !client?.token) {
-      if (!cancelled) setItems([]);
+      if (!cancelled) { window.SAMPLE_HELPER_QUEUE = []; setItems([]); }
       return;
     }
     try {
       const data = await client.listDownloads();
       if (cancelled) return;
       const raw = [...(data?.active || []), ...(data?.completed || [])];
-      setItems(raw.map(_normalizeHelperItem));
+      const normalized = raw.map(_normalizeHelperItem);
+      window.SAMPLE_HELPER_QUEUE = normalized;
+      setItems(normalized);
     } catch (err) {
       if (!cancelled) console.warn("[live] helper queue:", err.message);
     }
@@ -739,11 +741,35 @@ function _startHelperQueuePoll(setItems) {
   return () => { cancelled = true; clearInterval(id); };
 }
 
+// Always-mounted, invisible poller — see App() in anyloader.html, where this
+// is rendered unconditionally (alongside, not instead of, the <LiveV3Queue>
+// that only mounts while the queue modal is open). Keeps window.SAMPLE_QUEUE
+// / window.SAMPLE_HELPER_QUEUE fresh continuously, independent of whether the
+// modal is open, so the floating pill badges (which just re-read those
+// globals on their own 1.5s interval) reflect real-time state even while
+// closed. This is the single source of truth that actually calls the API;
+// LiveV3Queue itself just reads the globals like the pills do, so the queue
+// endpoint is never polled twice at once.
+function LiveV3QueuePoll() {
+  React.useEffect(() => _startQueuePoll(() => {}), []);
+  React.useEffect(() => _startHelperQueuePoll(() => {}), []);
+  return null;
+}
+
 function LiveV3Queue({ mobile = false, onClose = () => {} }) {
   const [items, setItems] = React.useState(window.SAMPLE_QUEUE || []);
-  const [helperItems, setHelperItems] = React.useState([]);
-  React.useEffect(() => _startQueuePoll(setItems), []);
-  React.useEffect(() => _startHelperQueuePoll(setHelperItems), []);
+  const [helperItems, setHelperItems] = React.useState(window.SAMPLE_HELPER_QUEUE || []);
+  // The background LiveV3QueuePoll (always mounted in App) owns the actual
+  // polling of api.queueStatus()/client.listDownloads(); this just re-reads
+  // the shared globals it maintains, same pattern as the pill badges, so
+  // opening the modal never starts a second concurrent poll of either API.
+  React.useEffect(() => {
+    const id = setInterval(() => {
+      setItems([...(window.SAMPLE_QUEUE || [])]);
+      setHelperItems([...(window.SAMPLE_HELPER_QUEUE || [])]);
+    }, 1500);
+    return () => clearInterval(id);
+  }, []);
   const combined = [...helperItems, ...items];
   return mobile
     ? <V3MobileQueueSheet onClose={onClose} items={combined} />
@@ -806,6 +832,6 @@ const liveActions = {
 Object.assign(window, {
   LiveV3HomePage, LiveV3SearchResults, LiveV3FileBrowser, LiveV3Subscriptions, LiveV3Preferences,
   LiveV3MobileSearch,
-  LiveV3Queue,
+  LiveV3Queue, LiveV3QueuePoll,
   LiveBadge, liveActions,
 });

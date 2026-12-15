@@ -222,6 +222,7 @@ function App() {
         position: "relative", background: v3.bg, color: v3.text,
         fontFamily: "Geist, sans-serif",
       }}>
+        <LiveV3QueuePoll />
         {screens[screen] || screens.home}
         {modalItem && !isMovie(modalItem) && <V3MobileDownloadSheet series={modalItem} onClose={() => setModal(null)} />}
         {modalItem &&  isMovie(modalItem) && <V3MobileMovieSheet    series={modalItem} onClose={() => setModal(null)} />}
@@ -235,6 +236,7 @@ function App() {
     <div id="stage-wrap">
       <div id="stage" style={{ transform: `scale(${scale})` }}>
         <div style={{ position: "relative", width: W, height: H }}>
+          <LiveV3QueuePoll />
           {screens[screen]}
           {modalItem && !isMovie(modalItem) && <V3DownloadModal series={modalItem} onClose={() => setModal(null)} />}
           {modalItem &&  isMovie(modalItem) && <V3MovieModal    series={modalItem} onClose={() => setModal(null)} />}

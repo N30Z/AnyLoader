@@ -364,6 +364,19 @@ function V2MobileHomePage() {
 function V3MobileHomePage({ onNavigate = () => {}, onOpenSeries = () => {}, onOpenQueue = () => {} }) {
   const featured = SAMPLE_TITLES.anime[0] || null;
   const [playItem, setPlayItem] = React.useState(null);
+  // Active-download count for the stats strip — re-read from window.SAMPLE_QUEUE
+  // on a timer (same pattern as the floating queue pills) so it stays live
+  // while this screen is mounted, instead of only reflecting whatever the
+  // queue looked like at the moment this page last rendered.
+  const [activeQueueCount, setActiveQueueCount] = React.useState(
+    (window.SAMPLE_QUEUE || []).filter(q => q.status === "downloading").length
+  );
+  React.useEffect(() => {
+    const id = setInterval(() => {
+      setActiveQueueCount((window.SAMPLE_QUEUE || []).filter(q => q.status === "downloading").length);
+    }, 1500);
+    return () => clearInterval(id);
+  }, []);
 
   return (
     <div style={{
@@ -453,7 +466,7 @@ function V3MobileHomePage({ onNavigate = () => {}, onOpenSeries = () => {}, onOp
         }}>
           {[
             { l: "Library",    v: `${STATS.series}` },
-            { l: "Active",     v: `${(window.SAMPLE_QUEUE || []).filter(q => q.status === "downloading").length}`, accent: true },
+            { l: "Active",     v: `${activeQueueCount}`, accent: true },
             { l: "Subscribed", v: `${STATS.subscriptions}` },
           ].map((s, i) => (
             <div key={s.l} style={{
