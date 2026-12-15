@@ -217,7 +217,7 @@ function V3SearchResultCard({ item, onOpen }) {
 
 const SORT_OPTIONS = ["Relevance", "A–Z", "Z–A", "Year ↓", "Year ↑"];
 
-function V3SearchResults({ query = "", onNavigate = () => {}, onSearch = () => {}, onOpenSeries = () => {}, onOpenQueue = () => {} }) {
+function V3SearchResults({ query = "", searchProgress = null, onNavigate = () => {}, onSearch = () => {}, onOpenSeries = () => {}, onOpenQueue = () => {} }) {
   const allResults = (typeof window !== "undefined" && Array.isArray(window.SEARCH_RESULTS))
     ? window.SEARCH_RESULTS : [];
 
@@ -296,6 +296,15 @@ function V3SearchResults({ query = "", onNavigate = () => {}, onSearch = () => {
       overflow: "hidden", position: "relative",
     }}>
       <V3Nav active="home" query={query} onNavigate={onNavigate} onSearch={onSearch} />
+
+      {searchProgress && (
+        <_SearchProgressStrip
+          searched={searchProgress.searched}
+          total={searchProgress.total}
+          sites={searchProgress.sites}
+          done={searchProgress.done}
+        />
+      )}
 
       <div style={{ padding: "8px 56px 0", display: "flex", alignItems: "baseline", gap: 14, flexShrink: 0 }}>
         <h1 style={{ fontFamily: "Geist, sans-serif", fontSize: 28, fontWeight: 600, letterSpacing: "-0.025em", margin: 0 }}>

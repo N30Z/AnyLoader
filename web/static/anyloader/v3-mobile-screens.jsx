@@ -742,7 +742,7 @@ function MobilePrefRowSwatches({ label, value, onChange }) {
 /* ---------------------------------------------------------------- */
 /* Mobile Search                                                    */
 /* ---------------------------------------------------------------- */
-function V3MobileSearch({ query = "", liveResults = null, onNavigate = () => {}, onOpenSeries = () => {}, onSearch = () => {} }) {
+function V3MobileSearch({ query = "", liveResults = null, searchProgress = null, onNavigate = () => {}, onOpenSeries = () => {}, onSearch = () => {} }) {
   const [inputVal, setInputVal] = React.useState(query);
   const doSearch = () => { if (inputVal.trim()) onSearch(inputVal.trim()); };
   const allResults = liveResults || SEARCH_RESULTS;
@@ -849,6 +849,17 @@ function V3MobileSearch({ query = "", liveResults = null, onNavigate = () => {},
           )}
         </div>
       </div>
+
+      {searchProgress && (
+        <_SearchProgressStrip
+          searched={searchProgress.searched}
+          total={searchProgress.total}
+          sites={searchProgress.sites}
+          done={searchProgress.done}
+          padding="0 16px 10px"
+          fontSize={9.5}
+        />
+      )}
 
       {/* Type filter chips */}
       <div style={{ padding: "0 16px 8px", display: "flex", gap: 6, overflowX: "auto", flexShrink: 0 }}>

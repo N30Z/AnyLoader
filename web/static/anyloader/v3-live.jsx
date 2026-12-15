@@ -198,26 +198,101 @@ async function _getProviders() {
   return _cachedProviders;
 }
 
+// Slim progress strip pinned above a partially-streamed results list — shows
+// "Searched N/M sites" with a thin progress bar, plus the compact per-site
+// dot list. Shared by the desktop and mobile search screens. Fades out and
+// unmounts itself a moment after the last site has settled.
+function _SearchProgressStrip({ searched, total, sites, done, padding = "10px 56px 8px", fontSize = 10.5 }) {
+  const [visible, setVisible] = React.useState(true);
+  const hideTimer = React.useRef(null);
+
+  React.useEffect(() => {
+    if (done) {
+      hideTimer.current = setTimeout(() => setVisible(false), 1200);
+    } else {
+      setVisible(true);
+      if (hideTimer.current) { clearTimeout(hideTimer.current); hideTimer.current = null; }
+    }
+    return () => { if (hideTimer.current) clearTimeout(hideTimer.current); };
+  }, [done]);
+
+  if (!visible) return null;
+
+  const pct = total > 0 ? Math.min(100, Math.round((searched / total) * 100)) : 100;
+
+  return (
+    <div style={{
+      padding, flexShrink: 0,
+      borderBottom: `1px solid ${v3.borderSoft}`,
+      transition: "opacity 0.3s ease",
+      opacity: done ? 0.6 : 1,
+    }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 6, flexWrap: "wrap" }}>
+        <span style={{
+          fontFamily: "'Geist Mono', monospace", fontSize, flexShrink: 0,
+          color: v3.textDim, letterSpacing: "0.05em", textTransform: "uppercase",
+        }}>
+          {done ? "Search complete" : `Searching… ${searched}/${total} sites`}
+        </span>
+        {sites && sites.length > 0 && (
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            {sites.map(p => (
+              <span key={p.site} style={{
+                display: "inline-flex", alignItems: "center", gap: 4,
+                fontFamily: "'Geist Mono', monospace", fontSize: fontSize - 1,
+                color: p.done ? (p.error ? "oklch(0.65 0.16 30)" : v3.textMute) : v3.textMute,
+                opacity: p.done ? 1 : 0.55,
+              }}>
+                <span style={{
+                  width: 4, height: 4, borderRadius: "50%", flexShrink: 0,
+                  background: p.done ? (p.error ? "oklch(0.65 0.16 30)" : v3.active) : v3.border,
+                  transition: "background 0.2s",
+                }} />
+                {p.site}
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+      <div style={{ height: 2, background: v3.border, borderRadius: 1, overflow: "hidden" }}>
+        <div style={{
+          width: `${pct}%`, height: "100%", background: v3.active,
+          transition: "width 0.3s ease",
+        }} />
+      </div>
+    </div>
+  );
+}
+
 function LiveV3SearchResults({ query, ...props }) {
   // [{ site, done, count, error }]
   const [siteProgress, setSiteProgress] = React.useState([]);
-  const [loading, setLoading] = React.useState(true);
-  const [resultKey, setResultKey] = React.useState(0);
+  const [searching, setSearching] = React.useState(true);
+  // Running, deduped accumulator — kept in a ref so each per-site resolve can
+  // merge into it without waiting for a render cycle; window.SEARCH_RESULTS
+  // (and the ref) are updated immediately so V3SearchResults re-renders with
+  // partial results as soon as a single site reports back.
+  const accumRef = React.useRef([]);
 
   React.useEffect(() => {
     if (!query) return;
     let cancelled = false;
 
-    setLoading(true);
-    setSiteProgress([]);
+    accumRef.current = [];
     window.SEARCH_RESULTS = [];
+    setSearching(true);
+    setSiteProgress([]);
 
     _getProviders().then(allSites => {
       if (cancelled) return;
       const sites = allSites.filter(_providerEnabled);
       setSiteProgress(sites.map(s => ({ site: s, done: false, count: 0, error: false })));
 
-      const allItems = [];
+      if (sites.length === 0) {
+        setSearching(false);
+        return;
+      }
+
       const promises = sites.map(site =>
         api.search(query, [site])
           .then(rs => {
@@ -231,7 +306,8 @@ function LiveV3SearchResults({ query, ...props }) {
               }
               return item;
             });
-            allItems.push(...items);
+            accumRef.current = _dedupeResults([...accumRef.current, ...items]);
+            window.SEARCH_RESULTS = accumRef.current;
             setSiteProgress(prev =>
               prev.map(p => p.site === site ? { ...p, done: true, count: items.length } : p)
             );
@@ -246,18 +322,21 @@ function LiveV3SearchResults({ query, ...props }) {
 
       Promise.all(promises).then(() => {
         if (cancelled) return;
-        window.SEARCH_RESULTS = _dedupeResults(allItems);
-        setLoading(false);
-        setResultKey(k => k + 1);
+        setSearching(false);
       });
     });
 
     return () => { cancelled = true; };
   }, [query]);
 
-  if (loading) {
-    const searched = siteProgress.filter(p => p.done).length;
-    const total = siteProgress.length;
+  const searched = siteProgress.filter(p => p.done).length;
+  const total = siteProgress.length;
+
+  // Full-screen spinner only for the very first moment: before any site has
+  // reported back at all (so we have neither a partial result nor a known
+  // empty site). As soon as the first site settles, fall through to the real
+  // results screen with a slim top-of-page progress strip instead.
+  if (searching && searched === 0) {
     return (
       <div style={{
         width: "100%", height: "100%", background: v3.bg, color: v3.text,
@@ -315,7 +394,14 @@ function LiveV3SearchResults({ query, ...props }) {
     );
   }
 
-  return <V3SearchResults key={`${query}-${resultKey}`} query={query} {...props} />;
+  // At least one site has settled (or there was nothing to search) — show the
+  // real results screen now, with a slim progress strip pinned at the top
+  // while the remaining sites are still in flight. Keep the same `key` for
+  // the whole query so the results screen doesn't remount (and reset the
+  // user's type/provider/sort filters) as more sites report in.
+  const searchProgress = total > 0 ? { searched, total, sites: siteProgress, done: !searching } : null;
+
+  return <V3SearchResults key={query} query={query} searchProgress={searchProgress} {...props} />;
 }
 
 function LiveV3FileBrowser({ mobile = false, ...props }) {
@@ -462,14 +548,16 @@ function LiveV3Preferences({ mobile = false, ...props }) {
 
 function LiveV3MobileSearch({ query, ...props }) {
   const [siteProgress, setSiteProgress] = React.useState([]);
-  const [loading, setLoading] = React.useState(false);
-  const [liveResults, setLiveResults] = React.useState(null);
+  const [searching, setSearching] = React.useState(false);
+  const [liveResults, setLiveResults] = React.useState([]);
+  const accumRef = React.useRef([]);
 
   React.useEffect(() => {
     if (!query || !query.trim()) return;
     let cancelled = false;
 
-    setLoading(true);
+    accumRef.current = [];
+    setSearching(true);
     setSiteProgress([]);
     setLiveResults([]);
 
@@ -478,7 +566,11 @@ function LiveV3MobileSearch({ query, ...props }) {
       const sites = allSites.filter(_providerEnabled);
       setSiteProgress(sites.map(s => ({ site: s, done: false, count: 0, error: false })));
 
-      const allItems = [];
+      if (sites.length === 0) {
+        setSearching(false);
+        return;
+      }
+
       const promises = sites.map(site =>
         api.search(query, [site])
           .then(rs => {
@@ -492,7 +584,9 @@ function LiveV3MobileSearch({ query, ...props }) {
               }
               return it;
             });
-            allItems.push(...items);
+            accumRef.current = _dedupeResults([...accumRef.current, ...items]);
+            window.SEARCH_RESULTS = accumRef.current;
+            setLiveResults(accumRef.current);
             setSiteProgress(prev =>
               prev.map(p => p.site === site ? { ...p, done: true, count: items.length } : p)
             );
@@ -507,19 +601,19 @@ function LiveV3MobileSearch({ query, ...props }) {
 
       Promise.all(promises).then(() => {
         if (cancelled) return;
-        const deduped = _dedupeResults(allItems);
-        if (deduped.length) window.SEARCH_RESULTS = deduped;
-        setLiveResults(deduped.length ? deduped : null);
-        setLoading(false);
+        setSearching(false);
       });
     });
 
     return () => { cancelled = true; };
   }, [query]);
 
-  if (loading) {
-    const searched = siteProgress.filter(p => p.done).length;
-    const total = siteProgress.length;
+  const searched = siteProgress.filter(p => p.done).length;
+  const total = siteProgress.length;
+
+  // Full-screen spinner only before the first site has settled — same gate
+  // as the desktop version.
+  if (searching && searched === 0) {
     return (
       <div style={{
         width: "100%", height: "100%", background: v3.bg, color: v3.text,
@@ -591,7 +685,16 @@ function LiveV3MobileSearch({ query, ...props }) {
     );
   }
 
-  return <V3MobileSearch query={query} liveResults={liveResults} {...props} />;
+  const searchProgress = total > 0 ? { searched, total, sites: siteProgress, done: !searching } : null;
+
+  return (
+    <V3MobileSearch
+      query={query}
+      liveResults={liveResults}
+      searchProgress={searchProgress}
+      {...props}
+    />
+  );
 }
 
 
@@ -834,4 +937,5 @@ Object.assign(window, {
   LiveV3MobileSearch,
   LiveV3Queue, LiveV3QueuePoll,
   LiveBadge, liveActions,
+  _SearchProgressStrip,
 });

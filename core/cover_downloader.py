@@ -11,6 +11,8 @@ HD default is w780 (~1170 × 1755 equivalent poster resolution).
 import html
 import logging
 import os
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -32,6 +34,45 @@ _HEADERS = {
     "Accept": "application/json",
 }
 
+# ── TMDB search cache ──────────────────────────────────────────────────────
+#
+# The frontend now fires one /api/search request per enabled site in
+# parallel, and the same title frequently needs a TMDB identity lookup
+# (resolve_tmdb, via merge_results) or cover lookup (get_cover_url, via
+# enrich_results) more than once per search — and again on a near-immediate
+# repeat search. Cache the raw TMDB network call by (endpoint, title, year)
+# for a few minutes so concurrent/repeated lookups for the same title don't
+# each pay full network latency. Plain in-process dict guarded by a lock:
+# this is called from multiple ThreadPoolExecutor worker threads.
+_TMDB_CACHE_TTL = 300.0  # seconds
+_tmdb_cache: dict[tuple[str, str, str], tuple[float, list[dict]]] = {}
+_tmdb_cache_lock = threading.Lock()
+
+
+def _tmdb_cache_get(key: tuple[str, str, str]) -> list[dict] | None:
+    now = time.monotonic()
+    with _tmdb_cache_lock:
+        entry = _tmdb_cache.get(key)
+        if entry is None:
+            return None
+        ts, value = entry
+        if now - ts >= _TMDB_CACHE_TTL:
+            _tmdb_cache.pop(key, None)
+            return None
+        return value
+
+
+def _tmdb_cache_put(key: tuple[str, str, str], value: list[dict]) -> None:
+    now = time.monotonic()
+    with _tmdb_cache_lock:
+        _tmdb_cache[key] = (now, value)
+        # Opportunistic cleanup so the cache doesn't grow unbounded across a
+        # long-running process — cheap relative to the network call it saves.
+        if len(_tmdb_cache) > 500:
+            expired = [k for k, (ts, _) in _tmdb_cache.items() if now - ts >= _TMDB_CACHE_TTL]
+            for k in expired:
+                _tmdb_cache.pop(k, None)
+
 
 # ── internal helpers ──────────────────────────────────────────────────────────
 
@@ -40,6 +81,12 @@ def _similarity(a: str, b: str) -> float:
 
 
 def _tmdb_search(title: str, year: int | str | None, endpoint: str) -> list[dict]:
+    cache_key = (endpoint, title.strip().lower(), str(year) if year else "")
+    cached = _tmdb_cache_get(cache_key)
+    if cached is not None:
+        logger.log(TMDB, "TMDB cache hit: endpoint=%s title=%r year=%s", endpoint, title, year)
+        return cached
+
     params: dict = {"api_key": _API_KEY, "query": title, "page": 1}
     if year:
         year_key = "primary_release_year" if "movie" in endpoint else "first_air_date_year"
@@ -55,6 +102,7 @@ def _tmdb_search(title: str, year: int | str | None, endpoint: str) -> list[dict
         resp.raise_for_status()
         results = resp.json().get("results", [])
         logger.log(TMDB, "TMDB search returned %d result(s) for %r", len(results), title)
+        _tmdb_cache_put(cache_key, results)
         return results
     except Exception as exc:
         logger.log(TMDB, "TMDB search failed for %r via %s: %s", title, endpoint, exc)
@@ -219,6 +267,10 @@ def enrich_results(results: list[dict], size: str = HD_SIZE) -> list[dict]:
             size=size,
         )
         return entry
+
+    if len(results) == 1:
+        # Skip the thread-pool setup for the common single-result case.
+        return [_enrich(results[0])]
 
     enriched: list[dict | None] = [None] * len(results)
     with ThreadPoolExecutor(max_workers=min(10, len(results))) as executor:

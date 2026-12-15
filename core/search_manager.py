@@ -54,10 +54,15 @@ def search(query: str, sites: list[str] | None = None) -> list[dict]:
 
     logger.log(SEARCH, "Searching %d module(s) for %r", len(modules), query)
     raw: list[dict] = []
-    with ThreadPoolExecutor(max_workers=len(modules)) as executor:
-        futures = {executor.submit(_safe_search, mod, query): mod for mod in modules}
-        for future in as_completed(futures):
-            raw.extend(future.result())
+    if len(modules) == 1:
+        # Common case now that the frontend fans out one request per site in
+        # parallel itself — skip the thread-pool setup for a single module.
+        raw.extend(_safe_search(modules[0], query))
+    else:
+        with ThreadPoolExecutor(max_workers=len(modules)) as executor:
+            futures = {executor.submit(_safe_search, mod, query): mod for mod in modules}
+            for future in as_completed(futures):
+                raw.extend(future.result())
 
     logger.log(SEARCH, "Raw results: %d  →  merging by TMDB identity", len(raw))
     merged = merge_results(raw)
@@ -206,7 +211,11 @@ def merge_results(results: list[dict], resolver=resolve_tmdb) -> list[dict]:
         return None
 
     identities: dict[tuple[str, str], tuple | None] = {}
-    if border:
+    if len(border) == 1:
+        # Skip the thread-pool setup for the common single-bucket case (e.g.
+        # a single-site search that only matched one distinct title).
+        identities[border[0]] = _identity(border[0])
+    elif border:
         with ThreadPoolExecutor(max_workers=min(10, len(border))) as ex:
             for bkey, ident in zip(border, ex.map(_identity, border)):
                 identities[bkey] = ident
