@@ -9,7 +9,7 @@ import requests
 DOMAINS = [
     "dood.li", "dood.la", "dood.to", "dood.watch",
     "doodstream.com", "dood.wf", "dood.cx", "dood.sh",
-    "playmogo.com",
+    "playmogo.com", "vide0.net",
 ]
 
 _BASE = "https://dood.li"
@@ -22,7 +22,7 @@ _CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
 # (rendered into #turnstile-container after clicking the play button).
 # When the standard HTTP fetch lands on that challenge page instead of the
 # real embed markup, we fall back to a browser-based resolve.
-_TURNSTILE_DOMAINS = {"playmogo.com"}
+_TURNSTILE_DOMAINS = {"playmogo.com", "vide0.net"}
 _TURNSTILE_MARKERS = ("turnstile-container", "cf-turnstile", "challenges.cloudflare.com")
 
 
@@ -51,21 +51,26 @@ def extract(url: str) -> Optional[str]:
     try:
         headers = {"User-Agent": _UA, "Referer": f"{_BASE}/"}
         resp = requests.get(url, headers=headers, timeout=15)
-        resp.raise_for_status()
         html = resp.text
 
-        stream_url = _build_stream_url(html, headers)
-        if stream_url:
-            return stream_url
+        # Mirror domains (e.g. vide0.net) redirect to the real host, so judge by
+        # the final URL. A Cloudflare challenge answers 403, which must not abort
+        # before the browser fallback below.
+        final_url = str(resp.url)
+        domain = urlparse(final_url).netloc.lower().lstrip("www.")
+        challenged = domain in _TURNSTILE_DOMAINS and any(m in html for m in _TURNSTILE_MARKERS)
+        if not challenged:
+            resp.raise_for_status()
+            stream_url = _build_stream_url(html, headers)
+            if stream_url:
+                return stream_url
+            return None
 
-        domain = urlparse(url).netloc.lower().lstrip("www.")
-        if domain in _TURNSTILE_DOMAINS and any(m in html for m in _TURNSTILE_MARKERS):
-            from extractors.playmogo_resolve import resolve_html
+        from extractors.playmogo_resolve import resolve_html
 
-            challenged_html = resolve_html(url)
-            if challenged_html:
-                return _build_stream_url(challenged_html, headers)
-
+        challenged_html = resolve_html(final_url)
+        if challenged_html:
+            return _build_stream_url(challenged_html, headers)
         return None
     except Exception:
         return None

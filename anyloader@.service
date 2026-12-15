@@ -1,0 +1,33 @@
+[Unit]
+Description=AnyLoader Instance %i
+After=network.target
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+Type=simple
+User=anyloader
+WorkingDirectory=/opt/anyloader
+Environment="PATH=/opt/anyloader/.venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin"
+
+# Instance-specific configuration
+EnvironmentFile=/etc/anyloader/instance-%i.conf
+
+# Run the app
+ExecStart=/opt/anyloader/.venv/bin/python app.py ${ANYLOADER_ARGS}
+
+# Restart on failure
+Restart=always
+RestartSec=10
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=anyloader-%i
+
+# Security
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

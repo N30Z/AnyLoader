@@ -1,0 +1,36 @@
+[Unit]
+Description=AnyLoader GitHub Webhook Handler
+After=network.target
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+Type=simple
+User=anyloader
+WorkingDirectory=/opt/anyloader
+
+# Load webhook secret from config file
+EnvironmentFile=/etc/anyloader/webhook.conf
+Environment="PATH=/opt/anyloader/.venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin"
+
+# Run the webhook handler
+ExecStart=/opt/anyloader/.venv/bin/python webhook-handler.py \
+    --host 127.0.0.1 \
+    --port 5555 \
+    --secret ${WEBHOOK_SECRET}
+
+# Restart on failure
+Restart=always
+RestartSec=10
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=anyloader-webhook
+
+# Security
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

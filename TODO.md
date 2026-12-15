@@ -55,6 +55,7 @@
 
 - [X] Add `reload_modules()` call to a `/api/admin/reload` endpoint for hot-reloading modules without restart
 - [X] Subscription system (`/api/subscriptions/*`) — Full implementation with auto-download using default language from preferences
+- [X] Per-episode alternate sources picker — expand any episode to see all available providers/hosters/languages with per-source play & download buttons (for broken links and language mismatches)
 - [ ] Persist queue to disk so in-progress downloads survive a server restart
 - [ ] Add per-episode title to queue entries (currently shows `anime_title` for all episodes)
 - [ ] Plex integration routes (`/api/plex/*`)
