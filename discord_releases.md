@@ -1,3 +1,15 @@
+### 1.17.0
+
+- Search results now stream in per-site instead of waiting for every provider to finish — a thin progress bar shows which sites are still searching while matches already found appear below it
+
+- Searching the same or an overlapping title shortly after is now faster (TMDB identity/cover lookups are cached for a few minutes instead of re-querying every time)
+
+- The episode cache for subscriptions/favourites no longer re-reads the whole cache file from disk on every request — much faster subscriptions/favourites list with many entries — and stale, unreferenced entries are now pruned instead of growing the cache file forever
+
+- The "checking for new episodes" indicator in the series modal is now an actual visible label instead of a barely-noticeable spinner
+
+- Fixed the queue bubble/pill only updating while the queue panel was open — it now keeps refreshing live in the background
+
 ### 1.15.0
 
 - Downloaded files now get their audio/subtitle language stamped in the container metadata (de-dub/en-sub/de-sub) instead of showing up as "und" (undefined) in Plex/Jellyfin/mpv/VLC

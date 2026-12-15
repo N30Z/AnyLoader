@@ -2,8 +2,18 @@
 // (desktop: v3-screens-2.jsx, mobile: v3-mobile-screens.jsx).
 const CHANGELOG = [
   {
-    version: "1.16.0",
+    version: "1.17.0",
     label: "current",
+    entries: [
+      "Search results now stream in per-site instead of waiting for every provider to finish — a thin progress bar shows which sites are still searching while matches already found appear below it",
+      "Searching the same or an overlapping title shortly after is now faster (TMDB identity/cover lookups are cached for a few minutes instead of re-querying every time)",
+      "The episode cache for subscriptions/favourites no longer re-reads the whole cache file from disk on every request — much faster subscriptions/favourites list with many entries — and stale, unreferenced entries are now pruned instead of growing the cache file forever",
+      "The \"checking for new episodes\" indicator in the series modal is now an actual visible label instead of a barely-noticeable spinner",
+      "Fixed the queue bubble/pill only updating while the queue panel was open — it now keeps refreshing live in the background",
+    ],
+  },
+  {
+    version: "1.16.0",
     entries: [
       "aniworld.to rewritten end-to-end after its backend moved onto s.to's platform — search, episodes, and hoster links all work again",
       "kinoger.com and moflix-stream.xyz search now bypasses the Cloudflare challenges their search endpoints picked up, via a headless-browser fallback (same Camoufox approach already used for s.to)",
