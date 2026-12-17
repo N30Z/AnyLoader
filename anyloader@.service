@@ -14,7 +14,7 @@ Environment="PATH=/opt/anyloader/.venv/bin:/usr/local/sbin:/usr/local/bin:/usr/s
 EnvironmentFile=/etc/anyloader/instance-%i.conf
 
 # Run the app
-ExecStart=/opt/anyloader/.venv/bin/python app.py ${ANYLOADER_ARGS}
+ExecStart=/opt/anyloader/.venv/bin/python app.py $ANYLOADER_ARGS
 
 # Restart on failure
 Restart=always
