@@ -55,6 +55,26 @@ A self-hosted download manager and streaming aggregator for anime, series, and m
 
 ## Installation
 
+### Quick install (Linux, interactive)
+
+```bash
+git clone <repo-url>
+cd AnyLoader
+sudo ./install.sh
+```
+
+The installer sets up AnyLoader as the systemd service `anyloader@local` (dedicated user, virtualenv, `requirements.txt`, Camoufox, port, download folder) and can optionally install a media server — **Jellyfin**, **Emby** or **Plex** (Docker if available, otherwise native packages). It creates the `Series`/`Movies` libraries pointing at the AnyLoader download folder and sets up folder permissions (shared `media` group, setgid download folder, group-readable new files, read-only mounts).
+
+```bash
+./install.sh --dry-run --yes                        # preview, changes nothing
+sudo ./install.sh --yes --media-server jellyfin     # unattended
+./install.sh --help                                 # all options
+```
+
+Notes: AnyLoader listens on port **80** by default (the installer grants the service `CAP_NET_BIND_SERVICE`; if port 80 is taken it proposes the next free port, or pass `--port`). The interactive media-server prompt recommends **Plex**; with `--yes` no media server is installed unless `--media-server` is given. Jellyfin/Emby get an admin user (password generated and printed at the end). Plex needs a claim token from <https://plex.tv/claim> for fully automatic library setup; otherwise the installer prints the folders to add manually. Manage the service with `anyloader-manage status|logs|restart`.
+
+### Manual install
+
 ```bash
 git clone <repo-url>
 cd AnyLoader
