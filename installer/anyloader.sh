@@ -95,15 +95,25 @@ EOF2
     else
         run_as "$SVC_USER" mkdir -p "$INSTALL_DIR/data"
         run_as "$SVC_USER" python3 - "$prefs" "$DOWNLOAD_DIR" <<'PY'
-import json, sys
+import json, os, sys
 from pathlib import Path
 p, d = Path(sys.argv[1]), sys.argv[2]
-try:
-    data = json.loads(p.read_text(encoding="utf-8"))
-except Exception:
-    data = {}
+data = {}
+if p.exists():
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("not a JSON object")
+    except Exception as e:
+        # Do not silently discard the user's settings: keep the broken file aside.
+        bad = p.with_suffix(p.suffix + ".corrupt")
+        os.replace(p, bad)
+        print(f"WARNING: {p} was unreadable ({e}); moved to {bad}", file=sys.stderr)
+        data = {}
 data["download_dir"] = d
-p.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+tmp = p.with_suffix(p.suffix + ".tmp")
+tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+os.replace(tmp, p)
 PY
     fi
     ok "download_dir = $DOWNLOAD_DIR"
@@ -152,7 +162,9 @@ EOF2
 
 al_install_service() {
     header "systemd-Dienst anyloader@local"
-    run install -m 644 "$REPO_DIR/anyloader@.service" /etc/systemd/system/anyloader@.service
+    # The shipped unit hardcodes /opt/anyloader — render it for the chosen install dir.
+    sed "s#/opt/anyloader#$INSTALL_DIR#g" "$REPO_DIR/anyloader@.service" \
+        | write_file /etc/systemd/system/anyloader@.service 644
     run install -m 755 "$REPO_DIR/manage-instances.sh" /usr/local/bin/anyloader-manage
     perm_install_dropin   # also runs daemon-reload
     if [ "${NO_START:-0}" = 1 ]; then

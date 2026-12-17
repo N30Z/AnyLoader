@@ -101,6 +101,8 @@ ask INSTALL_DIR "Installationsordner" "$INSTALL_DIR"
 [ -n "$DOWNLOAD_DIR" ] || DOWNLOAD_DIR="/srv/media/anyloader"
 ask DOWNLOAD_DIR "Download-Ordner (hier landen Series/ und Movies/)" "$DOWNLOAD_DIR"
 case "$DOWNLOAD_DIR" in /*) ;; *) die "Download-Ordner muss ein absoluter Pfad sein." ;; esac
+case "$INSTALL_DIR" in /*) ;; *) die "Installationsordner muss ein absoluter Pfad sein." ;; esac
+[[ "$INSTALL_DIR" =~ ^[A-Za-z0-9_./-]+$ ]] || die "Installationsordner darf nur A-Z a-z 0-9 _ . / - enthalten."
 
 STATE_FILE=/etc/anyloader/installer.state
 KEEP_MEDIA_STATE=0

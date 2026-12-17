@@ -13,8 +13,10 @@ import hashlib
 import hmac
 import json
 import logging
+import os
 import re
 import secrets
+import shutil
 import subprocess
 import threading
 import time
@@ -463,20 +465,44 @@ _next_check_at: float = time.time() + 30
 _LANG_CODE_TO_LABEL: dict[str, str] = {v: k for k, v in _LANG_LABEL_TO_CODE.items() if k in ("German Dub", "English Sub", "German Sub")}
 
 def _load_prefs() -> dict:
-    try:
-        if PREFS_FILE.exists():
-            prefs = {**DEFAULT_PREFS, **json.loads(PREFS_FILE.read_text(encoding="utf-8"))}
+    """Load preferences. A corrupt file is never silently replaced by defaults (that would
+    e.g. reset download_dir): the last good copy (.bak) is tried first and the broken file is kept
+    aside as *.corrupt for inspection."""
+    bak = PREFS_FILE.with_suffix(PREFS_FILE.suffix + ".bak")
+    for candidate in (PREFS_FILE, bak):
+        if not candidate.exists():
+            continue
+        try:
+            prefs = {**DEFAULT_PREFS, **json.loads(candidate.read_text(encoding="utf-8"))}
             # Normalize legacy code values (e.g. "de-dub") to display labels
             prefs["default_language"] = _LANG_CODE_TO_LABEL.get(prefs["default_language"], prefs["default_language"])
             return prefs
-    except Exception:
-        pass
+        except Exception as e:
+            logging.error("Could not read %s: %s", candidate, e)
+            if candidate == PREFS_FILE:
+                try:
+                    os.replace(candidate, candidate.with_suffix(candidate.suffix + ".corrupt"))
+                except OSError:
+                    pass
     return dict(DEFAULT_PREFS)
 
 
 def _save_prefs(prefs: dict) -> None:
+    """Atomic write (tmp file + rename) so a crash/kill mid-write cannot corrupt the file;
+    the previous valid version is kept as preferences.json.bak."""
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    PREFS_FILE.write_text(json.dumps(prefs, indent=2), encoding="utf-8")
+    tmp = PREFS_FILE.with_suffix(PREFS_FILE.suffix + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(json.dumps(prefs, indent=2))
+        f.flush()
+        os.fsync(f.fileno())
+    if PREFS_FILE.exists():
+        try:
+            json.loads(PREFS_FILE.read_text(encoding="utf-8"))  # only back up a valid file
+            shutil.copy2(PREFS_FILE, PREFS_FILE.with_suffix(PREFS_FILE.suffix + ".bak"))
+        except Exception:
+            pass
+    os.replace(tmp, PREFS_FILE)
 
 
 # Providers that are loaded but opted out of by default (user can re-enable

@@ -118,5 +118,35 @@ class UpdateApiTests(unittest.TestCase):
         self.assertEqual(c.post("/api/update/start", json={}).status_code, 404)
 
 
+class PrefsRobustnessTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.orig = (routes.DATA_DIR, routes.PREFS_FILE)
+        routes.DATA_DIR = Path(self.tmp.name)
+        routes.PREFS_FILE = routes.DATA_DIR / "preferences.json"
+
+    def tearDown(self):
+        routes.DATA_DIR, routes.PREFS_FILE = self.orig
+        self.tmp.cleanup()
+
+    def test_atomic_save_keeps_backup_and_no_tmp(self):
+        routes._save_prefs({"download_dir": "/a"})
+        routes._save_prefs({"download_dir": "/b"})
+        self.assertEqual(routes._load_prefs()["download_dir"], "/b")
+        self.assertEqual(json.loads((routes.DATA_DIR / "preferences.json.bak").read_text())["download_dir"], "/a")
+        self.assertFalse((routes.DATA_DIR / "preferences.json.tmp").exists())
+
+    def test_corrupt_file_falls_back_to_backup_not_defaults(self):
+        routes._save_prefs({"download_dir": "/keep"})
+        routes._save_prefs({"download_dir": "/keep"})  # creates .bak
+        routes.PREFS_FILE.write_text("{ truncated", encoding="utf-8")
+        self.assertEqual(routes._load_prefs()["download_dir"], "/keep")
+        self.assertTrue((routes.DATA_DIR / "preferences.json.corrupt").exists())
+
+    def test_corrupt_without_backup_uses_defaults(self):
+        routes.PREFS_FILE.write_text("not json", encoding="utf-8")
+        self.assertEqual(routes._load_prefs()["download_dir"], routes.DEFAULT_PREFS["download_dir"])
+
+
 if __name__ == "__main__":
     unittest.main()
