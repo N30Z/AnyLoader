@@ -12,5 +12,5 @@ services:
     volumes:
       - @DATA_DIR@/config:/config@CFG_Z@
       - @DATA_DIR@/transcode:/transcode@CFG_Z@
-      - @DOWNLOAD_DIR@:/data:ro@RO_Z@
+      - @DOWNLOAD_DIR@:/data@CFG_Z@
     restart: unless-stopped

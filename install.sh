@@ -143,6 +143,7 @@ al_write_config
 al_install_service
 al_install_updater
 media_install
+[ "$MEDIA_SERVER" = none ] && perm_attach_existing_servers
 
 # ── state for anyloader-manage ───────────────────────────────────────────────
 if [ "$DRY_RUN" = 0 ]; then

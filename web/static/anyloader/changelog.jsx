@@ -2,8 +2,16 @@
 // (desktop: v3-screens-2.jsx, mobile: v3-mobile-screens.jsx).
 const CHANGELOG = [
   {
-    version: "1.19.0",
+    version: "1.19.1",
     label: "current",
+    entries: [
+      "Installer: media servers (Plex, Jellyfin, Emby) now get read and write access to the download folder, so watched items can be deleted from within the media server (Docker mounts are no longer read-only; group permissions, setgid and a default ACL where the filesystem supports it)",
+      "Installer no longer takes ownership of an existing library: the recursive chown on the download folder is gone, existing files keep their owner and are only opened up for the shared media group",
+      "Installer detects an already installed Plex/Jellyfin/Emby user and offers to add it to the media group",
+    ],
+  },
+  {
+    version: "1.19.0",
     entries: [
       "Update checker (local mode): AnyLoader now checks in the background whether a newer version is available and shows a banner when you open the page",
       "One-click \"Update now\" from the banner for installs made with install.sh (a root helper pulls the latest code, re-runs the installer and restarts the service; the page reloads when done). Other setups get a hint to update manually",

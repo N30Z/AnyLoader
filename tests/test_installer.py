@@ -28,7 +28,9 @@ def test_dry_run_without_media_server():
     assert r.returncode == 0, r.stderr
     out = r.stdout
     assert "ANYLOADER_PORT=5123" in out
-    assert "chmod 2775 /srv/test/dl" in out
+    assert "chmod g+rwxs /srv/test/dl /srv/test/dl/Series /srv/test/dl/Movies" in out
+    assert "chown -R" not in out.split("Download-Ordner")[1].split("Dateien nach")[0]   # never take over an existing library
+    assert "setfacl" in out
     assert "UMask=0002" in out and "SupplementaryGroups=media" in out
     assert "requirements.txt" in out and "camoufox fetch" in out
     assert "download_dir=/srv/test/dl" in out
@@ -36,9 +38,9 @@ def test_dry_run_without_media_server():
 
 
 @pytest.mark.parametrize("server,mount,port", [
-    ("jellyfin", "/srv/test/dl:/media:ro", '"8096:8096"'),
-    ("emby", "/srv/test/dl:/media:ro", '"8096:8096"'),
-    ("plex", "/srv/test/dl:/data:ro", "network_mode: host"),
+    ("jellyfin", "/srv/test/dl:/media", '"8096:8096"'),
+    ("emby", "/srv/test/dl:/media", '"8096:8096"'),
+    ("plex", "/srv/test/dl:/data", "network_mode: host"),
 ])
 def test_dry_run_docker_compose(server, mount, port):
     r = run("--download-dir", "/srv/test/dl", "--media-server", server, "--media-mode", "docker")
@@ -85,3 +87,9 @@ def test_install_dir_is_rendered_into_unit():
 def test_relative_install_dir_rejected():
     r = run("--install-dir", "relative/dir")
     assert r.returncode != 0
+
+
+def test_media_server_mount_is_writable():
+    r = run("--download-dir", "/srv/test/dl", "--media-server", "jellyfin", "--media-mode", "docker")
+    assert "/media:ro" not in r.stdout
+    assert "/srv/test/dl:/media" in r.stdout

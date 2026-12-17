@@ -63,7 +63,7 @@ cd AnyLoader
 sudo ./install.sh
 ```
 
-The installer sets up AnyLoader as the systemd service `anyloader@local` (dedicated user, virtualenv, `requirements.txt`, Camoufox, port, download folder) and can optionally install a media server — **Jellyfin**, **Emby** or **Plex** (Docker if available, otherwise native packages). It creates the `Series`/`Movies` libraries pointing at the AnyLoader download folder and sets up folder permissions (shared `media` group, setgid download folder, group-readable new files, read-only mounts).
+The installer sets up AnyLoader as the systemd service `anyloader@local` (dedicated user, virtualenv, `requirements.txt`, Camoufox, port, download folder) and can optionally install a media server — **Jellyfin**, **Emby** or **Plex** (Docker if available, otherwise native packages). It creates the `Series`/`Movies` libraries pointing at the AnyLoader download folder and sets up folder permissions: a shared `media` group with read **and write** access (so watched items can be deleted from Plex/Jellyfin/Emby), setgid folders and a default ACL where the filesystem supports it. Existing files are never chown'ed. An already installed Plex/Jellyfin/Emby user is offered to join the group (filesystems without Unix permissions such as exFAT/NTFS need `uid=/gid=/umask=` mount options instead).
 
 ```bash
 ./install.sh --dry-run --yes                        # preview, changes nothing

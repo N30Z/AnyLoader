@@ -131,7 +131,7 @@ render_template() {
     local f=$1 out
     out=$(cat "$f")
     local v
-    for v in MEDIA_UID MEDIA_GID MEDIA_PORT DATA_DIR DOWNLOAD_DIR CFG_Z RO_Z TZ_NAME PLEX_CLAIM_TOKEN; do
+    for v in MEDIA_UID MEDIA_GID MEDIA_PORT DATA_DIR DOWNLOAD_DIR CFG_Z TZ_NAME PLEX_CLAIM_TOKEN; do
         out=${out//@$v@/${!v:-}}
     done
     printf '%s\n' "$out"

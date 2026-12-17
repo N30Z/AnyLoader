@@ -26,8 +26,8 @@ media_docker_deploy() {
     DATA_DIR="/var/lib/anyloader-media/$MS_NAME"
     MEDIA_UID=$(uid_of "$MS_USER"); MEDIA_GID=$(gid_of "$MEDIA_GROUP"); MEDIA_GID=${MEDIA_GID:-991}
     TZ_NAME=$(media_timezone)
-    if selinux_enforcing; then CFG_Z=":z"; RO_Z=",z"; else CFG_Z=""; RO_Z=""; fi
-    export MEDIA_UID MEDIA_GID MEDIA_PORT DATA_DIR DOWNLOAD_DIR CFG_Z RO_Z TZ_NAME PLEX_CLAIM_TOKEN
+    if selinux_enforcing; then CFG_Z=":z"; else CFG_Z=""; fi
+    export MEDIA_UID MEDIA_GID MEDIA_PORT DATA_DIR DOWNLOAD_DIR CFG_Z TZ_NAME PLEX_CLAIM_TOKEN
 
     run mkdir -p "$DATA_DIR/config" "$DATA_DIR/cache" "$DATA_DIR/transcode" "$dir"
     run chown -R "$MS_USER:$MEDIA_GROUP" "$DATA_DIR"
@@ -76,6 +76,8 @@ media_install() {
     fi
 
     perm_check_path "$MS_USER" "$DOWNLOAD_DIR"
+    perm_check_writable "$MS_USER" "$DOWNLOAD_DIR"
+    [ "$MEDIA_MODE" = native ] && perm_service_umask "$MS_SERVICE"
 
     MEDIA_URL="http://127.0.0.1:$MEDIA_PORT"
     if [ "${DRY_RUN:-0}" = 1 ]; then

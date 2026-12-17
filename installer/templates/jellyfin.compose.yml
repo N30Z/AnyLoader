@@ -11,5 +11,5 @@ services:
     volumes:
       - @DATA_DIR@/config:/config@CFG_Z@
       - @DATA_DIR@/cache:/cache@CFG_Z@
-      - @DOWNLOAD_DIR@:/media:ro@RO_Z@
+      - @DOWNLOAD_DIR@:/media@CFG_Z@
     restart: unless-stopped
