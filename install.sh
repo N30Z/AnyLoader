@@ -136,6 +136,17 @@ al_write_config
 al_install_service
 media_install
 
+# ── state for anyloader-manage ───────────────────────────────────────────────
+if [ "$DRY_RUN" = 0 ]; then
+    {
+        echo "# Written by install.sh — read by anyloader-manage"
+        printf 'REPO_DIR=%q\nINSTALL_DIR=%q\nPORT=%q\nDOWNLOAD_DIR=%q\n' "$REPO_DIR" "$INSTALL_DIR" "$PORT" "$DOWNLOAD_DIR"
+        printf 'MEDIA_SERVER=%q\nMEDIA_MODE=%q\nMS_SERVICE=%q\nMEDIA_URL_PUBLIC=%q\n' \
+            "$MEDIA_SERVER" "${MEDIA_MODE:-}" "${MS_SERVICE:-}" "${MEDIA_URL_PUBLIC:-}"
+    } > /etc/anyloader/installer.state
+    chmod 644 /etc/anyloader/installer.state
+fi
+
 # ── summary ──────────────────────────────────────────────────────────────────
 header "Fertig"
 ok "AnyLoader:  http://localhost:$PORT   (Dienst: anyloader@local)"
@@ -144,6 +155,15 @@ ok "Downloads:  $DOWNLOAD_DIR/{Series,Movies}"
 if [ "${GENERATED_PASS:-0}" = 1 ] && [ "$MEDIA_SERVER" != none ]; then
     info "Medienserver-Login: $MEDIA_ADMIN_USER / $MEDIA_ADMIN_PASS   (bitte notieren und ändern)"
 fi
-info "Verwalten: anyloader-manage status | logs anyloader@local | restart"
+echo
+printf '%s┌─ Verwaltung: anyloader-manage ───────────────────────────────┐%s\n' "$C_BLUE" "$C_NC"
+cat <<'MGR'
+   anyloader-manage status          Status (AnyLoader + Medienserver)
+   anyloader-manage logs [all|media]  Live-Logs
+   anyloader-manage restart         Neustart
+   anyloader-manage update          git pull + Neuinstallation (Daten bleiben)
+   anyloader-manage enable|disable  Autostart an/aus
+MGR
+printf '%s└──────────────────────────────────────────────────────────────┘%s\n' "$C_BLUE" "$C_NC"
 [ "$DRY_RUN" = 0 ] && info "Installationslog: $LOG_FILE"
 exit 0

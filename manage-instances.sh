@@ -5,8 +5,27 @@
 
 set -e
 
-INSTANCES=("anyloader@local" "anyloader@server")
 WEBHOOK_SERVICE="webhook-handler"
+
+# Instances: whatever has a config in /etc/anyloader (install.sh -> local; setup-server.sh -> local+server).
+INSTANCES=()
+for _f in /etc/anyloader/instance-*.conf; do
+    [ -e "$_f" ] || continue
+    _n="${_f##*/instance-}"
+    INSTANCES+=("anyloader@${_n%.conf}")
+done
+[ ${#INSTANCES[@]} -eq 0 ] && INSTANCES=("anyloader@local" "anyloader@server")
+
+# The webhook handler only exists after setup-server.sh.
+HAS_WEBHOOK=0
+[ -f "/etc/systemd/system/$WEBHOOK_SERVICE.service" ] && HAS_WEBHOOK=1
+
+# Written by install.sh: repo path, install dir, media server info (all optional).
+INSTALLER_STATE=/etc/anyloader/installer.state
+if [ -r "$INSTALLER_STATE" ]; then
+    # shellcheck disable=SC1090
+    . "$INSTALLER_STATE"
+fi
 
 # Colors for output
 RED='\033[0;31m'
@@ -80,6 +99,20 @@ cmd_restart() {
     done
 }
 
+# Media server installed by install.sh (Jellyfin/Emby/Plex), if any.
+media_status() {
+    [ -n "${MEDIA_SERVER:-}" ] && [ "$MEDIA_SERVER" != "none" ] || return 0
+    echo -e "\n${YELLOW}Media server (${MEDIA_SERVER}, ${MEDIA_MODE:-?}):${NC}"
+    local up=0
+    if [ "${MEDIA_MODE:-}" = "docker" ]; then
+        docker ps --filter "name=^${MEDIA_SERVER}$" --filter status=running -q 2>/dev/null | grep -q . && up=1
+    elif [ -n "${MS_SERVICE:-}" ]; then
+        systemctl is-active --quiet "$MS_SERVICE" && up=1
+    fi
+    if [ "$up" = 1 ]; then echo -e "  ${GREEN}●${NC} $MEDIA_SERVER (running) — ${MEDIA_URL_PUBLIC:-}"
+    else echo -e "  ${RED}●${NC} $MEDIA_SERVER (stopped)"; fi
+}
+
 cmd_status() {
     print_header "AnyLoader Services Status"
 
@@ -92,15 +125,23 @@ cmd_status() {
         fi
     done
 
-    echo -e "\n${YELLOW}Webhook Handler:${NC}"
-    if systemctl is-active --quiet "$WEBHOOK_SERVICE"; then
-        echo -e "  ${GREEN}●${NC} $WEBHOOK_SERVICE (running)"
-    else
-        echo -e "  ${RED}●${NC} $WEBHOOK_SERVICE (stopped)"
+    if [ "$HAS_WEBHOOK" = 1 ]; then
+        echo -e "\n${YELLOW}Webhook Handler:${NC}"
+        if systemctl is-active --quiet "$WEBHOOK_SERVICE"; then
+            echo -e "  ${GREEN}●${NC} $WEBHOOK_SERVICE (running)"
+        else
+            echo -e "  ${RED}●${NC} $WEBHOOK_SERVICE (stopped)"
+        fi
     fi
 
+    media_status
+
     echo -e "\n${YELLOW}Detailed Status:${NC}"
-    sudo systemctl status "${INSTANCES[@]}" "$WEBHOOK_SERVICE" || true
+    if [ "$HAS_WEBHOOK" = 1 ]; then
+        sudo systemctl status "${INSTANCES[@]}" "$WEBHOOK_SERVICE" --no-pager || true
+    else
+        sudo systemctl status "${INSTANCES[@]}" --no-pager || true
+    fi
 }
 
 cmd_logs() {
@@ -108,31 +149,53 @@ cmd_logs() {
     print_header "Recent Logs"
 
     if [ "$target" = "all" ]; then
-        sudo journalctl -u "anyloader@*" -u "$WEBHOOK_SERVICE" -n 50 -f
+        if [ "$HAS_WEBHOOK" = 1 ]; then
+            sudo journalctl -u "anyloader@*" -u "$WEBHOOK_SERVICE" -n 50 -f
+        else
+            sudo journalctl -u "anyloader@*" -n 50 -f
+        fi
+    elif [ "$target" = "media" ] && [ -n "${MEDIA_SERVER:-}" ] && [ "$MEDIA_SERVER" != "none" ]; then
+        if [ "${MEDIA_MODE:-}" = "docker" ]; then sudo docker logs -f --tail 50 "$MEDIA_SERVER"
+        else sudo journalctl -u "$MS_SERVICE" -n 50 -f; fi
     elif [[ " ${INSTANCES[@]} " =~ " $target " ]]; then
         sudo journalctl -u "$target" -n 50 -f
-    elif [ "$target" = "webhook" ]; then
+    elif [ "$target" = "webhook" ] && [ "$HAS_WEBHOOK" = 1 ]; then
         sudo journalctl -u "$WEBHOOK_SERVICE" -n 50 -f
     else
         print_error "Unknown service: $target"
-        print_info "Usage: $0 logs [all|webhook|anyloader@local|anyloader@server]"
+        print_info "Usage: $0 logs [all|media|webhook|${INSTANCES[*]}]"
         exit 1
     fi
 }
 
 cmd_update() {
     print_header "Manual Update & Restart"
-    print_info "Pulling latest changes..."
+    local app_dir="${INSTALL_DIR:-/opt/anyloader}"
 
-    cd /opt/anyloader
-    sudo -u anyloader git pull origin main
-
-    print_info "Installing dependencies..."
-    sudo -u anyloader .venv/bin/pip install -r requirements.txt
-
-    print_success "Code updated"
-
-    cmd_restart
+    if [ -d "$app_dir/.git" ]; then
+        # setup-server.sh layout: /opt/anyloader is itself a git checkout
+        print_info "Pulling latest changes..."
+        cd "$app_dir"
+        sudo -u anyloader git pull origin main
+        print_info "Installing dependencies..."
+        sudo -u anyloader .venv/bin/pip install -r requirements.txt
+        print_success "Code updated"
+        cmd_restart
+    elif [ -n "${REPO_DIR:-}" ] && [ -d "$REPO_DIR/.git" ]; then
+        # install.sh layout: code is copied from the cloned repo
+        print_info "Pulling latest changes in $REPO_DIR..."
+        local owner; owner="$(stat -c %U "$REPO_DIR")"
+        if [ "$owner" = "root" ]; then git -C "$REPO_DIR" pull --ff-only
+        else sudo -u "$owner" git -C "$REPO_DIR" pull --ff-only; fi
+        print_info "Re-running installer (keeps data, port and download folder)..."
+        sudo bash "$REPO_DIR/install.sh" --yes --media-server none \
+            --install-dir "$app_dir" --port "${PORT:-80}" --download-dir "${DOWNLOAD_DIR:-/srv/media/anyloader}"
+        print_success "Updated"
+    else
+        print_error "Cannot update: no git checkout found."
+        print_info "Run 'git pull' in your AnyLoader clone and re-run: sudo ./install.sh"
+        exit 1
+    fi
 }
 
 cmd_enable() {
@@ -143,9 +206,11 @@ cmd_enable() {
         print_success "$instance enabled"
     done
 
-    echo "Enabling $WEBHOOK_SERVICE..."
-    sudo systemctl enable "$WEBHOOK_SERVICE"
-    print_success "$WEBHOOK_SERVICE enabled"
+    if [ "$HAS_WEBHOOK" = 1 ]; then
+        echo "Enabling $WEBHOOK_SERVICE..."
+        sudo systemctl enable "$WEBHOOK_SERVICE"
+        print_success "$WEBHOOK_SERVICE enabled"
+    fi
 }
 
 cmd_disable() {
@@ -156,9 +221,11 @@ cmd_disable() {
         print_success "$instance disabled"
     done
 
-    echo "Disabling $WEBHOOK_SERVICE..."
-    sudo systemctl disable "$WEBHOOK_SERVICE"
-    print_success "$WEBHOOK_SERVICE disabled"
+    if [ "$HAS_WEBHOOK" = 1 ]; then
+        echo "Disabling $WEBHOOK_SERVICE..."
+        sudo systemctl disable "$WEBHOOK_SERVICE"
+        print_success "$WEBHOOK_SERVICE disabled"
+    fi
 }
 
 cmd_help() {
@@ -173,7 +240,7 @@ ${YELLOW}Commands:${NC}
     stop [instance]       Stop instances (or specific instance)
     restart [instance]    Restart instances (or specific instance)
     status                Show status of all services
-    logs [service]        Stream logs (default: all)
+    logs [service]        Stream logs (default: all; 'media' = media server from install.sh)
     update                Manual update and restart
     enable                Enable auto-start on boot
     disable               Disable auto-start on boot
