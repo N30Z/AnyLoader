@@ -88,6 +88,7 @@ media_install() {
     else
         warn "$MS_NAME antwortet nicht auf $MEDIA_URL – Einrichtung bitte manuell im Browser abschließen."
     fi
+    MEDIA_URL_PUBLIC="http://localhost:$MEDIA_PORT"
     MEDIA_SUMMARY="$MS_NAME: http://localhost:$MEDIA_PORT   Bibliotheken: $LIB_ROOT/Series, $LIB_ROOT/Movies"
 }
 
