@@ -1,3 +1,11 @@
+### 1.19.1
+
+- Installer: media servers (Plex, Jellyfin, Emby) now get read and write access to the download folder, so watched items can be deleted from within the media server (Docker mounts are no longer read-only; group permissions, setgid and a default ACL where the filesystem supports it)
+
+- Installer no longer takes ownership of an existing library: the recursive chown on the download folder is gone, existing files keep their owner and are only opened up for the shared media group
+
+- Installer detects an already installed Plex/Jellyfin/Emby user and offers to add it to the media group
+
 ### 1.19.0
 
 - Update checker (local mode): AnyLoader now checks in the background whether a newer version is available and shows a banner when you open the page
