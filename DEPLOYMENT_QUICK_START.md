@@ -2,6 +2,8 @@
 
 **TL;DR** - Get AnyLoader running on Linux with auto-start and auto-updates in 5 minutes.
 
+> Just want a local instance (plus an optional Jellyfin/Emby/Plex)? Use the interactive `sudo ./install.sh` from the repo root — see README → Installation. This guide covers the full server setup with webhook auto-updates.
+
 ---
 
 ## 🚀 One-Command Setup

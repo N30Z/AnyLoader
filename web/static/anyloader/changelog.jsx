@@ -2,8 +2,16 @@
 // (desktop: v3-screens-2.jsx, mobile: v3-mobile-screens.jsx).
 const CHANGELOG = [
   {
-    version: "1.17.0",
+    version: "1.18.0",
     label: "current",
+    entries: [
+      "New interactive installer (install.sh) for Linux: installs AnyLoader as the systemd service anyloader@local \u2014 dedicated user, virtualenv, requirements, Camoufox, port and download folder \u2014 in one go",
+      "Optionally installs and pre-configures a media server (Jellyfin, Emby or Plex; Docker if available, otherwise native packages) with Series and Movies libraries pointing at the AnyLoader download folder",
+      "Folder permissions are set up automatically (shared media group, setgid download folder, group-readable new files, read-only mounts, path-access check with optional ACL fix)",
+    ],
+  },
+  {
+    version: "1.17.0",
     entries: [
       "Search results now stream in per-site instead of waiting for every provider to finish — a thin progress bar shows which sites are still searching while matches already found appear below it",
       "Searching the same or an overlapping title shortly after is now faster (TMDB identity/cover lookups are cached for a few minutes instead of re-querying every time)",

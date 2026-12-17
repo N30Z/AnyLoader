@@ -24,6 +24,9 @@ core/
 ├── virtual_display.py  # Starts a private Xvfb display for Camoufox on headless servers
 └── log_levels.py        # Custom log levels (TMDB, COVER, SEARCH, EXTRACT)
 
+install.sh              # Interactive Linux installer (anyloader@local + optional Jellyfin/Emby/Plex) — see installer/
+installer/              # lib.sh, anyloader.sh, permissions.sh, media/{jellyfin,emby,plex}.sh, media_setup.py (API auto-config), templates/*.compose.yml
+
 sites/                  # One module per content provider: search() + get_links(), optional get_episodes()/get_popular()
 extractors/             # One module per hoster: extract(url) -> direct media URL
 
@@ -186,7 +189,8 @@ Remove the `label: "current"` from the previously-latest entry when adding a new
 ```
 Whenever a new entry is added to the `CHANGELOG` constant, prepend the matching `### <version>` section (one `- ` bullet per entry, blank line between bullets) to the top of `discord_releases.md`.
 
-Current version is **1.12.0**. Recent history (see the `CHANGELOG` constant for the full list back to v1.0.0):
+Current version is **1.18.0**. Recent history (see the `CHANGELOG` constant for the full list back to v1.0.0):
+- **v1.18.0** — interactive `install.sh` (anyloader@local + optional Jellyfin/Emby/Plex with auto-configured libraries and folder permissions)
 - **v1.12.0** — the `/offline` PWA page now shows the downloaded library (via Helper in server mode, via the local downloads folder in local mode) instead of just a connectivity notice
 - **v1.11.0** — global 30-day episode-tree caching (instant render + background refresh), end-to-end Web Push notifications, Watch/Play button in local mode
 - **v1.10.x** — AniSkip intro/credits skip integration, Camoufox headless-server (Xvfb) launch fix
