@@ -60,3 +60,15 @@ def test_invalid_options_rejected():
                           capture_output=True).returncode == 2
     assert subprocess.run(["bash", str(ROOT / "install.sh"), "--bogus"],
                           capture_output=True).returncode == 2
+
+
+def test_default_port_80_grants_bind_capability():
+    r = run()
+    assert r.returncode == 0, r.stderr
+    assert "ANYLOADER_PORT=80" in r.stdout or "ANYLOADER_PORT=81" in r.stdout  # 81 if 80 is busy on the host
+    if "ANYLOADER_PORT=80" in r.stdout:
+        assert "AmbientCapabilities=CAP_NET_BIND_SERVICE" in r.stdout
+
+
+def test_high_port_has_no_bind_capability():
+    assert "AmbientCapabilities" not in run("--port", "5123").stdout

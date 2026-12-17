@@ -71,7 +71,7 @@ sudo ./install.sh --yes --media-server jellyfin     # unattended
 ./install.sh --help                                 # all options
 ```
 
-Notes: Jellyfin/Emby get an admin user (password generated and printed at the end). Plex needs a claim token from <https://plex.tv/claim> for fully automatic library setup; otherwise the installer prints the folders to add manually. Manage the service with `anyloader-manage status|logs|restart`.
+Notes: AnyLoader listens on port **80** by default (the installer grants the service `CAP_NET_BIND_SERVICE`; if port 80 is taken it proposes the next free port, or pass `--port`). The interactive media-server prompt recommends **Plex**; with `--yes` no media server is installed unless `--media-server` is given. Jellyfin/Emby get an admin user (password generated and printed at the end). Plex needs a claim token from <https://plex.tv/claim> for fully automatic library setup; otherwise the installer prints the folders to add manually. Manage the service with `anyloader-manage status|logs|restart`.
 
 ### Manual install
 

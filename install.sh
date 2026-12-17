@@ -27,8 +27,8 @@ Usage: install.sh [options]
   --dry-run                 Print actions only, change nothing (works without root)
   --install-dir DIR         Where AnyLoader is installed        (default: $INSTALL_DIR)
   --download-dir DIR        Download folder / media library root (default: /srv/media/anyloader)
-  --port N                  AnyLoader port                       (default: 5000)
-  --media-server NAME       none | jellyfin | emby | plex
+  --port N                  AnyLoader port                       (default: 80)
+  --media-server NAME       none | plex | jellyfin | emby   (interactive default: plex; with --yes: none)
   --media-mode MODE         auto | docker | native               (default: auto)
   --media-admin USER        Admin user for Jellyfin/Emby         (default: admin)
   --media-password PASS     Admin password (default: generated and printed at the end)
@@ -91,7 +91,7 @@ header "AnyLoader Installer"
 [ -n "${PM:-}" ] || warn "Kein apt/dnf/pacman gefunden – Systempakete müssen manuell installiert sein."
 
 # ── questions ────────────────────────────────────────────────────────────────
-[ -n "$PORT" ] || PORT=5000
+[ -n "$PORT" ] || PORT=80
 if port_in_use "$PORT" && ! { [ "$DRY_RUN" = 0 ] && systemctl is-active --quiet anyloader@local 2>/dev/null; }; then
     NEWP=$(next_free_port "$PORT"); warn "Port $PORT ist belegt – Vorschlag: $NEWP"; PORT=$NEWP
 fi
@@ -104,7 +104,7 @@ case "$DOWNLOAD_DIR" in /*) ;; *) die "Download-Ordner muss ein absoluter Pfad s
 
 [ -n "$MEDIA_SERVER" ] || MEDIA_SERVER=none
 if [ "$ASSUME_YES" = 0 ]; then
-    choose MEDIA_SERVER "Medienserver installieren? (optional – liest den Download-Ordner)" none none jellyfin emby plex
+    choose MEDIA_SERVER "Medienserver installieren? (optional – Empfehlung: plex; 'none' überspringt)" plex plex jellyfin emby none
 fi
 if [ "$MEDIA_SERVER" != none ]; then
     [ -n "$MEDIA_MODE" ] || MEDIA_MODE=auto
