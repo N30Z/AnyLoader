@@ -76,6 +76,12 @@ def jellyfin_like(kind, a):
 
 def plex(a):
     base = a.url.rstrip("/")
+    if a.claim:  # native install: claim the unclaimed local server
+        try:
+            call("POST", f"{base}/myplex/claim?token={urllib.parse.quote(a.claim)}")
+            print("[plex] server claimed")
+        except urllib.error.HTTPError as e:
+            print(f"[plex] claim call failed ({e.code}) — continuing, maybe already claimed", file=sys.stderr)
     token = None
     for _ in range(60):  # token appears after the server has been claimed
         try:
@@ -112,6 +118,7 @@ def main():
     p.add_argument("--series", required=True)
     p.add_argument("--movies", required=True)
     p.add_argument("--plex-prefs", default="")
+    p.add_argument("--claim", default="", help="Plex claim token (native installs)")
     a = p.parse_args()
     try:
         if a.kind == "plex":

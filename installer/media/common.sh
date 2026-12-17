@@ -63,6 +63,7 @@ media_install() {
     if [ "$MEDIA_MODE" = docker ]; then
         docker_usable || [ "${DRY_RUN:-0}" = 1 ] || die "Docker ist nicht nutzbar (docker info / docker compose fehlgeschlagen)."
         media_ensure_user "$MS_USER"
+        declare -F ms_ask_claim >/dev/null && ms_ask_claim   # token must be known before the container starts
         media_docker_deploy
         LIB_ROOT=$MS_LIB_ROOT_DOCKER
     else
@@ -70,6 +71,7 @@ media_install() {
         run usermod -aG "$MEDIA_GROUP" "$MS_USER"
         run systemctl enable "$MS_SERVICE"
         run systemctl restart "$MS_SERVICE"
+        declare -F ms_ask_claim >/dev/null && ms_ask_claim   # asked only now: the token lives ~4 minutes
         LIB_ROOT=$DOWNLOAD_DIR
     fi
 

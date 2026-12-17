@@ -116,9 +116,8 @@ if [ "$MEDIA_SERVER" != none ]; then
         [ -n "$MEDIA_ADMIN_USER" ] || MEDIA_ADMIN_USER=admin
         ask MEDIA_ADMIN_USER "Admin-Benutzername für $MEDIA_SERVER" "$MEDIA_ADMIN_USER"
         if [ -z "$MEDIA_ADMIN_PASS" ]; then MEDIA_ADMIN_PASS=$(gen_password); GENERATED_PASS=1; fi
-    elif [ -z "$PLEX_CLAIM_TOKEN" ] && [ "$ASSUME_YES" = 0 ]; then
-        ask PLEX_CLAIM_TOKEN "Plex-Claim-Token von https://plex.tv/claim (4 Min. gültig, leer = später im Browser)" ""
     fi
+    # Plex claim token is asked later, right before Plex starts (it is only valid ~4 minutes).
 fi
 export PLEX_CLAIM_TOKEN
 

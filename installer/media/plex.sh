@@ -27,18 +27,35 @@ EOF2
     esac
 }
 
+# Asked right before Plex starts — the claim token from https://plex.tv/claim is valid ~4 minutes.
+ms_ask_claim() {
+    [ -n "${PLEX_CLAIM_TOKEN:-}" ] && return 0
+    [ "${ASSUME_YES:-0}" = 1 ] && return 0
+    [ "${DRY_RUN:-0}" = 1 ] && return 0
+    echo
+    info "Plex verknüpfen: öffne https://plex.tv/claim, melde dich an und kopiere den Token (4 Min. gültig)."
+    ask PLEX_CLAIM_TOKEN "Plex-Claim-Token (leer = später im Browser verknüpfen)" ""
+    export PLEX_CLAIM_TOKEN
+}
+
 ms_configure() {
-    local prefs
+    local prefs claim_args=()
     if [ "$MEDIA_MODE" = docker ]; then
         prefs="$DATA_DIR/config/Library/Application Support/Plex Media Server/Preferences.xml"
     else
         prefs="/var/lib/plexmediaserver/Library/Application Support/Plex Media Server/Preferences.xml"
+        # Native install: claim the fresh server through its local API.
+        [ -n "${PLEX_CLAIM_TOKEN:-}" ] && claim_args=(--claim "$PLEX_CLAIM_TOKEN")
     fi
-    if [ -z "${PLEX_CLAIM_TOKEN:-}" ] && [ "$MEDIA_MODE" = docker ]; then
-        warn "Kein Plex-Claim-Token: Server muss im Browser (http://localhost:32400/web) mit deinem Plex-Konto verknüpft werden."
-        warn "Dort dann Bibliotheken anlegen: Serien → $LIB_ROOT/Series, Filme → $LIB_ROOT/Movies"
+    if [ -z "${PLEX_CLAIM_TOKEN:-}" ]; then
+        warn "Kein Plex-Claim-Token: Server im Browser verknüpfen: http://localhost:$MEDIA_PORT/web"
+        warn "Dort Bibliotheken anlegen: Serien → $LIB_ROOT/Series, Filme → $LIB_ROOT/Movies"
         return 0
     fi
-    python3 "$REPO_DIR/installer/media_setup.py" plex --url "$MEDIA_URL" --plex-prefs "$prefs" \
-        --series "$LIB_ROOT/Series" --movies "$LIB_ROOT/Movies"
+    if ! python3 "$REPO_DIR/installer/media_setup.py" plex --url "$MEDIA_URL" --plex-prefs "$prefs" \
+            --series "$LIB_ROOT/Series" --movies "$LIB_ROOT/Movies" "${claim_args[@]}"; then
+        warn "Token evtl. abgelaufen. Manuell verknüpfen: http://localhost:$MEDIA_PORT/web"
+        warn "Bibliotheken: Serien → $LIB_ROOT/Series, Filme → $LIB_ROOT/Movies"
+        return 0
+    fi
 }
