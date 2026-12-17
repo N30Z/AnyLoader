@@ -1,3 +1,7 @@
+### 1.19.3
+
+- anyloader-manage could not find its settings ("Cannot update: no git checkout found", phantom "server" instance) when /etc/anyloader had restrictive permissions from an older setup — the installer now sets it to 755 and the manager warns about it
+
 ### 1.19.2
 
 - Fixed anyloader@.service passing the whole ANYLOADER_ARGS string as a single argument (systemd does not word-split ${VAR}), which made the service exit with "invalid choice: '--port 5000'" — it now uses $ANYLOADER_ARGS

@@ -7,6 +7,11 @@ set -e
 
 WEBHOOK_SERVICE="webhook-handler"
 
+if [ -d /etc/anyloader ] && [ ! -x /etc/anyloader ]; then
+    echo "Warning: /etc/anyloader is not readable for $(id -un) — instances/installer state cannot be read." >&2
+    echo "         Fix: sudo chmod 755 /etc/anyloader   (or run this command with sudo)" >&2
+fi
+
 # Instances: whatever has a config in /etc/anyloader (install.sh -> local; setup-server.sh -> local+server).
 INSTANCES=()
 for _f in /etc/anyloader/instance-*.conf; do
