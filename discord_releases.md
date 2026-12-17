@@ -1,3 +1,7 @@
+### 1.19.2
+
+- Fixed anyloader@.service passing the whole ANYLOADER_ARGS string as a single argument (systemd does not word-split ${VAR}), which made the service exit with "invalid choice: '--port 5000'" — it now uses $ANYLOADER_ARGS
+
 ### 1.19.1
 
 - Installer: media servers (Plex, Jellyfin, Emby) now get read and write access to the download folder, so watched items can be deleted from within the media server (Docker mounts are no longer read-only; group permissions, setgid and a default ACL where the filesystem supports it)

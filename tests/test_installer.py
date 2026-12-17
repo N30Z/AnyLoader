@@ -93,3 +93,10 @@ def test_media_server_mount_is_writable():
     r = run("--download-dir", "/srv/test/dl", "--media-server", "jellyfin", "--media-mode", "docker")
     assert "/media:ro" not in r.stdout
     assert "/srv/test/dl:/media" in r.stdout
+
+
+def test_unit_splits_instance_args():
+    # systemd does NOT word-split ${VAR}; only $VAR is split into separate arguments.
+    unit = (ROOT / "anyloader@.service").read_text()
+    exec_line = next(l for l in unit.splitlines() if l.startswith("ExecStart="))
+    assert "$ANYLOADER_ARGS" in exec_line and "${ANYLOADER_ARGS}" not in exec_line

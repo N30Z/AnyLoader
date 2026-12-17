@@ -2,8 +2,14 @@
 // (desktop: v3-screens-2.jsx, mobile: v3-mobile-screens.jsx).
 const CHANGELOG = [
   {
-    version: "1.19.1",
+    version: "1.19.2",
     label: "current",
+    entries: [
+      "Fixed anyloader@.service passing the whole ANYLOADER_ARGS string as a single argument (systemd does not word-split ${VAR}), which made the service exit with \"invalid choice: '--port 5000'\" \u2014 it now uses $ANYLOADER_ARGS",
+    ],
+  },
+  {
+    version: "1.19.1",
     entries: [
       "Installer: media servers (Plex, Jellyfin, Emby) now get read and write access to the download folder, so watched items can be deleted from within the media server (Docker mounts are no longer read-only; group permissions, setgid and a default ACL where the filesystem supports it)",
       "Installer no longer takes ownership of an existing library: the recursive chown on the download folder is gone, existing files keep their owner and are only opened up for the shared media group",

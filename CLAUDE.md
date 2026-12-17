@@ -190,7 +190,8 @@ Remove the `label: "current"` from the previously-latest entry when adding a new
 ```
 Whenever a new entry is added to the `CHANGELOG` constant, prepend the matching `### <version>` section (one `- ` bullet per entry, blank line between bullets) to the top of `discord_releases.md`.
 
-Current version is **1.19.1**. Recent history (see the `CHANGELOG` constant for the full list back to v1.0.0):
+Current version is **1.19.2**. Recent history (see the `CHANGELOG` constant for the full list back to v1.0.0):
+- **v1.19.2** — systemd unit fix: `$ANYLOADER_ARGS` (not `${...}`) so multiple arguments are split
 - **v1.19.1** — installer: media servers get read+write on the download folder (group + setgid + default ACL), no recursive chown of existing libraries
 - **v1.19.0** — local-mode update checker (`core/updater.py`, `GET /api/update/status`, banner `v3-update.jsx`) + one-click update via root systemd path unit `anyloader-update.path` → `anyloader-manage update-run`
 - **v1.18.0** — interactive `install.sh` (anyloader@local + optional Jellyfin/Emby/Plex with auto-configured libraries and folder permissions)
