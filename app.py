@@ -20,7 +20,7 @@ from flask import Flask, g, request
 import core.log_levels as _ll  # noqa: F401 — side-effect import
 from core.download_manager import cleanup_orphaned_temp_files
 from core.log_levels import TMDB, COVER, SEARCH, EXTRACT, HELPER
-from core.routes import register_routes, start_subscription_checker
+from core.routes import register_routes, start_subscription_checker, start_update_checker
 
 # ── logging setup ─────────────────────────────────────────────────────────────
 
@@ -264,6 +264,7 @@ if __name__ == "__main__":
         parser.error("--cert and --key must both be provided to enable HTTPS")
 
     start_subscription_checker()
+    start_update_checker()
     from core.download_manager import start_hls_stage_cleanup
     start_hls_stage_cleanup()
     if _SERVER_MODE:

@@ -78,6 +78,7 @@
 <script type="text/babel" src="{{ url_for('static', filename='anyloader/v3-queue.jsx') }}?v={{ static_version }}"></script>
 <script type="text/babel" src="{{ url_for('static', filename='anyloader/v3-live.jsx') }}?v={{ static_version }}"></script>
 <script type="text/babel" src="{{ url_for('static', filename='anyloader/v3-notifications.jsx') }}?v={{ static_version }}"></script>
+<script type="text/babel" src="{{ url_for('static', filename='anyloader/v3-update.jsx') }}?v={{ static_version }}"></script>
 
 <script type="text/babel" data-presets="react">
 {% raw %}
@@ -223,6 +224,7 @@ function App() {
         fontFamily: "Geist, sans-serif",
       }}>
         <LiveV3QueuePoll />
+        <LiveV3UpdateBanner mobile={true} />
         {screens[screen] || screens.home}
         {modalItem && !isMovie(modalItem) && <V3MobileDownloadSheet series={modalItem} onClose={() => setModal(null)} />}
         {modalItem &&  isMovie(modalItem) && <V3MobileMovieSheet    series={modalItem} onClose={() => setModal(null)} />}
@@ -234,6 +236,7 @@ function App() {
 
   return (
     <div id="stage-wrap">
+      <LiveV3UpdateBanner />
       <div id="stage" style={{ transform: `scale(${scale})` }}>
         <div style={{ position: "relative", width: W, height: H }}>
           <LiveV3QueuePoll />

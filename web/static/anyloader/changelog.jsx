@@ -2,8 +2,17 @@
 // (desktop: v3-screens-2.jsx, mobile: v3-mobile-screens.jsx).
 const CHANGELOG = [
   {
-    version: "1.18.0",
+    version: "1.19.0",
     label: "current",
+    entries: [
+      "Update checker (local mode): AnyLoader now checks in the background whether a newer version is available and shows a banner when you open the page",
+      "One-click \"Update now\" from the banner for installs made with install.sh (a root helper pulls the latest code, re-runs the installer and restarts the service; the page reloads when done). Other setups get a hint to update manually",
+      "Can be switched off with the update_check_enabled preference; not active in server mode (--serv)",
+      "anyloader-manage update no longer forgets the installed media server",
+    ],
+  },
+  {
+    version: "1.18.0",
     entries: [
       "New interactive installer (install.sh) for Linux: installs AnyLoader as the systemd service anyloader@local \u2014 dedicated user, virtualenv, requirements, Camoufox, port and download folder \u2014 in one go",
       "Optionally installs and pre-configures a media server (Jellyfin, Emby or Plex; Docker if available, otherwise native packages) with Series and Movies libraries pointing at the AnyLoader download folder",

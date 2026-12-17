@@ -60,12 +60,14 @@ except Exception as e:
 
 # ── constants ─────────────────────────────────────────────────────────────────
 
-VERSION = "1.18.0"
+VERSION = "1.19.0"
 
 # Cache-busting token for static assets (?v=...). Computed once at import so the
 # browser can cache the ~330 KB of JSX between page loads within a server run;
 # it changes on restart (i.e. per deploy), which is the intended behaviour.
 STATIC_VERSION = f"{VERSION}-{int(time.time())}"
+
+from core import updater as _updater  # noqa: E402
 
 _APP_ROOT = Path(__file__).parent.parent
 DATA_DIR = _APP_ROOT / "data"
@@ -407,6 +409,7 @@ DEFAULT_PREFS: dict = {
     "plex_enabled": False,
     "plex_token": "",
     "check_interval": 6,
+    "update_check_enabled": True,   # local mode: background update check + banner
 }
 
 # Keys settable via POST /api/preferences. A superset of DEFAULT_PREFS:
@@ -1075,6 +1078,17 @@ def _check_interval_seconds() -> float:
     except (TypeError, ValueError):
         hours = 6
     return max(hours, 0.05) * 3600
+
+
+def start_update_checker() -> None:
+    """Local mode only: periodic background check for a newer AnyLoader version."""
+    if _SERVER_MODE:
+        return
+    _updater.start_update_checker(
+        DATA_DIR / "update_status.json",
+        lambda: VERSION,
+        lambda: bool(_load_prefs().get("update_check_enabled", True)),
+    )
 
 
 def start_subscription_checker() -> None:
@@ -2482,6 +2496,46 @@ def register_routes(app) -> None:
             "current_user": username,
             "is_admin": is_admin,
         })
+
+    # ── API: update checker (local mode only) ─────────────────────────────────
+
+    UPDATE_STATE_FILE = DATA_DIR / "update_status.json"
+
+    def _update_guard():
+        if server_mode:
+            return jsonify({"success": False, "error": "Updates are only available in local mode"}), 404
+        return None
+
+    @app.route("/api/update/status")
+    def api_update_status():
+        denied = _update_guard()
+        if denied:
+            return denied
+        st = _updater.get_status(UPDATE_STATE_FILE, VERSION)
+        st["enabled"] = bool(_load_prefs().get("update_check_enabled", True))
+        return jsonify({"success": True, **st})
+
+    @app.route("/api/update/check", methods=["POST"])
+    def api_update_check():
+        denied = _update_guard()
+        if denied:
+            return denied
+        if not request.is_json:  # forces a CORS preflight for cross-site callers
+            return jsonify({"success": False, "error": "JSON body required"}), 415
+        _updater.check_now(UPDATE_STATE_FILE, VERSION)
+        st = _updater.get_status(UPDATE_STATE_FILE, VERSION)
+        st["enabled"] = bool(_load_prefs().get("update_check_enabled", True))
+        return jsonify({"success": True, **st})
+
+    @app.route("/api/update/start", methods=["POST"])
+    def api_update_start():
+        denied = _update_guard()
+        if denied:
+            return denied
+        if not request.is_json:
+            return jsonify({"success": False, "error": "JSON body required"}), 415
+        ok, msg = _updater.request_update()
+        return jsonify({"success": ok, "message": msg, **({} if ok else {"error": msg})}), (200 if ok else 409)
 
     # ── API: helper companion ──────────────────────────────────────────────────
 
