@@ -152,6 +152,11 @@ const api = {
   async userDownloads()           { return (await _fetch("GET", "/api/user/downloads")).downloads; },
   async myStats()                 { return _fetch("GET", "/api/user/stats"); },
 
+  /* ── Update checker (local mode only) ─────────────────────────────── */
+  async updateStatus()            { return _fetch("GET",  "/api/update/status"); },
+  async updateCheck()             { return _fetch("POST", "/api/update/check", {}); },
+  async updateStart()             { return _fetch("POST", "/api/update/start", {}); },
+
   /* ── Helper companion ─────────────────────────────────────────────── */
   async uploadHelperLog(log)      { return _fetch("POST", "/api/helper/log", { log }); },
   async helperCheckin(info)       {

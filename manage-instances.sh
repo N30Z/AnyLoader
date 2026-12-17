@@ -188,12 +188,37 @@ cmd_update() {
         if [ "$owner" = "root" ]; then git -C "$REPO_DIR" pull --ff-only
         else sudo -u "$owner" git -C "$REPO_DIR" pull --ff-only; fi
         print_info "Re-running installer (keeps data, port and download folder)..."
-        sudo bash "$REPO_DIR/install.sh" --yes --media-server none \
+        sudo bash "$REPO_DIR/install.sh" --yes \
             --install-dir "$app_dir" --port "${PORT:-80}" --download-dir "${DOWNLOAD_DIR:-/srv/media/anyloader}"
         print_success "Updated"
     else
         print_error "Cannot update: no git checkout found."
         print_info "Run 'git pull' in your AnyLoader clone and re-run: sudo ./install.sh"
+        exit 1
+    fi
+}
+
+# Called by anyloader-update.service (root) after the app requested an update from the web UI.
+# Progress is written to $UPDATE_DIR/status.json, which the app reads (GET /api/update/status).
+cmd_update_run() {
+    local dir="${ANYLOADER_UPDATE_DIR:-/var/lib/anyloader-update}"
+    rm -f "$dir/request/trigger"
+    _write_update_status() {
+        python3 - "$dir/status.json" "$1" "$2" <<'PY'
+import json, sys, time, os
+p, state, msg = sys.argv[1:4]
+tmp = p + ".tmp"
+open(tmp, "w").write(json.dumps({"state": state, "message": msg, "updated_at": time.time()}))
+os.chmod(tmp, 0o644)
+os.replace(tmp, p)
+PY
+    }
+    _write_update_status running "Update gestartet"
+    # Separate process so `set -e` inside cmd_update really aborts on the first failure.
+    if bash "$0" update > "$dir/update.log" 2>&1; then
+        _write_update_status done "Update abgeschlossen"
+    else
+        _write_update_status failed "Update fehlgeschlagen: $(tail -n 3 "$dir/update.log" | tr '\n' ' ' | cut -c1-300)"
         exit 1
     fi
 }
@@ -283,6 +308,9 @@ case "${1:-help}" in
         ;;
     update)
         cmd_update
+        ;;
+    update-run)
+        cmd_update_run
         ;;
     enable)
         cmd_enable

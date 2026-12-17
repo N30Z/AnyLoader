@@ -72,3 +72,16 @@ def test_default_port_80_grants_bind_capability():
 
 def test_high_port_has_no_bind_capability():
     assert "AmbientCapabilities" not in run("--port", "5123").stdout
+
+
+def test_install_dir_is_rendered_into_unit():
+    r = run("--install-dir", "/srv/al")
+    assert r.returncode == 0, r.stderr
+    assert "WorkingDirectory=/srv/al" in r.stdout
+    assert "ExecStart=/srv/al/.venv/bin/python" in r.stdout
+    assert "/opt/anyloader/" not in r.stdout.split("anyloader@.service (mode")[1].split("[dry-run] write /etc/systemd/system/anyloader@.service.d")[0]
+
+
+def test_relative_install_dir_rejected():
+    r = run("--install-dir", "relative/dir")
+    assert r.returncode != 0

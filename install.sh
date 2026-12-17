@@ -101,7 +101,14 @@ ask INSTALL_DIR "Installationsordner" "$INSTALL_DIR"
 [ -n "$DOWNLOAD_DIR" ] || DOWNLOAD_DIR="/srv/media/anyloader"
 ask DOWNLOAD_DIR "Download-Ordner (hier landen Series/ und Movies/)" "$DOWNLOAD_DIR"
 case "$DOWNLOAD_DIR" in /*) ;; *) die "Download-Ordner muss ein absoluter Pfad sein." ;; esac
+case "$INSTALL_DIR" in /*) ;; *) die "Installationsordner muss ein absoluter Pfad sein." ;; esac
+[[ "$INSTALL_DIR" =~ ^[A-Za-z0-9_./-]+$ ]] || die "Installationsordner darf nur A-Z a-z 0-9 _ . / - enthalten."
 
+STATE_FILE=/etc/anyloader/installer.state
+KEEP_MEDIA_STATE=0
+if [ -z "$MEDIA_SERVER" ] && [ "$ASSUME_YES" = 1 ] && [ -r "$STATE_FILE" ]; then
+    KEEP_MEDIA_STATE=1   # e.g. `anyloader-manage update`: do not forget the installed media server
+fi
 [ -n "$MEDIA_SERVER" ] || MEDIA_SERVER=none
 if [ "$ASSUME_YES" = 0 ]; then
     choose MEDIA_SERVER "Medienserver installieren? (optional – Empfehlung: plex; 'none' überspringt)" plex plex jellyfin emby none
@@ -134,10 +141,17 @@ al_copy_files
 al_setup_venv
 al_write_config
 al_install_service
+al_install_updater
 media_install
 
 # ── state for anyloader-manage ───────────────────────────────────────────────
 if [ "$DRY_RUN" = 0 ]; then
+    if [ "$KEEP_MEDIA_STATE" = 1 ]; then
+        MEDIA_SERVER=$( . "$STATE_FILE"; echo "${MEDIA_SERVER:-none}" )
+        MEDIA_MODE=$( . "$STATE_FILE"; echo "${MEDIA_MODE:-}" )
+        MS_SERVICE=$( . "$STATE_FILE"; echo "${MS_SERVICE:-}" )
+        MEDIA_URL_PUBLIC=$( . "$STATE_FILE"; echo "${MEDIA_URL_PUBLIC:-}" )
+    fi
     {
         echo "# Written by install.sh — read by anyloader-manage"
         printf 'REPO_DIR=%q\nINSTALL_DIR=%q\nPORT=%q\nDOWNLOAD_DIR=%q\n' "$REPO_DIR" "$INSTALL_DIR" "$PORT" "$DOWNLOAD_DIR"
