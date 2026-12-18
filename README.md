@@ -70,7 +70,7 @@ Download `AnyLoader-Setup-<version>.exe` from the **[latest release](https://git
 ### Quick install (Linux, interactive)
 
 ```bash
-git clone <repo-url>
+git clone https://github.com/N30Z/AnyLoader
 cd AnyLoader
 sudo ./install.sh
 ```
@@ -90,7 +90,7 @@ Notes: AnyLoader listens on port **80** by default (the installer grants the ser
 ### Manual install
 
 ```bash
-git clone <repo-url>
+git clone https://github.com/N30Z/AnyLoader
 cd AnyLoader
 python -m venv .venv
 
