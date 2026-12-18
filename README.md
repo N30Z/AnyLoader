@@ -2,6 +2,8 @@
 
 A self-hosted download manager and streaming aggregator for anime, series, and movies. Search across multiple providers, pick episodes, and download them directly to your machine — all from a local web UI.
 
+**[⬇ Download for Windows (latest release)](https://github.com/N30Z/AnyLoader/releases/latest)** — single `AnyLoader-Setup-x.y.z.exe`, no admin rights, opens in its own window. Linux: see [Installation](#installation).
+
 ---
 
 ## Table of Contents
@@ -57,7 +59,7 @@ A self-hosted download manager and streaming aggregator for anime, series, and m
 
 ### Windows (single installer)
 
-Download `AnyLoader-Setup-<version>.exe` from the latest [release](https://github.com/N30Z/AnyLoader/releases/latest) and run it. No admin rights needed; everything (Python runtime, ffmpeg, WebView2 if missing) is included.
+Download `AnyLoader-Setup-<version>.exe` from the **[latest release](https://github.com/N30Z/AnyLoader/releases/latest)** and run it (Windows 10/11, x64). Windows SmartScreen may warn that the publisher is unknown, because the setup is not code-signed yet: choose *More info → Run anyway*. No admin rights needed; everything (Python runtime, ffmpeg, WebView2 if missing) is included.
 
 - AnyLoader opens in its own window; closing it keeps it running in the system tray (**Beenden** quits).
 - Data lives in `%APPDATA%\AnyLoader\data`, logs in `%APPDATA%\AnyLoader\data\anyloader.log`. The Camoufox browser (s.to / playmogo) is fetched in the background on first start.
