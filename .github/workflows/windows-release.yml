@@ -1,0 +1,76 @@
+name: Windows Release
+
+# Builds the single-file Windows installer (windows/installer.iss) and attaches it, plus its
+# SHA-256, to the GitHub release. The in-app updater (core/updater.py) looks for exactly
+# "AnyLoader-Setup-<version>.exe" on the latest release.
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            windows/requirements-windows.txt
+
+      - name: Check tag matches VERSION
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path core/routes.py -Pattern '^VERSION\s*=\s*"([\d.]+)"').Matches[0].Groups[1].Value
+          if ("v$v" -ne "${{ github.ref_name }}") { throw "Tag ${{ github.ref_name }} != VERSION v$v" }
+
+      - name: Install dependencies
+        run: pip install -r windows/requirements-windows.txt pytest
+
+      - name: Tests
+        run: python -m pytest tests -q
+
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+
+      - name: Build installer
+        shell: pwsh
+        run: ./windows/build.ps1
+
+      - name: Smoke test (frozen app starts and answers)
+        shell: pwsh
+        run: |
+          $env:ANYLOADER_DATA_DIR = "$PWD\smoke-data"
+          $p = Start-Process windows/build/dist/AnyLoader/AnyLoader.exe -PassThru
+          $ok = $false
+          foreach ($i in 1..40) {
+            Start-Sleep 1
+            try { $r = Invoke-RestMethod http://127.0.0.1:5000/api/info; $ok = $true; break } catch {}
+          }
+          if (-not $ok) { Get-Content smoke-data/anyloader.log -ErrorAction SilentlyContinue; throw "app did not start" }
+          Write-Host "Version: $($r.version)"
+          Stop-Process -Id $p.Id -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AnyLoader-Setup
+          path: windows/Output/AnyLoader-Setup-*
+
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "${{ github.ref_name }}" >/dev/null 2>&1 || \
+            gh release create "${{ github.ref_name }}" --title "${{ github.ref_name }}" --generate-notes
+          gh release upload "${{ github.ref_name }}" windows/Output/AnyLoader-Setup-* --clobber

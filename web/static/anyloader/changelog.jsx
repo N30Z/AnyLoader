@@ -2,8 +2,17 @@
 // (desktop: v3-screens-2.jsx, mobile: v3-mobile-screens.jsx).
 const CHANGELOG = [
   {
-    version: "1.19.2",
+    version: "1.20.0",
     label: "current",
+    entries: [
+      "New Windows installer: a single AnyLoader-Setup-x.y.z.exe installs everything (Python runtime, ffmpeg, WebView2 if missing) per user without admin rights, and AnyLoader opens in its own window instead of the browser",
+      "Closing the window keeps AnyLoader running in the tray (downloads and subscriptions continue); \"Beenden\" in the tray menu quits. Optional autostart at Windows login",
+      "Windows update check now follows GitHub releases, and \"Update now\" downloads the new setup, verifies its SHA-256 and installs it silently, then restarts AnyLoader. Your data in %APPDATA%\\AnyLoader is kept",
+      "Data directory is configurable via ANYLOADER_DATA_DIR (core/paths.py); child processes (ffmpeg, yt-dlp) no longer flash console windows on Windows",
+    ],
+  },
+  {
+    version: "1.19.2",
     entries: [
       "Fixed anyloader@.service passing the whole ANYLOADER_ARGS string as a single argument (systemd does not word-split ${VAR}), which made the service exit with \"invalid choice: '--port 5000'\" \u2014 it now uses $ANYLOADER_ARGS",
     ],

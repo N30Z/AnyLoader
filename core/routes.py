@@ -62,7 +62,7 @@ except Exception as e:
 
 # ── constants ─────────────────────────────────────────────────────────────────
 
-VERSION = "1.19.2"
+VERSION = "1.20.0"
 
 # Cache-busting token for static assets (?v=...). Computed once at import so the
 # browser can cache the ~330 KB of JSX between page loads within a server run;
@@ -71,8 +71,10 @@ STATIC_VERSION = f"{VERSION}-{int(time.time())}"
 
 from core import updater as _updater  # noqa: E402
 
-_APP_ROOT = Path(__file__).parent.parent
-DATA_DIR = _APP_ROOT / "data"
+from core import paths as _paths  # noqa: E402
+
+_APP_ROOT = _paths.APP_ROOT
+DATA_DIR = _paths.DATA_DIR
 PREFS_FILE = DATA_DIR / "preferences.json"
 PROGRESS_FILE = DATA_DIR / "watch_progress.json"
 SUBS_FILE = DATA_DIR / "subscriptions.json"

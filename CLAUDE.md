@@ -15,6 +15,7 @@ app.py                 # Flask entry point — logging, CLI (set-password), --se
 cli.py                  # CLI for testing site modules/extractors without starting the server
 
 core/
+├── paths.py            # APP_ROOT/DATA_DIR (ANYLOADER_DATA_DIR override), Windows subprocess-window patch
 ├── routes.py           # All routes — pages, REST API, auth + admin (server mode)
 ├── module_loader.py    # Auto-discovers sites/*.py and extractors/*.py at runtime
 ├── search_manager.py   # Parallel multi-provider search, merge/dedup (TMDB identity)
@@ -70,6 +71,9 @@ data/                   # Created at runtime
                             #   (stats.json: first/last login, watch time, devices keyed by al_device cookie, Helper check-ins)
 
 tests/                  # pytest test suite
+
+windows/                # Windows installer: launcher.py (window+tray), anyloader.spec (PyInstaller), installer.iss (Inno Setup), build.ps1
+                        # CI: .github/workflows/windows-release.yml builds AnyLoader-Setup-<VERSION>.exe on tag v*
 
 helper/                 # Optional Go module: AnyLoader Helper companion service (see docs/HELPER_CONCEPT.md)
                         # Separate toolchain (go.mod scoped to helper/) — does not affect the no-build-step Python/JSX app.
@@ -190,7 +194,8 @@ Remove the `label: "current"` from the previously-latest entry when adding a new
 ```
 Whenever a new entry is added to the `CHANGELOG` constant, prepend the matching `### <version>` section (one `- ` bullet per entry, blank line between bullets) to the top of `discord_releases.md`.
 
-Current version is **1.19.2**. Recent history (see the `CHANGELOG` constant for the full list back to v1.0.0):
+Current version is **1.20.0**. Recent history (see the `CHANGELOG` constant for the full list back to v1.0.0):
+- **v1.20.0** — Windows installer (`windows/`: PyInstaller launcher + Inno Setup single-file `AnyLoader-Setup-x.y.z.exe`, pywebview window + tray, release-based self-update in `core/updater.py`, `core/paths.py`)
 - **v1.19.2** — systemd unit fix: `$ANYLOADER_ARGS` (not `${...}`) so multiple arguments are split
 - **v1.19.1** — installer: media servers get read+write on the download folder (group + setgid + default ACL), no recursive chown of existing libraries
 - **v1.19.0** — local-mode update checker (`core/updater.py`, `GET /api/update/status`, banner `v3-update.jsx`) + one-click update via root systemd path unit `anyloader-update.path` → `anyloader-manage update-run`

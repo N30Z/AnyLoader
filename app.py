@@ -18,6 +18,7 @@ from flask import Flask, g, request
 
 # register custom levels before any module-level loggers are created
 import core.log_levels as _ll  # noqa: F401 — side-effect import
+from core.paths import DATA_DIR, hide_subprocess_windows
 from core.download_manager import cleanup_orphaned_temp_files
 from core.log_levels import TMDB, COVER, SEARCH, EXTRACT, HELPER
 from core.routes import register_routes, start_subscription_checker, start_update_checker
@@ -51,7 +52,7 @@ class _ColourFormatter(logging.Formatter):
 def _read_log_level_from_file() -> str:
     """Read level from data/log_levels.json; returns empty string if unreadable."""
     try:
-        p = Path("data/log_levels.json")
+        p = DATA_DIR / "log_levels.json"
         if p.exists():
             data = json.loads(p.read_text(encoding="utf-8"))
             return str(data.get("level", "")).upper()
@@ -81,7 +82,7 @@ def _setup_logging() -> None:
 
 
 def _cleanup_stale_temp_files() -> None:
-    prefs_path = Path("data/preferences.json")
+    prefs_path = DATA_DIR / "preferences.json"
     download_dir = Path.home() / "Downloads" / "AnyLoader"
     try:
         if prefs_path.exists():
@@ -92,20 +93,21 @@ def _cleanup_stale_temp_files() -> None:
     cleanup_orphaned_temp_files(download_dir)
     # Remove any HLS remux temp files left behind by a crashed server-mode
     # direct-download request.
-    for f in Path("data/tmp").glob("*.mp4"):
+    for f in (DATA_DIR / "tmp").glob("*.mp4"):
         try:
             f.unlink()
         except OSError:
             pass
     # Remove staged direct-download files left behind in per-user temp dirs
     # by a crashed server-mode request (normally cleaned up on fetch or TTL).
-    for f in Path("data/users").glob("*/tmp/*"):
+    for f in (DATA_DIR / "users").glob("*/tmp/*"):
         try:
             f.unlink()
         except OSError:
             pass
 
 
+hide_subprocess_windows()
 _setup_logging()
 logger = logging.getLogger(__name__)
 
@@ -122,7 +124,7 @@ app = Flask(__name__, template_folder="web/templates", static_folder="web/static
 app.config["SERVER_MODE"] = _SERVER_MODE
 
 if _SERVER_MODE:
-    _secret_key_file = Path("data/.secret_key")
+    _secret_key_file = DATA_DIR / ".secret_key"
     try:
         if _secret_key_file.exists():
             app.secret_key = _secret_key_file.read_bytes()
