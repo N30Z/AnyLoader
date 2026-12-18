@@ -5,3 +5,5 @@ old_sites/*
 *.pyc
 data/
 .venv/
+windows/build/
+windows/Output/

@@ -13,10 +13,10 @@ import threading
 from pathlib import Path
 from urllib.parse import urlparse
 
-_ROOT = Path(__file__).parent.parent
+from core.paths import APP_ROOT as _ROOT, DATA_DIR  # noqa: E402
 _SITES_DIR = _ROOT / "sites"
 _EXTRACTORS_DIR = _ROOT / "extractors"
-_UNKNOWN_FILE = _ROOT / "data" / "unknown_providers.json"
+_UNKNOWN_FILE = DATA_DIR / "unknown_providers.json"
 
 _lock = threading.Lock()
 _sites: dict | None = None        # NAME -> module

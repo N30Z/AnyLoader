@@ -20,8 +20,7 @@ from urllib.parse import urlparse
 
 logger = logging.getLogger(__name__)
 
-_APP_ROOT = Path(__file__).parent.parent
-DATA_DIR = _APP_ROOT / "data"
+from core.paths import APP_ROOT as _APP_ROOT, DATA_DIR
 _VAPID_FILE = DATA_DIR / "vapid_keys.json"
 _SUBS_FILE = DATA_DIR / "push_subscriptions.json"
 

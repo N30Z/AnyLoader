@@ -1,0 +1,5 @@
+-r ../requirements.txt
+pywebview>=5
+pystray
+pillow
+pyinstaller

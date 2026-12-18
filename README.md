@@ -55,6 +55,16 @@ A self-hosted download manager and streaming aggregator for anime, series, and m
 
 ## Installation
 
+### Windows (single installer)
+
+Download `AnyLoader-Setup-<version>.exe` from the latest [release](https://github.com/N30Z/AnyLoader/releases/latest) and run it. No admin rights needed; everything (Python runtime, ffmpeg, WebView2 if missing) is included.
+
+- AnyLoader opens in its own window; closing it keeps it running in the system tray (**Beenden** quits).
+- Data lives in `%APPDATA%\AnyLoader\data`, logs in `%APPDATA%\AnyLoader\data\anyloader.log`. The Camoufox browser (s.to / playmogo) is fetched in the background on first start.
+- The update check stays active; **Update now** in the banner downloads the new setup, verifies its SHA-256 and installs it silently.
+- Build it yourself: `pip install -r windows/requirements-windows.txt` then `./windows/build.ps1` (needs Inno Setup 6). Releases are built by `.github/workflows/windows-release.yml` on every `v*` tag.
+- Not included: server mode (`--serv`) and media servers.
+
 ### Quick install (Linux, interactive)
 
 ```bash

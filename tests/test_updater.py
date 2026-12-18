@@ -150,3 +150,40 @@ class PrefsRobustnessTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WindowsReleaseTests(unittest.TestCase):
+    def _resp(self, payload):
+        return mock.Mock(json=lambda: payload, text="", raise_for_status=lambda: None)
+
+    def _release(self, **over):
+        base = {"tag_name": "v1.20.0", "assets": [{
+            "name": "AnyLoader-Setup-1.20.0.exe",
+            "browser_download_url": updater.ASSET_URL_PREFIX + "v1.20.0/AnyLoader-Setup-1.20.0.exe",
+            "digest": "sha256:" + "ab" * 32}]}
+        base.update(over)
+        return base
+
+    def test_parses_release(self):
+        with mock.patch.object(updater.requests, "get", return_value=self._resp(self._release())):
+            rel = updater.fetch_latest_release()
+        self.assertEqual(rel["version"], "1.20.0")
+        self.assertEqual(rel["sha256"], "ab" * 32)
+
+    def test_rejects_missing_asset_and_foreign_url(self):
+        with mock.patch.object(updater.requests, "get",
+                               return_value=self._resp(self._release(assets=[]))):
+            with self.assertRaises(ValueError):
+                updater.fetch_latest_release()
+        bad = self._release()
+        bad["assets"][0]["browser_download_url"] = "https://evil.example/AnyLoader-Setup-1.exe"
+        with mock.patch.object(updater.requests, "get", return_value=self._resp(bad)):
+            with self.assertRaises(ValueError):
+                updater.fetch_latest_release()
+
+    def test_installed_build_can_update_and_uses_release_api(self):
+        with mock.patch.dict(os.environ, {"ANYLOADER_INSTALLER": "1"}), \
+             mock.patch.object(updater._paths, "IS_WINDOWS", True), \
+             mock.patch.object(updater, "fetch_latest_release", return_value={"version": "2.0.0"}):
+            self.assertTrue(updater.can_update())
+            self.assertEqual(updater.fetch_latest_version(), "2.0.0")

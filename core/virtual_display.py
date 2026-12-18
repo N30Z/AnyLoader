@@ -54,6 +54,8 @@ def ensure_virtual_display() -> None:
     lifetime; later callers (and later Camoufox launches) reuse it.
     """
     global _xvfb_proc
+    if os.name == "nt":  # Windows has a real desktop, no Xvfb needed
+        return
     with _lock:
         if os.environ.get("DISPLAY"):
             return
